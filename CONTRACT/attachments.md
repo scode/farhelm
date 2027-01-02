@@ -38,8 +38,8 @@ cut off. It also covers when the desktop asks before quitting and what happens t
   switches until the window reconnects to the helm or the app restarts.
 - R-MV5XQ: Paste via file upload is Shift+Cmd+V on macOS and Ctrl+Alt+V on Linux; it works from a focused terminal or
   directly integrated agent's surface, never reaches the program, and uploads once while held.
-- R-Q3Z6C: The Mac app's Edit menu lists **Paste via File Upload**, enabled only while a terminal or a directly
-  integrated agent's surface has focus.
+- R-Q3Z6C: The Mac app's Edit menu lists **Paste via File Upload**, enabled only while a terminal, the opening tab
+  (R-8E0C9) or a directly integrated agent's surface has focus.
 - R-5VAXZ: Under Paste via file upload, files and images upload as for an ordinary paste, and an empty clipboard does
   nothing.
 - R-ZQQ17: A terminal or directly integrated agent's surface that is not connected, or whose program has ended, refuses

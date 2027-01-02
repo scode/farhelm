@@ -30,10 +30,13 @@ the test in R-8E0C9.
   except a result the user sat and waited for (R-DJG9G), the SSH question exceptions in R-2A0B1 and R-AMC9A, a direct
   agent's form, which can open under an idle prompt editor (R-YC4WY), and keyboard focus moving from one waiting
   approval card to the next (R-613A0).
-- R-8E0C9: New terminal selects the pending tab at the request. Typing there before readiness gets an explanation and is
-  discarded, never forwarded, saved or replayed. For later results, first ask whether the user has moved on since
-  starting the work: any key press or click inside Farhelm (exclusions in detail), or a request to quit that opens the
-  unfinished-messages warning, for a refusal's move to Cancel too.
+- R-8E0C9: New terminal selects the pending tab at the request. What the user types there waits in memory for that shell
+  alone, also after they choose another tab of the same session. It is sent at most once, in order, when the terminal
+  first takes input, or discarded before any of it is sent, which the opening tab says, or a notice once that tab isn't
+  shown (when, the exceptions, a tab that is never listed and the limit on a dropped connection, in detail). For later
+  results, first ask whether the user has moved on since starting the work: any key press or click inside Farhelm
+  (exclusions in detail), or a request to quit that opens the unfinished-messages warning, for a refusal's move to
+  Cancel too.
 - R-6V6DF: After the user dismisses, answers or submits something, a fresh press or click is ordinary input, subject to
   R-9K1CK, R-REG31, the pause before a permission request takes an answer (R-N40W8) and the later clicks of a
   double-click, which answer no question, agent permission request, agent form action or approval card (R-45WFZ,
@@ -344,8 +347,45 @@ test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_focused_button_keeps_fo
 
 ### R-8E0C9: The moved-on test
 
-New terminal takes the keyboard when the request starts. Until the shell is ready, explain that typing is discarded.
-Never pass it to the previous tab, save it or replay it.
+New terminal takes the keyboard when the request starts. For app shortcuts, dictation and input methods the opening tab
+counts as a focused shell terminal (R-Y35VV, R-SSWX3, R-6VHWT). Until the shell is ready, keep what the user types in
+memory only, Enter included, and say that it will be sent. Send it all to that shell when its terminal first takes
+input, before anything typed later. Never send it to another terminal or agent, leave out a piece or send it twice. If
+the connection drops during the send, the shell may have received only the beginning. Nothing is resent, as for ordinary
+typing (R-PXT0D).
+
+Keep waiting, and send it, if the user chooses another tab of the same session or opens another new terminal there
+first. Sending then shows nothing and moves no focus. If they return to the tab before its shell is ready, the opening
+tab is normally still waiting and takes more typing (the exception is below). Once the host has confirmed the open, this
+wait has no time limit. (Without a reply it ends at the 20-second limit, R-Z6GFB.) Accepted gap (the maintainer,
+2027-01-02), an exception to R-97RYH: if the shell exits before its tab is listed, nothing says that the typing is still
+waiting behind the other tab, until something below discards it or the window closes. On a very slow host it can be sent
+long after it was typed.
+
+Discard it as soon as the user opens another session, closes the new tab (from when the close starts), dismisses the
+opening tab or starts a Stop, Delete or Replace of this session in this window. Joining a queue counts as starting, and
+so does the press of a Stop and suspend that asks nothing about the Stop, even if its activity check then asks and the
+user cancels. Replace with starts when a press of Launch is accepted, also while it waits for a setting, and even if the
+user then takes it back. A press that opens a question at once starts it only once that is answered. Discard it too if
+the session becomes unavailable, if the wait ends without the terminal taking input, if the user chose the new tab from
+the strip before Farhelm knew it was the one they had asked for, or if one of Farhelm's own questions, about anything,
+is on screen when it would be sent. That way no command starts under a question that didn't count it or in a session the
+user has agreed to end (R-7KJS4). A Stop, Delete or Replace that an agent asked for doesn't discard: it can run without
+a card, and the window isn't told when it starts. Some input can't wait and discards everything held: a paste with a
+line break, a paste still being read when the terminal is ready or whose read fails while other input is held, a file,
+an image, text to upload, or more than about 1,000 bytes.
+
+After a discard the opening tab says so, takes no more typing and stays until the user acts. Announce that, and a
+failed, unconfirmed or late open, politely to a screen reader when it appears. The waiting text is only readable. If the
+opening tab isn't shown, or the unavailable card still covers it when the user opens another session, a notice that
+stays until dismissed names the session instead, never what was typed. If the recovery card takes the opening tab's
+place (R-S4T8H) or the session goes away, the notice says it. The discard is silent only if the user closed or dismissed
+the tab, the window reset, another window took over (R-D7EJM) or the app quit. Quit doesn't ask about it (R-WP6AH).
+
+The moved-on test below doesn't apply to this input. Typing during a later reconnect is dropped as before.
+
+Why: the user typed it for that shell, and looking at another tab doesn't take it back. A command must not run with a
+piece missing. A shell that is still starting can't ask for pasted lines to wait, so they would run one by one.
 
 Something the user started that finishes later (a launch's reply, a terminal that finishes loading, a question that
 arrives after a reply) first asks whether the user has moved on since starting it. Moving on means any key press or any
@@ -359,6 +399,7 @@ question held, and on macOS a click that focuses nothing (R-53Q3V). After such a
 to Cancel.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::what_counts_as_the_user_moving_on,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_sends_early_typing_once_in_order,
 test:crates/gui/farhelm-gui/src/desktop/tests.rs::native_close_during_a_pending_launch_keeps_the_warning_in_front,
 test:crates/gui/farhelm-gui/src/desktop/tests.rs::native_close_during_a_pending_launch_preserves_selection,
 test:crates/gui/farhelm-gui/src/operations_tests.rs::a_completion_says_whether_the_user_moved_on_since_the_work_started,
@@ -408,8 +449,11 @@ test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_on_the_message_
 
 ### R-V4P1S: A result the user moved on from waits
 
-The opening tab already owns focus. The shell replaces it once the reply names a listed tab, in either order. After the
-user switches away, neither success nor failure takes focus back (R-7KJS4).
+The opening tab already owns focus. Once the reply names a listed tab, in either order, that tab takes its place in the
+strip, and the shell replaces it when its terminal takes input or the wait ends. If typing was discarded, the opening
+tab stays and says so. If the user has chosen another tab of the session or opened another new terminal there, what they
+typed still goes to its shell without bringing them back. Opening another session discards it (R-8E0C9). After the user
+switches away, neither success nor failure takes focus back (R-7KJS4).
 
 The result shows up where it belongs (the session's row, a question card on its session) or as a notice the user can
 click. A launch the user moved on from leaves their typing where it was: its new session appears in the list with a
@@ -424,7 +468,7 @@ Why: for the Replace exception, the session the user was looking at is gone.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_the_user_moved_on_from_moves_nothing,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_failure_waits_for_dismissal,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_discards_early_typing,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_sends_early_typing_once_in_order,
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_that_does_not_open_reports_started,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_replace_after_the_user_moved_on_opens_its_replacement_without_focus,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_yolo_question_after_the_user_moved_on_waits_without_focus,

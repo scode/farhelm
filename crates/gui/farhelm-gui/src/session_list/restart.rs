@@ -874,6 +874,7 @@ fn enable_for_restart(
     crate::settings::ask_claude_consent(
         subject,
         home_on_escape,
+        |_| {},
         move |_, cx| {
             if crate::settings::claude_allowed(cx)
                 && let Some(live) = menu::actionable(&shown.key, cx)

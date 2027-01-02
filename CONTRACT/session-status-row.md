@@ -714,6 +714,9 @@ alone doesn't count. Likewise, changing its mode or a setting such as its model 
 Accepted gap: a switch made while the app's row has not yet received the blocked update from the helm sends no switch
 signal and does not clear the mark.
 
+Accepted gap: what the user types before a new shell is ready clears the mark when it is sent (R-8E0C9), even if the
+mark appeared after they typed it and they have since gone to another tab or app.
+
 Why: focus reports, buttonless pointer motion and wheel scrolling can reach a window the user is not using, and the
 terminal input path only sees mouse events that the terminal forwards to the running program.
 

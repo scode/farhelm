@@ -47,6 +47,10 @@ use crate::test_support::{self, click, drawn, keys, settle, started};
 use crate::voice::files::{Stopped, Undelivered};
 use crate::voice::recordings;
 
+mod away;
+mod ending;
+mod keys;
+
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
 /// Tab t1's element id, as [`tab_element_id`] names it (the click helper takes a static id).
@@ -2079,6 +2083,52 @@ fn a_remembered_shell_tab_falls_back_after_a_retry_is_refused(cx: &mut TestAppCo
     assert_eq!(window.phase(shell), FakePhase::Attaching);
 }
 
+/// Dismiss on a tab that didn't open puts the agent back on screen, but the user never chose the agent over the
+/// shell they used last. That shell only failed to attach, often because of the same host trouble, and must still be
+/// the one shown on returning. Dismiss has to keep it both after a refused open and while waiting for a tab that
+/// was never listed (R-Z88Y9).
+#[gpui::test]
+fn dismissing_an_unopened_tab_keeps_the_shell_hidden_by_a_fallback(cx: &mut TestAppContext) {
+    for refused in [true, false] {
+        let mut app = cx.new_app();
+        let mut window = open(&mut app, snapshot(&["t1"]));
+        click(window.cx, T1_TAB);
+        click(window.cx, "session-row-b");
+        let first = window.opened.borrow().len();
+        click(window.cx, "session-row-a");
+        window.go_live(window.reopened_stream(first, None), "main terminal");
+        let shell = window.reopened_stream(first, Some("t1"));
+        {
+            let mut opened = window.opened.borrow_mut();
+            let terminal = &mut opened[shell].0;
+            terminal.attach();
+            terminal.refuse_tab_attach("The shell tab's terminal cannot be read");
+        }
+        settle(window.cx);
+        assert_eq!(window.chosen(), None, "the agent stands in for the shell");
+        assert_eq!(window.remembered().as_deref(), Some("t1"));
+
+        let request = window.start_opening();
+        if refused {
+            window
+                .helm
+                .reply(request, 409, Some(json!({"error":"No shell"})));
+            settle(window.cx);
+        } else {
+            window.reply_open(request, "t2");
+        }
+        click(window.cx, "terminal-opening-dismiss");
+        assert!(!drawn(window.cx, "terminal-opening"));
+        assert_eq!(window.chosen(), None);
+        assert!(test_support::terminal_focused(window.cx));
+        assert_eq!(window.remembered().as_deref(), Some("t1"));
+
+        click(window.cx, "session-row-b");
+        click(window.cx, "session-row-a");
+        assert_eq!(window.chosen().as_deref(), Some("t1"));
+    }
+}
+
 /// The agent stays attached behind a shell tab. Switching back before the upload completes must still leave the
 /// recording waiting for a new Send, and the shell itself must never accept a dictation request.
 #[gpui::test]
@@ -2743,6 +2793,7 @@ fn replacing_the_restoring_tab_in_one_push_routes_the_notice_to_the_new_shell(
     assert!(window.upload_lines(None).is_empty());
 
     window.push_tabs(&["t2"]);
+    window.go_live(window.stream_of(Some("t2")), "new shell");
     assert_eq!(window.chosen().as_deref(), Some("t2"));
     let lines = window.upload_lines(Some("t2"));
     assert_eq!(lines.len(), 1);
@@ -3846,11 +3897,19 @@ fn a_tab_new_terminal_opens_is_scrolled_into_view(cx: &mut TestAppContext) {
     ids.push("t21".to_owned());
     let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
     window.push_tabs(&refs);
-    assert_eq!(window.chosen().as_deref(), Some("t21"));
+    assert_opening_focused(&mut window);
+    assert_eq!(window.remembered().as_deref(), Some("t21"));
     assert!(
         window.drawn_whole(&tab_element_id("t21")),
         "the new tab was scrolled into view"
     );
+    // The reveal belongs to the first frame with a selected tab, even if
+    // its shell is still attaching. Delivery must respect a later scroll.
+    window.wheel_strip_to_start();
+    assert!(!window.drawn_whole(&tab_element_id("t21")));
+    window.go_live(window.stream_of(Some("t21")), "ready");
+    assert_eq!(window.chosen().as_deref(), Some("t21"));
+    assert!(!window.drawn_whole(&tab_element_id("t21")));
 }
 
 /// When the shown tab goes (closed here or elsewhere, or reaped), its fallback becomes the shown terminal, and its tab
@@ -4561,6 +4620,8 @@ fn a_tab_that_makes_the_strip_overflow_stays_whole_beside_the_controls(cx: &mut 
     use super::{ADD_ID, OVERFLOW_CONTROLS_ID};
     let mut window = open(cx, snapshot(&["t1"]));
     let fit = window.most_tabs_that_fit();
+    // The fit probe already opened and retired a stream with this tab id.
+    let first = window.opened.borrow().len();
     let agent = window.stream_of(None);
     window.go_live(agent, "agent");
     tab_requests(&mut window.helm);
@@ -4576,7 +4637,7 @@ fn a_tab_that_makes_the_strip_overflow_stays_whole_beside_the_controls(cx: &mut 
     let ids = tab_ids(fit + 1);
     let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
     window.push_tabs(&refs);
-    assert_eq!(window.chosen().as_deref(), Some(new.as_str()));
+    assert_eq!(window.remembered().as_deref(), Some(new.as_str()));
     assert!(
         window.node(OVERFLOW_CONTROLS_ID).is_some(),
         "the premise: the new tab made the strip overflow"
@@ -4585,6 +4646,9 @@ fn a_tab_that_makes_the_strip_overflow_stays_whole_beside_the_controls(cx: &mut 
         window.drawn_whole(&tab_element_id(&new)),
         "the new tab is whole beside the controls"
     );
+    window.go_live(window.reopened_stream(first, Some(&new)), "shell");
+    assert_eq!(window.chosen().as_deref(), Some(new.as_str()));
+    assert!(window.drawn_whole(&tab_element_id(&new)));
 }
 
 /// The review's concrete path for the same clipping: reopening a session whose remembered tab ends in the part of the
@@ -5026,8 +5090,8 @@ fn skipping(tabs: &[&str]) -> Vec<CollectionState> {
 /// and showed it; the helm's reply and its push of the new tab list can come in either order, and when the user waits
 /// the tab must be chosen either way, or a press would leave the user looking at the old terminal. Specified: New terminal sends one
 /// `POST /api/sessions/a/tabs`; answered with tab t1 before the row lists it, nothing is chosen yet; once the push lists
-/// t1, t1 is chosen and a typed key reaches its stream. A second press, answered after the push of t2, chooses t2 at
-/// once. The automatically chosen second shell is also the one shown on returning to the session.
+/// t1, t1 is remembered and a typed key reaches its live stream. A second press, answered after the push of t2,
+/// remembers t2 at once. That shell is shown on returning to the session even if the user left before it attached.
 #[gpui::test]
 fn new_terminal_opens_a_tab_and_shows_it(cx: &mut TestAppContext) {
     let mut window = open(cx, snapshot(&[]));
@@ -5049,9 +5113,10 @@ fn new_terminal_opens_a_tab_and_shows_it(cx: &mut TestAppContext) {
     settle(window.cx);
     assert_eq!(window.chosen(), None, "not listed yet");
     window.push_tabs(&["t1"]);
-    assert_eq!(window.chosen().as_deref(), Some("t1"));
+    assert_eq!(window.remembered().as_deref(), Some("t1"));
     let t1 = window.stream_of(Some("t1"));
     window.go_live(t1, "shell");
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
     keys(window.cx, "x");
     assert!(window.typed_into(t1), "the new tab has focus");
 
@@ -5063,7 +5128,8 @@ fn new_terminal_opens_a_tab_and_shows_it(cx: &mut TestAppContext) {
         .helm
         .reply(sent[0].0, 200, Some(json!({ "tab": { "id": "t2" } })));
     settle(window.cx);
-    assert_eq!(window.chosen().as_deref(), Some("t2"));
+    assert_eq!(window.remembered().as_deref(), Some("t2"));
+    assert_opening_focused(&mut window);
     click(window.cx, "session-row-b");
     click(window.cx, "session-row-a");
     assert_eq!(window.chosen().as_deref(), Some("t2"));
@@ -5207,6 +5273,7 @@ fn another_open_does_not_arm_a_tab_still_waiting_for_its_row(cx: &mut TestAppCon
         .reply(sent[0].0, 200, Some(json!({ "tab": { "id": "t3" } })));
     settle(window.cx);
     window.push_tabs(&["t1", "t2", "t3"]);
+    window.go_live(window.stream_of(Some("t3")), "shell");
     assert_eq!(window.chosen().as_deref(), Some("t3"));
     assert_disarmed_slot(&mut window, at);
     window.cx.simulate_click(at, Modifiers::none());
@@ -5331,6 +5398,7 @@ fn a_tab_opened_away_from_the_pointer_arms_on_first_hover(cx: &mut TestAppContex
         .reply(request, 200, Some(json!({ "tab": { "id": "t2" } })));
     settle(window.cx);
     window.push_tabs(&["t1", "t2"]);
+    window.go_live(window.stream_of(Some("t2")), "shell");
     assert_eq!(window.chosen().as_deref(), Some("t2"));
     assert_eq!(window.close_shown("t2"), Some(false));
     window.point_at(at);
@@ -5377,6 +5445,7 @@ fn open_under_pointer(cx: &mut TestAppContext) -> Window<'_> {
         .helm
         .reply(request, 200, Some(json!({ "tab": { "id": "t2" } })));
     settle(window.cx);
+    window.go_live(window.stream_of(Some("t2")), "shell");
     assert_eq!(window.chosen().as_deref(), Some("t2"));
     assert_disarmed_slot(&mut window, at);
     window
@@ -5522,56 +5591,1139 @@ fn new_terminal_preserves_agent_input_after_moving_on(cx: &mut TestAppContext, r
     assert_eq!(window.chosen().as_deref(), Some("t1"));
 }
 
-/// A command started immediately after New terminal can answer a waiting agent. Check both
-/// orders of the helm messages, then type again before the shell's first screen. Nothing
-/// typed early should reach either program, even once the new shell accepts fresh input.
+// ---- Typing while a shell opens -----------------------------------------------------------------------------------
+
+const OPENING_TEXT: &str =
+    "Opening terminal… You can start typing. What you type is sent when it’s ready.";
+const WAITING_TEXT: &str = "Waiting for the terminal to appear. It may have closed already. What you type will be sent if it becomes ready.";
+const DISCARDED_TEXT: &str = "Your input couldn't be sent to the new terminal and was discarded. If the terminal is \
+    open or opens later, it appears as a separate tab where you can try again. Typing here has no effect. Dismiss \
+    this message or choose another tab.";
+
+impl Window<'_> {
+    /// Leave the request unanswered, with the opening tab taking keys. A
+    /// refused shortcut must fail here, before an input test types anything.
+    #[track_caller]
+    fn start_opening(&mut self) -> u64 {
+        keys(self.cx, crate::actions::NEW_TERMINAL_TAB_CHORD);
+        self.pending_open()
+    }
+
+    /// The same check for a pointer press or a shortcut.
+    #[track_caller]
+    fn pending_open(&mut self) -> u64 {
+        let sent = tab_requests(&mut self.helm);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].1, farhelm_helm_client::Method::Post);
+        assert_eq!(sent[0].2, "/api/sessions/a/tabs");
+        self.assert_opening(OPENING_TEXT);
+        sent[0].0
+    }
+
+    /// Identify the tab without listing it. The two messages can arrive in either order.
+    fn reply_open(&mut self, request: u64, id: &str) {
+        self.helm
+            .reply(request, 200, Some(json!({"tab":{"id":id}})));
+        settle(self.cx);
+    }
+
+    /// Check the accessible message and the keyboard destination independently.
+    #[track_caller]
+    fn assert_opening(&mut self, text: &str) {
+        assert_eq!(
+            test_support::label(self.cx, "terminal-opening").as_deref(),
+            Some(text)
+        );
+        assert_opening_focused(self);
+    }
+
+    /// A discard that leaves the tab visible must keep swallowing input.
+    #[track_caller]
+    fn assert_discarded(&mut self) {
+        self.assert_opening(DISCARDED_TEXT);
+    }
+
+    /// A platform commit can still address the last frame's handler
+    /// after selection changes. Save that handler before changing tabs.
+    fn last_opening_commit(&mut self) -> impl FnOnce(&mut gpui::Window, &mut gpui::App) + use<> {
+        let set = self.set();
+        self.cx
+            .update(|_, cx| set.read(cx).opening.as_ref().unwrap().input.late_commit())
+    }
+
+    /// Drain the whole input stream for a keys-only test. A dropped key, or
+    /// a second copy delivered as text, must fail even if the keys match.
+    #[track_caller]
+    fn delivered_keys(&self, stream: usize) -> Vec<String> {
+        self.received(stream)
+            .into_iter()
+            .filter_map(|request| match request {
+                FakeTerminalRequest::Input {
+                    input: GridInput::Key { key, .. },
+                    delivered: true,
+                } => Some(key),
+                FakeTerminalRequest::Input { .. } => {
+                    panic!("unexpected input on stream {stream}: {request:?}")
+                }
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// Tab and Enter typed while opening a shell belong to that shell alone.
+/// Even after its socket attaches, the first replay must finish before the
+/// keys go out. The next key must follow them, once, on the same stream.
 #[gpui::test]
-fn new_terminal_discards_early_typing(cx: &mut TestAppContext) {
+fn new_terminal_sends_early_typing_once_in_order(cx: &mut TestAppContext) {
+    for (button, row_first) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut app = cx.new_app();
+        let mut window = open(&mut app, snapshot(&[]));
+        let agent = window.stream_of(None);
+        window.go_live(agent, "agent");
+        let request = if button {
+            click(window.cx, super::ADD_ID);
+            window.pending_open()
+        } else {
+            window.start_opening()
+        };
+        keys(window.cx, "y tab enter shift-tab");
+        window.assert_opening(OPENING_TEXT);
+        if row_first {
+            window.push_tabs(&["t1"]);
+            keys(window.cx, "a");
+            window.reply_open(request, "t1");
+        } else {
+            window.reply_open(request, "t1");
+            window.assert_opening(WAITING_TEXT);
+            keys(window.cx, "a");
+            window.push_tabs(&["t1"]);
+        }
+        window.assert_opening(OPENING_TEXT);
+        let shell = window.stream_of(Some("t1"));
+        {
+            let mut opened = window.opened.borrow_mut();
+            let asked = opened[shell].0.attach();
+            assert!(asked.cols > 0 && asked.rows > 0);
+            assert_eq!(
+                (asked.cols, asked.rows),
+                (opened[agent].1.cols, opened[agent].1.rows)
+            );
+            for message in screen(asked.cols, asked.rows, "shell") {
+                opened[shell].0.output(message);
+            }
+        }
+        settle(window.cx);
+        assert_eq!(window.phase(shell), FakePhase::Attached);
+        window.assert_opening(OPENING_TEXT);
+        keys(window.cx, "b enter");
+        assert!(!window.typed_into(shell), "replay is still in progress");
+        window.opened.borrow_mut()[shell].0.replay_complete();
+        settle(window.cx);
+        assert_eq!(window.chosen().as_deref(), Some("t1"));
+        assert!(!drawn(window.cx, "terminal-opening"));
+        assert!(test_support::terminal_focused(window.cx));
+        keys(window.cx, "x");
+        assert_eq!(
+            window.delivered_keys(shell),
+            ["y", "Tab", "Enter", "Tab", "a", "b", "Enter", "x"]
+        );
+        assert!(!window.typed_into(agent));
+        window.opened.borrow_mut()[shell].0.drop_link();
+        settle(window.cx);
+        window.go_live(shell, "reconnected");
+        assert!(
+            !window.typed_into(shell),
+            "a new connection must never replay typing"
+        );
+    }
+}
+
+/// Choosing a live sibling changes where subsequent keystrokes go. It
+/// doesn't redirect the pending command, even before it has a tab id.
+/// A direct agent doesn't supply a terminal size for the new shell.
+#[gpui::test]
+fn early_typing_is_sent_behind_another_tab(cx: &mut TestAppContext) {
+    for (direct, leave_early) in [(false, true), (false, false), (true, true), (true, false)] {
+        let mut app = cx.new_app();
+        let state = if direct {
+            direct_snapshot(&["t1"])
+        } else {
+            snapshot(&["t1"])
+        };
+        let (mut window, agents) = open_direct_with(&mut app, state, None);
+        if direct {
+            attach_direct(&mut window, &agents, 0);
+        } else {
+            window.go_live(window.stream_of(None), "agent");
+        }
+        let sibling = window.stream_of(Some("t1"));
+        window.go_live(sibling, "other shell");
+        let request = window.start_opening();
+        keys(window.cx, "a enter");
+        if leave_early {
+            click(window.cx, T1_TAB);
+        }
+        window.reply_open(request, "t2");
+        if direct {
+            push_direct_tabs(&mut window, &["t1", "t2"]);
+        } else {
+            window.push_tabs(&["t1", "t2"]);
+        }
+        if !leave_early {
+            window.assert_opening(OPENING_TEXT);
+            click(window.cx, T1_TAB);
+        }
+        assert_eq!(window.chosen().as_deref(), Some("t1"));
+        let focus = test_support::focused_handle(window.cx);
+        keys(window.cx, "b");
+        let shell = window.stream_of(Some("t2"));
+        window.go_live(shell, "new shell");
+        assert!(test_support::focused(window.cx, &focus));
+        assert_eq!(window.chosen().as_deref(), Some("t1"));
+        assert_eq!(window.remembered().as_deref(), Some("t1"));
+        keys(window.cx, "c");
+        assert_eq!(window.delivered_keys(sibling), ["b", "c"]);
+        assert_eq!(window.delivered_keys(shell), ["a", "Enter"]);
+        if direct {
+            assert!(sent_inputs(&agents, 0).is_empty());
+        } else {
+            assert!(!window.typed_into(window.stream_of(None)));
+        }
+        assert!(notice_texts(&mut window).is_empty());
+    }
+}
+
+/// Returning to a listed shell before its first screen must restore the
+/// same input. An ordinary connecting terminal would lose the suffix.
+#[gpui::test]
+fn returning_to_a_waiting_tab_keeps_typing_in_order(cx: &mut TestAppContext) {
     let mut window = open(cx, snapshot(&[]));
     let agent = window.stream_of(None);
     window.go_live(agent, "agent");
-    tab_requests(&mut window.helm);
-    for (id, row_first) in [("t1", true), ("t2", false)] {
-        if row_first {
-            click(window.cx, super::ADD_ID);
-        } else {
-            keys(window.cx, crate::actions::NEW_TERMINAL_TAB_CHORD);
-        }
-        let sent = tab_requests(&mut window.helm);
-        assert_eq!(sent.len(), 1);
-        keys(window.cx, "y tab enter shift-tab");
-        assert_opening_focused(&mut window);
-        assert!(
-            test_support::label(window.cx, "terminal-opening")
-                .unwrap()
-                .contains("discarded")
-        );
-        if row_first {
+    let request = window.start_opening();
+    keys(window.cx, "a");
+    click(window.cx, AGENT_TAB_ID);
+    window.push_tabs(&["t1"]);
+    window.reply_open(request, "t1");
+    click(window.cx, T1_TAB);
+    window.assert_opening(OPENING_TEXT);
+    keys(window.cx, "b");
+    window.cx.deactivate_window();
+    settle(window.cx);
+    window.cx.update(|w, _| w.activate_window());
+    settle(window.cx);
+    window.assert_opening(OPENING_TEXT);
+    keys(window.cx, crate::actions::RENAME_SESSION_CHORD);
+    assert!(window.focus_inside("rename-title"));
+    keys(window.cx, "escape");
+    assert!(!test_support::any_open(window.cx));
+    click(window.cx, "session-row-a");
+    click(window.cx, T1_TAB);
+    window.assert_opening(OPENING_TEXT);
+    keys(window.cx, "enter");
+    let shell = window.stream_of(Some("t1"));
+    window.go_live(shell, "shell");
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
+    assert!(test_support::terminal_focused(window.cx));
+    keys(window.cx, "c");
+    assert_eq!(window.delivered_keys(shell), ["a", "b", "Enter", "c"]);
+    assert!(!window.typed_into(agent));
+}
+
+/// The shell that opens first needn't finish attaching first. Each must
+/// receive its own keys even if the second request predates the first row.
+#[gpui::test]
+fn simultaneous_openings_deliver_only_their_own_input(cx: &mut TestAppContext) {
+    for (list_first, ready_first) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut app = cx.new_app();
+        let mut window = open(&mut app, snapshot(&[]));
+        let agent = window.stream_of(None);
+        window.go_live(agent, "agent");
+        let first = window.start_opening();
+        keys(window.cx, "a");
+        window.reply_open(first, "t1");
+        if list_first {
             window.push_tabs(&["t1"]);
         }
+        let second = window.start_opening();
+        keys(window.cx, "b");
+        window.push_tabs(&["t1", "t2"]);
+        window.reply_open(second, "t2");
+        let one = window.stream_of(Some("t1"));
+        let two = window.stream_of(Some("t2"));
+        assert_eq!(window.remembered().as_deref(), Some("t2"));
+        if ready_first {
+            window.go_live(one, "first");
+            window.assert_opening(OPENING_TEXT);
+            keys(window.cx, "enter");
+            window.go_live(two, "second");
+        } else {
+            window.go_live(two, "second");
+            let focus = test_support::focused_handle(window.cx);
+            window.go_live(one, "first");
+            assert!(test_support::focused(window.cx, &focus));
+            keys(window.cx, "enter");
+        }
+        assert_eq!(window.chosen().as_deref(), Some("t2"));
+        assert_eq!(window.delivered_keys(one), ["a"]);
+        assert_eq!(window.delivered_keys(two), ["b", "Enter"]);
+        assert!(!window.typed_into(agent));
+    }
+}
+
+/// A failed second open may leave the first still attaching. Dismissing
+/// the failure must return to the first opening with its input intact.
+#[gpui::test]
+fn dismissing_a_second_open_returns_to_the_first_wait(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&[]));
+    let first = window.start_opening();
+    keys(window.cx, "a");
+    window.reply_open(first, "t1");
+    window.push_tabs(&["t1"]);
+    let second = window.start_opening();
+    keys(window.cx, "b");
+    window
+        .helm
+        .reply(second, 409, Some(json!({"error":"No shell"})));
+    settle(window.cx);
+    click(window.cx, "terminal-opening-dismiss");
+    window.assert_opening(OPENING_TEXT);
+    keys(window.cx, "c");
+    let one = window.stream_of(Some("t1"));
+    window.go_live(one, "first");
+    assert_eq!(window.delivered_keys(one), ["a", "c"]);
+    assert_eq!(window.remembered().as_deref(), Some("t1"));
+}
+
+/// Pressing New terminal again is the natural retry after typing is discarded. The first shell is
+/// already remembered by then, but the press gives it up. If the retry fails too, the session must
+/// return to the tab Dismiss shows, whether or not the user pressed Dismiss before leaving (R-5H8MK).
+#[gpui::test]
+fn another_new_terminal_after_a_discard_gives_up_the_first_shell(cx: &mut TestAppContext) {
+    for (behind, dismiss) in [
+        (None, true),
+        (None, false),
+        (Some("t1"), true),
+        (Some("t1"), false),
+    ] {
+        let mut app = cx.new_app();
+        let tabs: &[&str] = if behind.is_some() {
+            &["t1", "t2"]
+        } else {
+            &["t2"]
+        };
+        let mut window = open(&mut app, snapshot(&tabs[..tabs.len() - 1]));
+        if behind.is_some() {
+            click(window.cx, T1_TAB);
+        }
+        let shell = window.wait_for_shell("t2", tabs, "a");
+        window.opened.borrow_mut()[shell].0.drop_link();
+        settle(window.cx);
+        window.assert_discarded();
+        assert_eq!(window.chosen().as_deref(), behind);
+        assert_eq!(window.remembered().as_deref(), Some("t2"));
+
+        let second = window.start_opening();
         window
             .helm
-            .reply(sent[0].0, 200, Some(json!({"tab":{"id":id}})));
+            .reply(second, 409, Some(json!({"error":"No shell"})));
         settle(window.cx);
-        if !row_first {
-            keys(window.cx, "a enter");
-            window.push_tabs(&["t1", "t2"]);
+        if dismiss {
+            click(window.cx, "terminal-opening-dismiss");
+            assert_eq!(window.chosen().as_deref(), behind);
         }
-        assert_eq!(window.chosen().as_deref(), Some(id));
-        let shell = window.stream_of(Some(id));
-        keys(window.cx, "b enter");
-        assert!(
-            test_support::label(window.cx, "terminal-connecting")
-                .unwrap()
-                .contains("discarded")
-        );
+        assert_eq!(window.remembered().as_deref(), behind);
+        click(window.cx, "session-row-b");
+        click(window.cx, "session-row-a");
+        assert_eq!(window.chosen().as_deref(), behind);
+    }
+}
+
+/// An exit behind the opening tab can change where Dismiss would land.
+/// It can't move the selection, overwrite the remembered tab or swallow
+/// the next key.
+#[gpui::test]
+fn a_shell_exiting_behind_the_wait_leaves_the_new_tab_alone(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&[]));
+    let first = window.start_opening();
+    keys(window.cx, "a");
+    window.reply_open(first, "t1");
+    window.push_tabs(&["t1", "t2"]);
+    window.go_live(window.stream_of(Some("t2")), "middle");
+    click(window.cx, T2_TAB);
+    let last = window.start_opening();
+    keys(window.cx, "b");
+    window.reply_open(last, "t3");
+    window.push_tabs(&["t1", "t2", "t3"]);
+    assert_eq!(window.remembered().as_deref(), Some("t3"));
+    window.push_tabs(&["t1", "t3"]);
+    window.assert_opening(OPENING_TEXT);
+    assert_eq!(window.remembered().as_deref(), Some("t3"));
+    keys(window.cx, "c");
+    let one = window.stream_of(Some("t1"));
+    let three = window.stream_of(Some("t3"));
+    window.go_live(three, "third");
+    window.go_live(one, "first");
+    assert_eq!(window.chosen().as_deref(), Some("t3"));
+    assert_eq!(window.delivered_keys(three), ["b", "c"]);
+    assert_eq!(window.delivered_keys(one), ["a"]);
+}
+
+/// Until the new tab is listed the remembered tab is still the one behind the placeholder. If that
+/// shell ends, coming back to the session must show the neighbor Dismiss would show, or the agent if
+/// there is none. A refused open leaves the placeholder up, so the same has to hold there (R-5H8MK).
+#[gpui::test]
+fn a_shell_exiting_before_the_new_tab_is_listed_remembers_the_fallback(cx: &mut TestAppContext) {
+    for (refused, neighbor) in [(false, true), (true, true), (false, false)] {
+        let mut app = cx.new_app();
+        let tabs: &[&str] = if neighbor { &["t1", "t2"] } else { &["t2"] };
+        let mut window = open(&mut app, snapshot(tabs));
+        click(window.cx, T2_TAB);
+        assert_eq!(window.remembered().as_deref(), Some("t2"));
+        let request = window.start_opening();
+        if refused {
+            window
+                .helm
+                .reply(request, 409, Some(json!({"error":"No shell"})));
+            settle(window.cx);
+        }
+        window.push_tabs(&tabs[..tabs.len() - 1]);
+        assert_opening_focused(&mut window);
+        let expected = neighbor.then_some("t1");
+        assert_eq!(window.remembered().as_deref(), expected);
+        click(window.cx, "session-row-b");
+        click(window.cx, "session-row-a");
+        assert_eq!(window.chosen().as_deref(), expected);
+    }
+}
+
+impl Window<'_> {
+    /// Count only reports about typing. A failed host action has a separate
+    /// report of its own and a channel reset can leave its own banner.
+    #[track_caller]
+    fn assert_discard_notices(&mut self, expected: usize) {
+        let count = self.cx.update(|_, cx| {
+            notices::posted(cx)
+                .iter()
+                .filter(|n| matches!(n, Notice::TypingDiscarded(_)))
+                .count()
+        });
+        assert_eq!(count, expected, "{:?}", notice_texts(self));
+    }
+
+    /// Finish the host request but hold the first attachment open.
+    /// The strip must already name the shell that the user can close.
+    #[track_caller]
+    fn wait_for_shell(&mut self, id: &str, tabs: &[&str], typing: &str) -> usize {
+        let request = self.start_opening();
+        if !typing.is_empty() {
+            keys(self.cx, typing);
+        }
+        self.reply_open(request, id);
+        self.push_tabs(tabs);
+        self.assert_opening(OPENING_TEXT);
+        test_support::show_next_frame(self.cx);
+        assert_eq!(self.strip_on_screen(), Some(Some((id.to_owned(), true))));
+        let stream = self.stream_of(Some(id));
+        assert_eq!(self.phase(stream), FakePhase::Attaching);
+        stream
+    }
+}
+
+/// Even if a shell appears after an inconclusive reply there is no proof
+/// it's the one the user meant. Keep the failure on screen, or report the
+/// lost typing once if the user has already moved on.
+#[gpui::test]
+fn an_unsuccessful_open_never_sends_to_a_later_tab(cx: &mut TestAppContext) {
+    let failed = "Couldn't open the terminal. Nothing you typed was sent. Typing here has no effect. Dismiss this message or choose another tab.";
+    let unconfirmed = "The terminal may not have opened. If it did, it appears as a separate tab. Nothing you typed was sent. Typing here has no effect. Dismiss this message or choose another tab.";
+    let delayed = "The host didn't confirm the new terminal in time to switch to it. If it opened or opens later, it appears as a separate tab. Check Notifications if opening it fails or can't be confirmed. Nothing you typed was sent. Typing here has no effect. Dismiss this message or choose another tab.";
+    for (status, text) in [
+        (Some(409), failed),
+        (Some(500), unconfirmed),
+        (Some(504), unconfirmed),
+        (None, delayed),
+    ] {
+        for leave in [false, true] {
+            let mut app = cx.new_app();
+            let mut window = open(&mut app, snapshot(&[]));
+            let agent = window.stream_of(None);
+            window.go_live(agent, "agent");
+            let request = window.start_opening();
+            keys(window.cx, "a enter");
+            if leave {
+                click(window.cx, AGENT_TAB_ID);
+            }
+            if let Some(status) = status {
+                window.helm.reply(
+                    request,
+                    status,
+                    Some(json!({"error":"Failed to open shell"})),
+                );
+                settle(window.cx);
+            } else {
+                still_waiting(&mut window, request);
+            }
+            if !leave {
+                window.assert_opening(text);
+                assert_eq!(
+                    test_support::announced(window.cx, "terminal-opening"),
+                    Some((text.to_owned(), gpui::accesskit::Live::Polite))
+                );
+                keys(window.cx, "b enter");
+            }
+            window.push_tabs(&["t1"]);
+            let shell = window.stream_of(Some("t1"));
+            window.go_live(shell, "late shell");
+            if leave {
+                assert!(!drawn(window.cx, "terminal-opening"));
+                assert_eq!(window.chosen(), None);
+            } else {
+                window.assert_opening(text);
+            }
+            click(window.cx, T1_TAB);
+            assert!(!window.typed_into(shell));
+            assert!(!window.typed_into(agent));
+            window.assert_discard_notices(usize::from(leave));
+        }
+    }
+}
+
+/// A row can arrive before the reply names it. If the user picks that
+/// shell and types, the held prefix could run after the suffix. Leaving
+/// that shell again mustn't hide the fact that it was already shown.
+#[gpui::test]
+fn choosing_a_shell_before_its_reply_discards_the_earlier_input(cx: &mut TestAppContext) {
+    for leave in [false, true] {
+        let mut app = cx.new_app();
+        let mut window = open(&mut app, snapshot(&[]));
+        let agent = window.stream_of(None);
+        window.go_live(agent, "agent");
+        let request = window.start_opening();
+        keys(window.cx, "a enter");
+        window.push_tabs(&["t1"]);
+        let shell = window.stream_of(Some("t1"));
         window.go_live(shell, "shell");
+        click(window.cx, T1_TAB);
+        assert_eq!(window.chosen().as_deref(), Some("t1"));
+        keys(window.cx, "b");
+        assert_eq!(window.delivered_keys(shell), ["b"]);
+        if leave {
+            click(window.cx, AGENT_TAB_ID);
+        }
+        window.reply_open(request, "t1");
+        assert_eq!(window.chosen().as_deref(), (!leave).then_some("t1"));
+        window.assert_discard_notices(1);
+        assert!(!window.typed_into(shell));
+        assert!(!window.typed_into(agent));
+    }
+}
+
+/// A hidden, unlisted shell can wait indefinitely. It must stay out of
+/// the way of the next command, the close question and tab navigation.
+#[gpui::test]
+fn a_wait_behind_the_strip_has_no_shortcuts_of_its_own(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    let first = window.stream_of(Some("t1"));
+    window.go_live(first, "first");
+    let never = window.start_opening();
+    keys(window.cx, "a enter");
+    window.reply_open(never, "t2");
+    window.assert_opening(WAITING_TEXT);
+    click(window.cx, T1_TAB);
+    test_support::show_next_frame(window.cx);
+    keys(window.cx, close_chord());
+    assert_eq!(
+        window.questions(),
+        (Some("Close Terminal 1?".to_owned()), 1)
+    );
+    click(window.cx, "prompt-cancel");
+    let (previous, next) = tab_chords();
+    keys(window.cx, next);
+    assert_eq!(window.chosen(), None);
+    keys(window.cx, previous);
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
+    let third = window.wait_for_shell("t3", &["t1", "t3"], "b");
+    window.go_live(third, "third");
+    assert_eq!(window.delivered_keys(third), ["b"]);
+    assert!(!window.typed_into(first));
+    window.assert_discard_notices(0);
+}
+
+/// A later connection can take ordinary keys but can never inherit a
+/// command the first one didn't take. Without a command, the same events
+/// should reveal the ordinary terminal or follow the normal exit fallback.
+#[gpui::test]
+fn a_failed_first_connection_ends_the_wait(cx: &mut TestAppContext) {
+    #[derive(Clone, Copy, PartialEq)]
+    enum End {
+        Reconnect,
+        Refused,
+        Exited,
+        Gone,
+    }
+    for end in [End::Reconnect, End::Refused, End::Exited, End::Gone] {
+        for (typed, behind) in [(true, false), (true, true), (false, false)] {
+            let mut app = cx.new_app();
+            let mut window = open(&mut app, skipping(&[]));
+            let agent = window.stream_of(None);
+            window.go_live(agent, "agent");
+            let shell = window.wait_for_shell("t1", &["t1"], if typed { "a enter" } else { "" });
+            if behind {
+                click(window.cx, AGENT_TAB_ID);
+            }
+            match end {
+                End::Reconnect => window.opened.borrow_mut()[shell].0.drop_link(),
+                End::Refused => {
+                    let mut opened = window.opened.borrow_mut();
+                    let terminal = &mut opened[shell].0;
+                    terminal.attach();
+                    terminal.refuse_tab_attach("The shell was closed");
+                }
+                End::Exited => {
+                    // The replay itself already contains the exit. An exit
+                    // *after* replay would be too late to stop delivery.
+                    let mut opened = window.opened.borrow_mut();
+                    let terminal = &mut opened[shell].0;
+                    let asked = terminal.attach();
+                    let mut replay = screen(asked.cols, asked.rows, "shell");
+                    replay[1] = serde_json::from_value(json!({
+                        "t":"state","mouse":"off","focus":false,"alt_screen":false,
+                        "default_fg":null,"default_bg":null,"history_trimmed":false,"exit":{"code":3}
+                    })).unwrap();
+                    for output in replay {
+                        terminal.output(output);
+                    }
+                    terminal.replay_complete();
+                }
+                End::Gone => window.push_tabs(&[]),
+            }
+            settle(window.cx);
+            if typed && !behind {
+                window.assert_discarded();
+                keys(window.cx, "b enter");
+            } else {
+                assert!(!drawn(window.cx, "terminal-opening"));
+                assert_eq!(
+                    window.chosen().as_deref(),
+                    (!behind && end != End::Gone).then_some("t1")
+                );
+            }
+            if end == End::Reconnect {
+                assert_eq!(window.phase(shell), FakePhase::Reconnecting);
+                window.go_live(shell, "reconnected");
+                if typed && !behind {
+                    window.assert_discarded();
+                    keys(window.cx, "c");
+                }
+            }
+            assert!(!window.typed_into(agent));
+            assert!(!window.typed_into(shell));
+            window.assert_discard_notices(usize::from(behind));
+            if end == End::Gone && !typed {
+                assert_eq!(window.remembered(), None);
+                test_support::show_next_frame(window.cx);
+                type_mac_cmd_w(&mut window);
+                assert_asks_to_delete(&mut window);
+            }
+        }
+    }
+}
+
+/// A listed tab over the attachment limit has no first connection to
+/// wait for. Letting it attach later can't revive the command.
+#[gpui::test]
+fn a_new_tab_past_the_attach_limit_ends_the_wait(cx: &mut TestAppContext) {
+    let ids = tab_ids(MAX_ATTACHED_TABS + 1);
+    let tabs: Vec<_> = ids.iter().map(String::as_str).collect();
+    let id = tabs[MAX_ATTACHED_TABS];
+    for typed in [false, true] {
+        let mut app = cx.new_app();
+        let mut window = open(&mut app, snapshot(&tabs[..MAX_ATTACHED_TABS]));
+        let request = window.start_opening();
+        if typed {
+            keys(window.cx, "a enter");
+        }
+        window.reply_open(request, id);
+        window.push_tabs(&tabs);
+        assert!(
+            !window
+                .tabs_attached()
+                .iter()
+                .any(|tab| tab.as_deref() == Some(id))
+        );
+        if typed {
+            window.assert_discarded();
+            keys(window.cx, "b");
+        } else {
+            assert_eq!(window.chosen().as_deref(), Some(id));
+            assert!(drawn(window.cx, NOT_ATTACHED_ID));
+        }
+        window.push_tabs(&tabs[1..]);
+        let shell = window.stream_of(Some(id));
+        window.go_live(shell, "now attached");
+        assert!(!window.typed_into(shell));
+        window.assert_discard_notices(0);
+    }
+}
+
+/// The tab in the middle replaces the opening entry as soon as the
+/// reply and row agree. A discard puts the separate placeholder back
+/// at the end, so Next wraps to the agent again.
+#[gpui::test]
+fn tab_shortcuts_count_from_the_visible_opening(cx: &mut TestAppContext) {
+    let (previous, next) = tab_chords();
+    for (listed, discard) in [(false, false), (true, false), (true, true)] {
+        for chord in [previous, next] {
+            let mut app = cx.new_app();
+            let mut window = open(&mut app, snapshot(&["t1", "t3"]));
+            let request = window.start_opening();
+            keys(window.cx, "a");
+            window.reply_open(request, "t2");
+            if listed {
+                window.push_tabs(&["t1", "t2", "t3"]);
+                window.assert_opening(OPENING_TEXT);
+                assert_eq!(window.strip_labels().len(), 4);
+                if discard {
+                    let shell = window.stream_of(Some("t2"));
+                    window.opened.borrow_mut()[shell].0.drop_link();
+                    settle(window.cx);
+                    window.assert_discarded();
+                    assert!(drawn(window.cx, "terminal-opening-tab"));
+                    assert_eq!(window.strip_labels().len(), 4);
+                }
+            }
+            keys(window.cx, chord);
+            let expected = match (listed && !discard, chord == previous) {
+                (true, true) => Some("t1"),
+                (true, false) | (false, true) => Some("t3"),
+                (false, false) => None,
+            };
+            assert_eq!(window.chosen().as_deref(), expected);
+            assert!(!drawn(window.cx, "terminal-opening"));
+        }
+    }
+}
+
+/// Only the selected shell in the frame on screen is a close target.
+/// After a discard the shell is still listed, but the message has focus.
+/// On macOS a fall-through would be particularly bad: it could delete
+/// the session instead.
+#[gpui::test]
+fn close_shortcut_only_closes_a_listed_waiting_tab(cx: &mut TestAppContext) {
+    for discard in [false, true] {
+        let mut app = cx.new_app();
+        let mut window = open(&mut app, skipping(&[]));
+        let shell = window.wait_for_shell("t1", &["t1"], "a");
+        if discard {
+            window.opened.borrow_mut()[shell].0.drop_link();
+            settle(window.cx);
+            window.assert_discarded();
+            test_support::show_next_frame(window.cx);
+            keys(window.cx, close_chord());
+            type_mac_cmd_w(&mut window);
+            assert!(deletes_sent(&mut window).is_empty());
+            assert_eq!(window.questions().1, 0);
+            window.assert_discarded();
+        } else {
+            keys(window.cx, close_chord());
+            assert_eq!(deleted(&mut window.helm), ["t1"]);
+        }
+    }
+}
+
+/// A local close can cancel typing before we know the new tab's id. Once
+/// the view is gone, only a matching reply can excuse the missing notice.
+/// A refusal needs the same notice even if it ends a hidden wait itself.
+#[gpui::test]
+fn closing_before_the_open_reply_silences_only_the_matching_discard(cx: &mut TestAppContext) {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Reply {
+        Matching,
+        Different,
+        Refused,
+        RefusedWhileHidden,
+        Reset,
+    }
+    for reply in [
+        Reply::Matching,
+        Reply::Different,
+        Reply::Refused,
+        Reply::RefusedWhileHidden,
+        Reply::Reset,
+    ] {
+        let mut app = cx.new_app();
+        let mut window = open(&mut app, skipping(&[]));
+        let old = window.set().downgrade();
+        let request = window.start_opening();
+        keys(window.cx, "a enter");
+        window.push_tabs(&["t1", "t2"]);
+        let shell = window.stream_of(Some("t1"));
+        assert_eq!(window.phase(shell), FakePhase::Attaching);
+        if reply == Reply::RefusedWhileHidden {
+            click(window.cx, AGENT_TAB_ID);
+            assert!(!drawn(window.cx, "terminal-opening"));
+        }
+        press_close(&mut window, "t1");
+        if reply != Reply::RefusedWhileHidden {
+            click(window.cx, "session-row-b");
+            // Leave the row so its hover card has no timer left at app.quit().
+            window.point_at(Point::default());
+            assert_eq!(selected(window.cx).as_deref(), Some("b"));
+            assert!(old.upgrade().is_none());
+            assert_eq!(window.phase(shell), FakePhase::Closed);
+        }
+        window.assert_discard_notices(0);
+        match reply {
+            Reply::Matching => window.reply_open(request, "t1"),
+            Reply::Different => window.reply_open(request, "t2"),
+            Reply::Refused | Reply::RefusedWhileHidden => {
+                window
+                    .helm
+                    .reply(request, 409, Some(json!({"error":"No shell"})));
+            }
+            Reply::Reset => {
+                window.helm.break_channel();
+                settle(window.cx);
+                window.helm.connect(snapshot(&[]));
+            }
+        }
+        settle(window.cx);
+        window.assert_discard_notices(usize::from(!matches!(
+            reply,
+            Reply::Matching | Reply::Reset
+        )));
+        assert!(!window.typed_into(shell));
+        app.quit();
+    }
+}
+
+/// An older shell can't be the new one, even if the host only listed it
+/// after the press. Its × must remain a safe return from an approval and
+/// closing it mustn't delay a notice for typing lost on leaving the session.
+#[gpui::test]
+fn a_known_older_shell_cannot_discard_typing_for_an_unidentified_one(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1", "t2"]));
+    click(window.cx, T2_TAB);
+    assert_eq!(window.chosen().as_deref(), Some("t2"));
+    click(window.cx, "session-row-b");
+    window.push_tabs(&["t1"]);
+    click(window.cx, "session-row-a");
+    window.point_at(Point::default());
+    // The strip knows t1, only the saved choice knows t2, and the first
+    // reply below names t3 before the row has ever listed it.
+    assert_eq!(window.chosen(), None);
+    assert!(!drawn(window.cx, T2_TAB));
+    assert_eq!(window.remembered().as_deref(), Some("t2"));
+    let first = window.start_opening();
+    window.reply_open(first, "t3");
+    window.assert_opening(WAITING_TEXT);
+    let next = window.start_opening();
+    keys(window.cx, "a enter");
+    window.push_tabs(&["t1", "t2", "t3", "t4"]);
+    window.assert_opening(OPENING_TEXT);
+    let candidate = window.tab_handles("t4").1;
+    assert!(
+        window
+            .cx
+            .update(|w, cx| crate::focus::discards_immediately(&candidate, w, cx))
+    );
+    for id in ["t1", "t2", "t3"] {
+        let close = window.tab_handles(id).1;
+        window.focus(&close);
+        assert!(test_support::focused(window.cx, &close));
+        crate::layers_tests::cancel_card_warning(window.cx);
+        assert!(test_support::focused(window.cx, &close), "{id}");
+    }
+    press_close(&mut window, "t2");
+    press_close(&mut window, "t3");
+    click(window.cx, "session-row-b");
+    window.point_at(Point::default());
+    assert_eq!(selected(window.cx).as_deref(), Some("b"));
+    window.assert_discard_notices(1);
+    window.reply_open(next, "t4");
+    window.assert_discard_notices(1);
+}
+
+/// An approval can return focus to either ×. Only a close without a
+/// question can drop the command immediately. Once the open answers,
+/// the other tab's × must be an ordinary return target again.
+#[gpui::test]
+fn both_close_buttons_protect_typing_behind_another_tab(cx: &mut TestAppContext) {
+    for skip in [false, true] {
+        let mut app = cx.new_app();
+        let mut window = open(&mut app, if skip { skipping(&[]) } else { snapshot(&[]) });
+        let request = window.start_opening();
+        keys(window.cx, "a enter");
+        click(window.cx, AGENT_TAB_ID);
+        assert!(!drawn(window.cx, "terminal-opening"));
+        let ids = tab_ids(20);
+        let tabs: Vec<_> = ids.iter().map(String::as_str).collect();
+        window.push_tabs(&tabs);
+        let shell = window.stream_of(Some("t2"));
+        assert_eq!(window.phase(shell), FakePhase::Attaching);
+        let first = window.tab_handles("t1").1;
+        let second = window.tab_handles("t2").1;
+        assert_eq!(
+            window
+                .cx
+                .update(|w, cx| crate::focus::discards_immediately(&first, w, cx)),
+            skip
+        );
+        window.reply_open(request, "t2");
+        assert!(
+            !window
+                .cx
+                .update(|w, cx| crate::focus::discards_immediately(&first, w, cx))
+        );
+        assert_eq!(
+            window
+                .cx
+                .update(|w, cx| crate::focus::discards_immediately(&second, w, cx)),
+            skip
+        );
+        click(window.cx, super::ALL_TABS_ID);
+        for (tab, expected) in [("t1", false), ("t2", skip)] {
+            keys(window.cx, "down down");
+            assert_eq!(
+                test_support::focused_id(window.cx),
+                Some(super::all_tabs_close_id(tab))
+            );
+            let close = test_support::focused_handle(window.cx);
+            assert_eq!(
+                window
+                    .cx
+                    .update(|w, cx| crate::focus::discards_immediately(&close, w, cx)),
+                expected
+            );
+        }
+        keys(window.cx, "escape");
+        window.go_live(shell, "shell");
+        assert_eq!(window.delivered_keys(shell), ["a", "Enter"]);
+        app.quit();
+    }
+}
+
+/// A close counts from its confirmation, including an implicit one
+/// when questions are skipped. Readiness in the gap before the answer
+/// from the helm must never run the command, even if the close fails.
+#[gpui::test]
+fn closing_a_waiting_or_discarded_tab_cancels_its_input(cx: &mut TestAppContext) {
+    #[derive(Clone, Copy, PartialEq)]
+    enum How {
+        Button,
+        Menu,
+        Shortcut,
+        Behind,
+        Discarded,
+    }
+    for how in [
+        How::Button,
+        How::Menu,
+        How::Shortcut,
+        How::Behind,
+        How::Discarded,
+    ] {
+        for skip in [false, true] {
+            let mut app = cx.new_app();
+            let mut window = open(
+                &mut app,
+                if skip {
+                    skipping(&["t1"])
+                } else {
+                    snapshot(&["t1"])
+                },
+            );
+            let first = window.stream_of(Some("t1"));
+            window.go_live(first, "first");
+            let ids = tab_ids(if how == How::Menu { 20 } else { 2 });
+            let tabs: Vec<_> = ids.iter().map(String::as_str).collect();
+            let shell = window.wait_for_shell("t2", &tabs, "a enter");
+            let commit = window.last_opening_commit();
+            match how {
+                How::Shortcut => keys(window.cx, close_chord()),
+                How::Menu => {
+                    click(window.cx, super::ALL_TABS_ID);
+                    let nodes = test_support::frame(window.cx);
+                    let selected: Vec<_> = nodes
+                        .iter()
+                        .filter(|n| n.toggled == Some(gpui::Toggled::True))
+                        .filter_map(|n| n.element_id.as_deref())
+                        .filter(|id| id.starts_with("session-terminal-all-tabs-"))
+                        .collect();
+                    assert_eq!(selected, ["session-terminal-all-tabs-tab-t2"]);
+                    assert!(!drawn(window.cx, "session-terminal-all-tabs-opening"));
+                    click(window.cx, "session-terminal-all-tabs-close-t2");
+                }
+                How::Behind | How::Button | How::Discarded => {
+                    if how == How::Behind {
+                        click(window.cx, T1_TAB);
+                    } else if how == How::Discarded {
+                        window.opened.borrow_mut()[shell].0.drop_link();
+                        settle(window.cx);
+                        window.assert_discarded();
+                    }
+                    click(window.cx, "session-terminal-close-t2");
+                }
+            }
+            if !skip {
+                assert_eq!(
+                    window.questions(),
+                    (Some("Close Terminal 2?".to_owned()), 1)
+                );
+                assert!(tab_requests(&mut window.helm).is_empty());
+                click(window.cx, "prompt-confirm");
+            }
+            let sent = tab_requests(&mut window.helm);
+            assert_eq!(sent.len(), 1, "{sent:?}");
+            assert_eq!(sent[0].1, farhelm_helm_client::Method::Delete);
+            assert_eq!(sent[0].2, "/api/sessions/a/tabs/t2");
+            assert!(!drawn(window.cx, "terminal-opening"));
+            assert_eq!(
+                window.chosen().as_deref(),
+                Some(if how == How::Behind { "t1" } else { "t2" })
+            );
+            window.go_live(shell, "closing");
+            window.cx.update(commit);
+            settle(window.cx);
+            if how == How::Button && skip {
+                refuse_close(&mut window, sent[0].0, 409, "Still running");
+                assert_eq!(window.chosen().as_deref(), Some("t2"));
+                click(window.cx, T1_TAB);
+                click(window.cx, T2_TAB);
+            } else {
+                window.helm.reply(sent[0].0, 200, Some(json!({})));
+                settle(window.cx);
+                assert_eq!(window.chosen().as_deref(), Some("t1"));
+                assert!(!drawn(window.cx, "terminal-opening-tab"));
+            }
+            assert!(!window.typed_into(shell));
+            assert!(!window.typed_into(first));
+            window.assert_discard_notices(0);
+        }
+    }
+}
+
+/// A close question doesn't call off a command. But a shell becoming
+/// ready under the question must discard instead of running it. Cancel
+/// leaves that explanation in place, confirmation ends the placeholder.
+#[gpui::test]
+fn readiness_under_a_close_question_discards_before_the_answer(cx: &mut TestAppContext) {
+    for (behind, confirm) in [(false, false), (false, true), (true, false)] {
+        let mut app = cx.new_app();
+        let mut window = open(&mut app, snapshot(&["t1"]));
+        let shell = window.wait_for_shell("t2", &["t1", "t2"], "a enter");
+        if behind {
+            click(window.cx, T1_TAB);
+            test_support::show_next_frame(window.cx);
+        }
+        keys(window.cx, close_chord());
+        assert_eq!(window.questions().1, 1);
+        window.go_live(shell, "ready");
+        assert_eq!(window.questions().1, 1);
+        assert!(!window.typed_into(shell));
+        if confirm {
+            click(window.cx, "prompt-confirm");
+            let sent = tab_requests(&mut window.helm);
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].2, "/api/sessions/a/tabs/t2");
+            window.helm.reply(sent[0].0, 200, Some(json!({})));
+            settle(window.cx);
+            assert_eq!(window.chosen().as_deref(), Some("t1"));
+        } else {
+            click(window.cx, "prompt-cancel");
+            if behind {
+                click(window.cx, T2_TAB);
+                assert_eq!(window.chosen().as_deref(), Some("t2"));
+            } else {
+                window.assert_discarded();
+                click(window.cx, "terminal-opening-dismiss");
+                assert_eq!(window.chosen(), None);
+                assert_eq!(window.remembered(), None);
+            }
+        }
+        assert!(!window.typed_into(shell));
+        assert!(!drawn(window.cx, "terminal-opening"));
+        window.assert_discard_notices(usize::from(behind));
+    }
+}
+
+/// An opening tab is local to the pane. Its listed shell must already
+/// be remembered, even if that pane still shows a discard explanation.
+/// Dismiss is different: it deliberately returns to the previous tab.
+#[gpui::test]
+fn the_listed_shell_is_remembered_before_its_first_screen(cx: &mut TestAppContext) {
+    for (reset, discard) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut app = cx.new_app();
+        let mut window = open(&mut app, snapshot(&[]));
+        let agent = window.stream_of(None);
+        window.go_live(agent, "agent");
+        let shell = window.wait_for_shell("t1", &["t1"], if discard { "a enter" } else { "" });
+        if discard {
+            window.opened.borrow_mut()[shell].0.drop_link();
+            settle(window.cx);
+            window.assert_discarded();
+        }
+        assert_eq!(window.remembered().as_deref(), Some("t1"));
+        let first = window.opened.borrow().len();
+        if reset {
+            window.helm.break_channel();
+            settle(window.cx);
+            window.helm.connect(snapshot(&["t1"]));
+            settle(window.cx);
+        } else {
+            click(window.cx, "session-row-b");
+            click(window.cx, "session-row-a");
+        }
+        assert_eq!(window.chosen().as_deref(), Some("t1"));
+        assert!(!drawn(window.cx, "terminal-opening"));
+        let new_agent = window.reopened_stream(first, None);
+        let restored = window.reopened_stream(first, Some("t1"));
+        window.go_live(new_agent, "agent");
+        window.go_live(restored, "restored");
         assert!(!window.typed_into(agent));
         assert!(!window.typed_into(shell));
-        keys(window.cx, "x");
-        assert!(window.typed_into(shell));
-        click(window.cx, AGENT_TAB_ID);
+        assert!(!window.typed_into(new_agent));
+        assert!(!window.typed_into(restored));
+        window.assert_discard_notices(0);
+        keys(window.cx, "b");
+        assert_eq!(window.delivered_keys(restored), ["b"]);
     }
+}
+
+/// The handler from the last painted frame can outlive the opening
+/// tab. It must forward a commit to the shell that took over, in order.
+/// The close and Dismiss tests exercise the same handler after cancellation.
+#[gpui::test]
+fn a_commit_to_the_last_opening_frame_follows_the_held_keys(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&[]));
+    let shell = window.wait_for_shell("t1", &["t1"], "a");
+    let commit = window.last_opening_commit();
+    window.go_live(shell, "ready");
+    window.cx.update(commit);
+    settle(window.cx);
+    keys(window.cx, "enter");
+    let inputs: Vec<_> = window
+        .received(shell)
+        .into_iter()
+        .filter_map(|request| {
+            if let FakeTerminalRequest::Input { input, delivered } = request {
+                assert!(delivered);
+                Some(input)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert!(
+        matches!(inputs.as_slice(), [
+        GridInput::Key {key:first,..},
+        GridInput::Text {data},
+        GridInput::Key {key:last,..}
+    ] if first=="a" && data=="late" && last=="Enter"),
+        "{inputs:?}"
+    );
 }
 
 /// An opening tab has no shell id, but is the selected tab in the overflow menu too.
@@ -5695,11 +6847,95 @@ fn assert_opening_focused(window: &mut Window<'_>) {
     );
 }
 
+/// A reply can name a tab that already came and went. Losing that placeholder
+/// must still guard the first Cmd+W against deleting the whole session.
+#[gpui::test]
+fn a_shell_gone_before_its_reply_guards_the_close_shortcut(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&[]));
+    window.go_live(window.stream_of(None), "agent");
+    let request = window.start_opening();
+    window.push_tabs(&["t1"]);
+    let shell = window.stream_of(Some("t1"));
+    assert_eq!(window.phase(shell), FakePhase::Attaching);
+    window.push_tabs(&[]);
+    assert_eq!(window.phase(shell), FakePhase::Closed);
+    window.assert_opening(OPENING_TEXT);
+    window.reply_open(request, "t1");
+    assert!(!drawn(window.cx, "terminal-opening"));
+    test_support::show_next_frame(window.cx);
+    type_mac_cmd_w(&mut window);
+    assert_asks_to_delete(&mut window);
+}
+
+/// The new shell and its neighbor can both go before the open names its tab.
+/// Return to their nearest surviving predecessor, even with Agent underneath
+/// the placeholder and a newer shell to the right. Only a close here authorizes
+/// closing the next shell without a question.
+#[gpui::test]
+fn a_shell_gone_before_its_reply_reveals_its_predecessor(cx: &mut TestAppContext) {
+    for (closed_here, discarded, close_neighbor) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (false, false, true),
+    ] {
+        let mut app = cx.new_app();
+        let mut window = open(&mut app, skipping(&["t1", "t2"]));
+        assert_eq!(window.chosen(), None);
+        // Send the neighbor's close first so it can already be confirmed when New terminal names its tab (R-17MA0).
+        let neighbor = close_neighbor.then(|| press_close(&mut window, "t2"));
+        let request = window.start_opening();
+        window.push_tabs(&["t1", "t2", "t3", "t4"]);
+        let shell = window.stream_of(Some("t3"));
+        assert_eq!(window.phase(shell), FakePhase::Attaching);
+        window.assert_opening(OPENING_TEXT);
+        if discarded {
+            window
+                .cx
+                .write_to_clipboard(gpui::ClipboardItem::new_string("a\nb".into()));
+            window.cx.dispatch_action(crate::actions::Paste);
+            settle(window.cx);
+            window.assert_discarded();
+        }
+        if closed_here {
+            press_close(&mut window, "t3");
+        }
+        window.push_tabs(&["t1", "t2", "t4"]);
+        assert_eq!(window.phase(shell), FakePhase::Closed);
+        if let Some(close) = neighbor {
+            window.helm.reply(close, 200, None);
+            settle(window.cx);
+            let set = window.set();
+            window.cx.update(|_, cx| {
+                let set = set.read(cx);
+                assert!(set.confirmed_closed.contains("t2"));
+                assert!(set.tabs.iter().any(|tab| tab.id == "t2"));
+            });
+        } else {
+            window.push_tabs(&["t1", "t4"]);
+        }
+        assert!(drawn(window.cx, "terminal-opening"));
+        window.reply_open(request, "t3");
+        assert!(!drawn(window.cx, "terminal-opening"));
+        assert_eq!(window.chosen().as_deref(), Some("t1"));
+        assert_eq!(window.remembered().as_deref(), Some("t1"));
+        window.assert_discard_notices(0);
+        first_tab_on_screen(&mut window);
+        type_mac_cmd_w(&mut window);
+        if closed_here {
+            assert_closed_first_tab(&mut window);
+        } else {
+            assert_asks_to_close_first_tab(&mut window);
+        }
+        app.quit();
+    }
+}
+
 /// A transient host drop covers the tab, but must not send focus back to the agent
 /// on recovery. Exercise both a pending request and one refused under the card.
 #[gpui::test]
 fn new_terminal_survives_the_unavailable_card(cx: &mut TestAppContext) {
-    for failed in [false, true] {
+    for (failed, leave) in [(false, false), (true, false), (true, true)] {
         let mut app = cx.new_app();
         let mut window = open(&mut app, snapshot(&[]));
         let agent = window.stream_of(None);
@@ -5720,6 +6956,14 @@ fn new_terminal_survives_the_unavailable_card(cx: &mut TestAppContext) {
                 .reply(sent[0].0, 409, Some(json!({"error":"No shell"})));
             settle(window.cx);
         }
+        if leave {
+            // A failure hidden under the card doesn't mean any typing was lost.
+            assert!(drawn(window.cx, "session-unavailable"));
+            click(window.cx, "session-row-b");
+            assert_eq!(selected(window.cx).as_deref(), Some("b"));
+            window.assert_discard_notices(0);
+            continue;
+        }
         window.push_tabs(&[]);
         assert!(!drawn(window.cx, "session-unavailable"));
         keys(window.cx, "y tab enter");
@@ -5728,8 +6972,52 @@ fn new_terminal_survives_the_unavailable_card(cx: &mut TestAppContext) {
     }
 }
 
-/// A shell can exit before it ever reaches the session list. The user can dismiss
-/// the wait without treating an absent row as proof that the shell has exited.
+/// An empty clipboard leaves no writing for Dismiss to throw away. The read
+/// itself reserves a place until it answers. After that a warning must give
+/// focus back to Dismiss, or Enter meant for it could run in the new shell.
+#[gpui::test]
+fn an_empty_paste_leaves_dismiss_safe_to_return_to(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&[]));
+    let request = window.start_opening();
+    window.reply_open(request, "t1");
+    window.assert_opening(WAITING_TEXT);
+    let set = window.set();
+    let dismiss = window.cx.update(|_, cx| {
+        set.read(cx)
+            .opening
+            .as_ref()
+            .expect("waiting")
+            .dismiss
+            .clone()
+    });
+    let marked = |cx: &mut VisualTestContext| {
+        cx.update(|w, cx| crate::focus::discards_immediately(&dismiss, w, cx))
+    };
+    assert!(!marked(window.cx));
+    window.cx.simulate_foreign_clipboard(gpui::ClipboardItem {
+        entries: Vec::new(),
+    });
+    window.cx.dispatch_action(crate::actions::Paste);
+    settle(window.cx);
+    assert!(marked(window.cx));
+    assert_eq!(window.cx.answer_clipboard_reads(), 1);
+    settle(window.cx);
+    assert!(!marked(window.cx));
+    window.focus(&dismiss);
+    assert!(test_support::focused(window.cx, &dismiss));
+    crate::layers_tests::cancel_card_warning(window.cx);
+    assert!(test_support::focused(window.cx, &dismiss));
+    window.push_tabs(&["t1"]);
+    let close = window.tab_handles("t1").1;
+    assert!(
+        !window
+            .cx
+            .update(|w, cx| crate::focus::discards_immediately(&close, w, cx))
+    );
+}
+
+/// A shell can exit before it ever reaches the session list. Dismiss calls off
+/// the typing, so an approval mustn't leave the keyboard on that button.
 #[gpui::test]
 fn new_terminal_can_leave_a_wait_for_a_missing_row(cx: &mut TestAppContext) {
     let mut window = open(cx, snapshot(&[]));
@@ -5742,10 +7030,40 @@ fn new_terminal_can_leave_a_wait_for_a_missing_row(cx: &mut TestAppContext) {
     settle(window.cx);
     window.push_tabs(&[]);
     assert_opening_focused(&mut window);
+    keys(window.cx, "a enter");
+    // Dismiss can erase this command. Returning from a card must leave
+    // the keyboard on the opening, where Enter can't dismiss it.
+    let set = window.set();
+    let dismiss = window.cx.update(|_, cx| {
+        set.read(cx)
+            .opening
+            .as_ref()
+            .expect("waiting")
+            .dismiss
+            .clone()
+    });
+    window.focus(&dismiss);
+    assert!(test_support::focused(window.cx, &dismiss));
+    let card = crate::layers_tests::install_card(
+        window.cx,
+        Rc::new(|_| Some(gpui::point(gpui::px(10.), gpui::px(100.)))),
+    );
+    assert!(test_support::focused(window.cx, &dismiss));
+    card.take_focus(window.cx);
+    card.disappear(window.cx);
+    assert_opening_focused(&mut window);
+    let commit = window.last_opening_commit();
     click(window.cx, "terminal-opening-dismiss");
     window.push_tabs(&["t1"]);
     assert_eq!(window.chosen(), None);
     assert!(window.cx.debug_bounds("terminal-opening").is_none());
+    let shell = window.stream_of(Some("t1"));
+    window.go_live(shell, "shell");
+    click(window.cx, T1_TAB);
+    window.cx.update(commit);
+    settle(window.cx);
+    assert!(!window.typed_into(shell));
+    window.assert_discard_notices(0);
 }
 
 /// R-DEXZZ: a pending request refuses "another lifecycle action, New terminal or Clone on that
@@ -7719,9 +9037,9 @@ fn the_new_terminal_tab_chord_opens_a_tab_from_a_focused_terminal(cx: &mut TestA
         .helm
         .reply(sent[0].0, 200, Some(json!({ "tab": { "id": "t1" } })));
     window.push_tabs(&["t1"]);
-    assert_eq!(window.chosen().as_deref(), Some("t1"));
     let t1 = window.stream_of(Some("t1"));
     window.go_live(t1, "shell");
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
     keys(window.cx, "x");
     assert!(window.typed_into(t1), "the new tab has focus");
 }
@@ -8763,20 +10081,21 @@ fn a_click_ends_the_question_for_the_revealed_tab(cx: &mut TestAppContext) {
     assert_closed_first_tab(&mut window);
 }
 
-/// New terminal can finish after an exit has revealed t1. Its reply chooses t3
-/// without a key or click to clear the guard. The question belonged to t1 alone.
+/// The previous shell can exit behind an opening tab. Its fallback is
+/// never shown and can't make the shortcut ask about the newly listed tab.
 #[gpui::test]
 fn a_new_terminal_reply_ends_the_question_for_the_revealed_tab(cx: &mut TestAppContext) {
     let mut window = skipping_with_shown(cx, &["t1", "t2"], T2_TAB);
     let (_, request) = press_new_terminal(&mut window);
-    reveal_first_tab(&mut window);
+    window.push_tabs(&["t1"]);
+    assert_opening_focused(&mut window);
     window
         .helm
         .reply(request, 200, Some(json!({ "tab": { "id": "t3" } })));
     settle(window.cx);
     window.push_tabs(&["t1", "t3"]);
     test_support::show_next_frame(window.cx);
-    assert_eq!(window.chosen().as_deref(), Some("t3"));
+    assert_eq!(window.remembered().as_deref(), Some("t3"));
     assert_eq!(
         window.strip_on_screen(),
         Some(Some(("t3".to_owned(), true)))

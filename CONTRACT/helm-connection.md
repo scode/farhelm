@@ -87,8 +87,8 @@ keyboard-focus part, and how a question freezes what it showed is in the prompt'
   A screen reader's press acts only if a mouse press at the middle of its control would reach that control; otherwise it
   does nothing.
 - R-5NHH8: An action taken in the sub-second window before the screen updates, or in a dialog hidden behind another, may
-  be carried out as delivered (accepted), except that typing during a new shell's startup is refused visibly, never
-  forwarded, saved or replayed.
+  be carried out as delivered (accepted), except that typing during a new shell's startup waits for that shell or is
+  discarded, and never acts anywhere else (R-8E0C9).
 - R-MJERP: A Cancel and a submit of one dialog that arrive together before a redraw may still submit, and confirming a
   dialog that another one covers confirms that dialog (accepted).
 - R-YT23K: Guards the spec names explicitly, such as the approval cards' 700 ms pause and the preconditions destructive
@@ -335,7 +335,7 @@ neither presses what is on top nor scrolls the control into view.
 
 Exceptions: Enter on an arrow-key highlight out of view (R-P2EH0), and a stale control the helm will refuse or whose
 result is trivially undone (R-NX2GG). The accepted gaps R-5NHH8 and R-MJERP allow early input to act as delivered except
-during shell startup (R-7KJS4).
+during shell startup (R-8E0C9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::local_home_replaced_by_home_ignores_the_release,
@@ -357,8 +357,7 @@ review
 
 ### R-5NHH8: Sub-second early input
 
-Accepted: confirmed by the maintainer on 2026-10-10. New terminal is an exception (R-7KJS4). Explain and discard input
-until the shell is ready.
+Accepted: confirmed by the maintainer on 2026-10-10. New terminal is an exception (R-8E0C9).
 
 enforced_by: review
 

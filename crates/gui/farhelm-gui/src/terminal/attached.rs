@@ -181,6 +181,7 @@
 //! feature) never gets here. For every key that does, [`TerminalComposition::key`] asks the keymap whose it is
 //! ([`actions::terminal_key_owner`]). It shares the input method's state with [`TerminalInputHandler`] through
 //! the handler's weak reference to the view.
+//! The opening tab uses the same mapping and hands the composition to this terminal on first delivery (R-8E0C9).
 //!
 //! - An app shortcut whose feature has no binding yet is dropped, press and repeats alike. It is Farhelm's, so it
 //!   must not reach the program in the meantime either.
@@ -453,6 +454,9 @@ pub struct AttachedTerminal {
     forget_faults: Option<ticker::Deadline>,
     /// The stream state last delivered.
     stream: StreamState,
+    /// A recovery and a complete replay can arrive in one batch, even before the open
+    /// reply names this tab. The set must still know the first attempt ended (R-8E0C9).
+    first_attempt: bool,
     /// The stream's latest report while retrying a drop or refusal. Set by each
     /// `Reconnecting`, kept through the catch-up of the attachment it comes back on, and cleared once that attachment
     /// goes live or the stream moves to any state but those two. Whether it is `Some` decides the reconnect card
@@ -758,6 +762,7 @@ impl AttachedTerminal {
             restart: None,
             forget_faults: None,
             stream: StreamState::Attaching,
+            first_attempt: true,
             recovery: None,
             recovery_held: false,
             committed: None,
@@ -908,6 +913,32 @@ impl AttachedTerminal {
     /// this holds.
     pub fn is_live(&self) -> bool {
         self.live && self.fault.is_none() && !self.retired
+    }
+
+    /// An opening may hand input only to its original connection and a running program.
+    pub(super) fn ready_for_input(&self, cx: &App) -> bool {
+        self.first_attempt && self.unready(cx).is_none()
+    }
+
+    /// The connecting line is the one phase during which the opening can still wait.
+    pub(super) fn waiting_for_input(&self) -> bool {
+        self.first_attempt && self.connecting()
+    }
+
+    fn connecting(&self) -> bool {
+        self.status_line().is_none()
+            && !self.reconnecting()
+            && self.committed.is_none()
+            && !self.retired
+    }
+
+    /// Preserve the same attachment stamp and user activity accounting as a live key.
+    pub(super) fn send_early(&mut self, group: Vec<GridInput>, cx: &mut Context<Self>) {
+        if let Some(attachment) = self.attachment
+            && self.ready_for_input(cx)
+        {
+            self.send_user(attachment, group, cx);
+        }
     }
 
     /// A previous attachment settles restoration even if the set observes the stream after another state change.
@@ -1387,6 +1418,7 @@ impl AttachedTerminal {
 
     /// The stream moved to `state`.
     fn stream_changed(&mut self, state: StreamState, cx: &mut Context<Self>) {
+        self.first_attempt &= matches!(state, StreamState::Attaching | StreamState::Attached(_));
         // A detach that cuts off the first replay leaves no complete screen to keep, and no end of replay will come for
         // it, so the part that arrived becomes the detached viewer's non-live snapshot (a stalled viewer keeps its
         // snapshot, decided by the migration's orchestrator on 2026-11-15), as the old app showed it. Only once a whole
@@ -1522,6 +1554,7 @@ impl AttachedTerminal {
     /// `error` is the model's own wording or the app's ([`chrome::UNDECODABLE`]), never peer text, and it is logged
     /// because the card does not show it.
     fn fail(&mut self, error: impl std::fmt::Display, cx: &mut Context<Self>) {
+        self.first_attempt = false;
         // A fault during a recovery's catch-up is that reattach failing; any other fault starts a recovery.
         let failed = self.recovery.is_some();
         // Taking the handle also ends delivery: `deliver` applies nothing more of this batch and its loop ends.
@@ -1582,7 +1615,12 @@ impl AttachedTerminal {
     /// A key reached the pane's listener. Only the program's keys are sent, and only while live; every key that gets
     /// here is consumed, whoever it belongs to, except one left to the platform's text input, which commits its text
     /// through the input handler (see the module docs, "Input").
-    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Only the pane that holds focus types into its program. Nothing inside the pane takes focus today, so this is
         // a guard for when something does (a link card, say): that element's keys are its own, not the program's.
         if !self.focus.is_focused(window) {
@@ -1927,7 +1965,7 @@ impl AttachedTerminal {
 
     /// Read the clipboard for a paste and hand what it holds to [`AttachedTerminal::pasted`] once it arrives, behind
     /// every paste still waiting; `as_file` says whether text is uploaded rather than typed.
-    fn start_paste(&mut self, as_file: bool, cx: &mut Context<Self>) {
+    pub(super) fn start_paste(&mut self, as_file: bool, cx: &mut Context<Self>) {
         if self.retired {
             return;
         }
@@ -2827,28 +2865,26 @@ impl Render for AttachedTerminal {
         let held = self.notices_held(cx);
         let banner = status.clone().filter(|_| !held);
         let manual = !held && self.manual_reconnect_pending();
-        let placeholder =
-            (status.is_none() && !self.reconnecting() && self.committed.is_none() && !self.retired)
-                .then(|| {
-                    div()
-                        .debug_selector(|| "terminal-connecting".into())
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .p(px(PLACEHOLDER_PADDING))
-                        .text_size(px(PLACEHOLDER_TEXT))
-                        // With no screen yet, the terminal uses the same dark ground in both appearances.
-                        .text_color(theme::color(theme::DARK.fg_dim))
-                        .child(HostSentence::new("terminal-connecting").text(
-                            if self.target.tab.is_some() {
-                                SHELL_CONNECTING_TEXT
-                            } else {
-                                CONNECTING_TEXT
-                            },
-                        ))
-                });
+        let placeholder = self.connecting().then(|| {
+            div()
+                .debug_selector(|| "terminal-connecting".into())
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .p(px(PLACEHOLDER_PADDING))
+                .text_size(px(PLACEHOLDER_TEXT))
+                // With no screen yet, the terminal uses the same dark ground in both appearances.
+                .text_color(theme::color(theme::DARK.fg_dim))
+                .child(HostSentence::new("terminal-connecting").text(
+                    if self.target.tab.is_some() {
+                        SHELL_CONNECTING_TEXT
+                    } else {
+                        CONNECTING_TEXT
+                    },
+                ))
+        });
         // The reconnect card, never under the veil and only while nothing holds it back (see "The reconnect card" in
         // the module docs). Its spinner turns only while it shows in an active window, like every spinner.
         let card = self.reconnecting()
@@ -3180,8 +3216,9 @@ impl Render for AttachedTerminal {
             body
         } else {
             // Dictation apps can ask what has focus before sending the paste shortcut. Without a role GPUI
-            // leaves the grid out of that answer. Only a live terminal takes text. The program owns the
-            // line being edited, so there's no field value to read or replace with the contents of the grid.
+            // leaves the grid out of that answer. The opening tab has its own input until this grid is live.
+            // The program owns the line being edited. There's no field value to read or replace
+            // with the contents of the grid.
             let body = body.when(self.is_live(), |body| {
                 body.role(gpui::Role::MultilineTextInput)
                     .aria_label("Terminal")
@@ -5320,7 +5357,7 @@ impl TerminalComposition {
 
 impl AttachedTerminal {
     /// Send the text the platform committed. Even without an attachment a commit ends the composition.
-    fn commit_text(&mut self, text: &str, cx: &mut Context<Self>) {
+    pub(super) fn commit_text(&mut self, text: &str, cx: &mut Context<Self>) {
         let group = self.composition.commit_text(text);
         if let Some(attachment) = self.attachment {
             self.send_user(attachment, group, cx);
@@ -5338,7 +5375,7 @@ impl AttachedTerminal {
     /// NOTE: No platform GPUI ships for Farhelm calls this today (GPUI names only the web's DOM paste as a caller); it
     /// is here so that the input handler's default, which would type a paste as text, can never apply to a terminal.
     /// It does not wait behind the app's own pastes still reading the clipboard.
-    fn paste_item(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) {
+    pub(super) fn paste_item(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) {
         let attachment = self.attachment.filter(|_| self.is_live());
         self.pasted(attachment, item, false, cx);
     }

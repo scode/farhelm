@@ -169,6 +169,60 @@ fn terminal_copy_reports_one_fresh_press_in_a_waiting_pane(cx: &mut TestAppConte
     assert_eq!(main.program_input(), 0);
 }
 
+/// The opening tab consumes paste keys before the pane sees them and has no live
+/// program to report input. Each press still counts once, even with an empty
+/// clipboard. A second signal after the gap would mean two listeners counted it.
+#[gpui::test]
+fn opening_tab_reports_one_fresh_paste_in_a_waiting_pane(cx: &mut TestAppContext) {
+    use crate::actions::{Paste, PasteViaFileUpload};
+    use farhelm_input_mapping::Platform;
+
+    let mut main = test_support::open_main(cx, snapshot(&[(session("a").blocked(), 0)], false));
+    main.cx
+        .update(|_, cx| ticker::set_active_override(Some(true), cx));
+    main.terminal_live();
+    acknowledge_commands(&mut main.helm);
+    assert!(test_support::terminal_focused(main.cx));
+    test_support::keys(main.cx, crate::actions::NEW_TERMINAL_TAB_CHORD);
+    assert!(
+        main.helm
+            .commands()
+            .iter()
+            .any(|command| command.path == "/api/sessions/a/tabs")
+    );
+    test_support::advance(main.cx, INTERACTION_GAP);
+    assert!(test_support::drawn(main.cx, "terminal-opening"));
+    assert!(test_support::terminal_focused(main.cx));
+    assert!(main.cx.update(|window, cx| {
+        window.is_action_available(&Paste, cx)
+            && window.is_action_available(&PasteViaFileUpload, cx)
+    }));
+    main.cx.dispatch_action(Paste);
+    test_support::advance(main.cx, INTERACTION_GAP);
+    assert!(aged(&mut main.helm).is_empty(), "menu Paste isn't a key");
+
+    let chords: &[&str] = match crate::actions::THIS_PLATFORM {
+        Platform::Mac => &["cmd-v", "cmd-shift-v"],
+        Platform::Linux => &["ctrl-shift-v", "shift-insert", "ctrl-alt-v"],
+    };
+    for &chord in chords {
+        assert!(test_support::drawn(main.cx, "terminal-opening"));
+        assert!(test_support::terminal_focused(main.cx));
+        assert!(main.cx.update(|_, cx| super::reads_waiting("a", cx)));
+        test_support::press(main.cx, chord, false);
+        test_support::release(main.cx, chord);
+        assert_eq!(
+            interactions(&mut main.helm),
+            ["/api/sessions/a/attention"],
+            "{chord}"
+        );
+        test_support::advance(main.cx, INTERACTION_GAP);
+        assert!(main.cx.update(|_, cx| super::reads_waiting("a", cx)));
+        assert!(aged(&mut main.helm).is_empty(), "{chord}");
+    }
+    assert_eq!(main.program_input(), 0);
+}
+
 /// A key aimed at a vanished menu still counts as attention inside the waiting pane, even though it must never
 /// reach the program. A second signal after the throttle gap would mean a held repeat counted too, or one press
 /// went through both the interceptor and the pane listener.

@@ -194,7 +194,9 @@ terminal if the user chose it, or if the remembered tab is gone or unavailable t
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reopening_a_session_focuses_the_remembered_tab_until_agent_is_chosen,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_missing_tab_falls_back_to_agent_without_erasing_the_choice,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::closing_the_second_tab_remembers_its_predecessor_after_remount
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::closing_the_second_tab_remembers_its_predecessor_after_remount,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_shell_exiting_before_the_new_tab_is_listed_remembers_the_fallback,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::another_new_terminal_after_a_discard_gives_up_the_first_shell
 
 ### R-G7VND: Shell or Agent
 

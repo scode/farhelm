@@ -367,6 +367,16 @@ fn every_window_notice_is_announced_in_its_own_words(cx: &mut TestAppContext) {
         upload.text().as_ref(),
         "Attaching notes<U+202E>.md to Fix<U+200B> login failed: Denied<U+200B> — not uploaded, and no path was inserted"
     );
+    let discard = Notice::discarded_typing(Some(host("Fix\u{200b} login")));
+    let untitled = Notice::discarded_typing(None);
+    assert_eq!(
+        discard.text().as_ref(),
+        "Your input for a new terminal tab in Fix<U+200B> login couldn't be sent and was discarded. If that terminal is open, try again there."
+    );
+    assert_eq!(
+        untitled.text().as_ref(),
+        "Your input for a new terminal tab couldn't be sent and was discarded. If that terminal is open, try again there."
+    );
     let posts = [
         Notice::ConnectionLost,
         Notice::TemplateChoices(
@@ -411,6 +421,8 @@ fn every_window_notice_is_announced_in_its_own_words(cx: &mut TestAppContext) {
             None,
             HostSentence::new("reason").host(&host("Still running.")),
         ))),
+        discard,
+        untitled,
         Notice::HostSetupNotStarted,
         Notice::HostCommand(Rc::new(HostCommand::new(
             7,

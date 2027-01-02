@@ -2263,7 +2263,16 @@ fn ask_inline_inner<T: Clone + 'static>(
     cx: &mut App,
 ) -> Inline<T> {
     let (prompt, start) = build(question, Shown::Inline, on_confirm, window, cx);
-    layers::register_inline_question(&prompt.read(cx).cancel_focus.clone(), window, cx);
+    let weak = prompt.downgrade();
+    layers::register_inline_question(
+        &prompt.read(cx).cancel_focus.clone(),
+        move |cx| {
+            weak.upgrade()
+                .is_some_and(|prompt| Inline { prompt }.is_open(cx))
+        },
+        window,
+        cx,
+    );
     prompt.update(cx, |prompt, _| {
         prompt.opener = opener.as_ref().map(FocusHandle::downgrade)
     });

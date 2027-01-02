@@ -3,7 +3,7 @@ summary = "The layer manager and notices: the one owner of overlays (dialogs, po
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/service/status"]
 implements = ["keyboard-focus","desktop-chrome-and-ui","agent-cli-approvals","terminal-links","file-links","notifications-alerts","notifications-notices","hosts-ui","helm-connection","launcher-flow","templates-quick-launch","session-status-row","open-url-and-tunnels","direct-agents","session-list","session-view","checkouts-trash"]
-implements_rules = ["R-3J7J9","R-GP73S","R-6VHWT","R-E34JP","R-BBMQG","R-FN8KY","R-818J3","R-5YFKT","R-DYVZK","R-G7ACS","R-W9PAV","R-07RYQ","R-Q8HQG","R-PHXYW","R-ZQ22V","R-6Y7V6","R-CP3RF","R-FYHV7","R-RY0KN","R-EDBS2","R-632BV","R-S3ZQR","R-Z6GFB","R-N3XXK","R-9V9W1","R-G5AX6","R-74JV4"]
+implements_rules = ["R-3J7J9","R-GP73S","R-6VHWT","R-E34JP","R-BBMQG","R-FN8KY","R-818J3","R-5YFKT","R-DYVZK","R-G7ACS","R-W9PAV","R-07RYQ","R-Q8HQG","R-PHXYW","R-ZQ22V","R-6Y7V6","R-CP3RF","R-FYHV7","R-RY0KN","R-EDBS2","R-632BV","R-S3ZQR","R-Z6GFB","R-N3XXK","R-9V9W1","R-G5AX6","R-74JV4","R-7KJS4"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/layers_tests.rs"
@@ -241,12 +241,15 @@ bell, the host rail's notices and downloads panels, status sounds).
   new notice is added only where the product requires one.
 - R-V5WP6: The banners for an interrupted upload, for an upload failure that reports in a notice (R-EDBS2), for a
   download that reports in a notice (R-9XT34), for a file-contents copy that reports in a notice (R-NY7J3), for a
-  refused tab close, for a host command (R-1AZV3) and for a waiting launch form (R-1ZYR9) carry host text as `HostText`,
-  or as a `HostSentence` already built from it, and draw it in a `HostSentence`.
+  refused tab close, for typing discarded out of sight (R-8E0C9), for a host command (R-1AZV3) and for a waiting launch
+  form (R-1ZYR9) carry host text as `HostText`, or as a `HostSentence` already built from it, and draw it in a
+  `HostSentence`.
 - R-53H0K: The banners for an interrupted upload, for an upload failure (R-EDBS2), download (R-9XT34) or file-contents
-  copy (R-NY7J3) that reports in a notice, and for a refused tab close stay posted across resets until dismissed.
+  copy (R-NY7J3) that reports in a notice, for a refused tab close and for typing discarded out of sight (R-8E0C9) stay
+  posted across resets until dismissed.
 - R-HNHN8: Each upload interruption, each upload failure (R-EDBS2), download (R-9XT34) or file-contents copy (R-NY7J3)
-  that reports in a notice, and each refused tab close has its own banner identity.
+  that reports in a notice, each refused tab close and each discard of typing out of sight (R-8E0C9) has its own banner
+  identity.
 - R-PNXHJ: The banner stack scrolls at half the window's content height; new banners scroll into view without moving
   focus.
 - R-85PA5: Session-row bells, the rail's notices and downloads panels and the status chimes are not notice-center
@@ -1187,13 +1190,14 @@ batch uses the first nonempty session title captured when its files were offered
 file name, the session title captured when the file was offered, and the failure's reason the same way. A download's
 banner carries the file name, the session title captured at the click, and the saved path or the failure's reason the
 same way. A file-contents copy's banner carries the file name, the session title captured at the click, and any failure
-reason the same way. A refused tab close carries the session's title and the host's message so too. A host command's
-notice carries the host's name as its row in Hosts shows it, which is a `HostSentence`, because a session-owned
-environment's label mixes the app's words with host text (R-3YMM2). A waiting launch's notice carries a session title as
-`HostText` when one is known. For Replace with and Restart with this is the source session's live title or the one it
-had when the form opened. For New and Clone it is the name the form shows. A lost Restart reply also leaves the helm's
-warning in the notice as `HostText` (R-Q8HQG). For an uncertain sandbox or container launch, the notice carries the
-complete run message (R-0NTQR). The banner draws the host text with the app's words in a `HostSentence`.
+reason the same way. A refused tab close carries the session's title and the host's message so too. A discard of typing
+out of sight carries the session's title the same way, and never the typed text. A host command's notice carries the
+host's name as its row in Hosts shows it, which is a `HostSentence`, because a session-owned environment's label mixes
+the app's words with host text (R-3YMM2). A waiting launch's notice carries a session title as `HostText` when one is
+known. For Replace with and Restart with this is the source session's live title or the one it had when the form opened.
+For New and Clone it is the name the form shows. A lost Restart reply also leaves the helm's warning in the notice as
+`HostText` (R-Q8HQG). For an uncertain sandbox or container launch, the notice carries the complete run message
+(R-0NTQR). The banner draws the host text with the app's words in a `HostSentence`.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::interrupted_upload_batches_use_the_first_nonempty_title,
@@ -1208,19 +1212,22 @@ test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_late_result_posts_a_not
 ### R-53H0K: These banners survive resets
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_closes_notice_outlives_a_reset,
+test:crates/gui/farhelm-gui/src/terminal/set/tests/away.rs::discarded_typing_posts_one_notice_per_tab,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::identical_upload_failures_survive_reset_and_dismiss_separately,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::identical_copy_failures_survive_a_reset_and_dismiss_separately,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::deleting_the_only_filtered_session_shows_interrupted_uploads_without_a_terminal
 
 ### R-HNHN8: One banner per event
 
-Each upload interruption, each upload failure, download or file-contents copy that reports in a notice, and each refused
-tab close has its own banner identity, so identical wording neither hides a new one nor lets one Dismiss withdraw both.
+Each upload interruption, each upload failure, download or file-contents copy that reports in a notice, each refused tab
+close and each discard of typing out of sight has its own banner identity, so identical wording neither hides a new one
+nor lets one Dismiss withdraw both.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::two_saves_of_one_name_give_two_notices,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::identical_upload_failures_survive_reset_and_dismiss_separately,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::identical_copy_failures_survive_a_reset_and_dismiss_separately,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::two_refusals_in_the_same_words_are_dismissed_one_by_one,
+test:crates/gui/farhelm-gui/src/terminal/set/tests/away.rs::discarded_typing_posts_one_notice_per_tab,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_full_notice_stack_reveals_the_latest_upload_without_hiding_the_pane,
 review
 

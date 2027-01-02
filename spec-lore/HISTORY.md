@@ -718,6 +718,19 @@ retired: R-RAFEN
   starts and restarts, reapply both values together after shell startup. Warn about remaining conflicts without refusing
   the launch. Leave manual terminal commands alone.
 
+- 2027-01-02 (R-8E0C9, R-V4P1S, R-Z6GFB, R-5NHH8, R-7KJS4, R-F9MX6, R-M0DN7, R-Q43TG, R-KAMR0) The 2026-12-26 decision
+  discarded early typing and ruled out sending it later (triage outcome `typing-after-new-terminal-goes-to-agent.md`).
+  In the plan `type-ahead-in-new-tab` the maintainer reversed both for a newly opened tab. The app still selects the tab
+  immediately and keeps no editable draft. The maintainer chose to send the command even after a switch to another tab
+  of the same session, accepting that delivery can clear a newer alert or blocked mark. Once the host confirms the open
+  there's no limit on the wait. If the tab is never listed, nothing says the command is still waiting behind another
+  tab. A notice reports typing discarded out of sight.
+
+  Opening another session calls the command off so it won't start in a session the user has left. A command mustn't
+  start under a question that didn't count it or in a session the user agreed to end. So any of Farhelm's questions on
+  screen at delivery discards the typing, as does starting a Stop, Delete or Replace of the session in this window. One
+  requested by an agent doesn't discard it because the window isn't told when it starts.
+
 - 2026-12-26 (R-7KJS4, R-8E0C9, R-V4P1S, R-5NHH8) A command typed right after New terminal could answer an agent
   permission request. In #6855 the maintainer chose to select the opening tab immediately and discard early typing with
   an explanation. A failed open keeps the keyboard until the user dismisses the error or moves away.

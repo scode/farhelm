@@ -287,6 +287,48 @@ pub enum Work {
 /// `operations_tests.rs` is not an extension point, and its table covers only the kinds of work that existed when
 /// these methods were added.
 impl Work {
+    /// Which operations advance the session's ending count for R-8E0C9. A plain Suspend and a Restart don't count.
+    fn ends_session(self) -> bool {
+        match self {
+            Self::Stop
+            | Self::StopAndSuspend
+            | Self::Delete(_)
+            | Self::EnvironmentDelete
+            | Self::Replace => true,
+            Self::Restart
+            | Self::Rename
+            | Self::TabOpen
+            | Self::TabClose
+            | Self::Save
+            | Self::DeleteRecipe
+            | Self::Seen { .. }
+            | Self::Probe
+            | Self::Setup
+            | Self::TunnelOpen
+            | Self::TunnelClose
+            | Self::Launch
+            | Self::RemoveHost
+            | Self::Answer
+            | Self::UpdateHost
+            | Self::SendFeedback
+            | Self::TrashDelete
+            | Self::EnableLingering
+            | Self::DismissHostWarning
+            | Self::UninstallHost
+            | Self::RetryHost
+            | Self::AdoptHost
+            | Self::TakeOverHost { .. }
+            | Self::Pin
+            | Self::Mute
+            | Self::MovePin
+            | Self::SessionGroup
+            | Self::Suspend
+            | Self::Resume
+            | Self::ImportConfig
+            | Self::ForgetHost => false,
+        }
+    }
+
     /// Which actions can leave a waiting line on an existing session (R-0AM7N).
     /// A launch has no row yet. The launcher handles its timeout on the form.
     fn late_action(self) -> Option<LateAction> {
@@ -1345,6 +1387,17 @@ impl Failure {
     }
 }
 
+/// Some actions can end a session but start before taking its key. Count them as soon as the user
+/// commits to them, even if a later check or edit keeps the command from going out.
+pub(crate) fn starting_session_end(session: &str, cx: &mut App) {
+    if let Some(operations) = crate::session::current_operations(cx) {
+        operations.update(cx, |operations, cx| {
+            operations.record_ending(session);
+            cx.notify();
+        });
+    }
+}
+
 /// The operation store of one UI session: the work in flight on each key, and the last refusal or partial result of
 /// each.
 ///
@@ -1356,6 +1409,7 @@ pub struct Operations {
     failures: HashMap<OpKey, Failure>,
     removals: HashMap<OpKey, RemovalLine>,
     recent_tab_closes: HashMap<OpKey, Instant>,
+    ending_counts: HashMap<String, u64>,
     retired: bool,
 }
 
@@ -1368,8 +1422,29 @@ impl Operations {
             failures: HashMap::new(),
             removals: HashMap::new(),
             recent_tab_closes: HashMap::new(),
+            ending_counts: HashMap::new(),
             retired: false,
         }
+    }
+
+    /// A new tab compares this with the count at the press. GPUI can combine the notifications
+    /// for a Stop and its refusal, so checking what's still in flight would miss the Stop.
+    /// Only a change matters. A reservation and the command it lets through can both count.
+    pub(crate) fn ending_count(&self, session: &str) -> u64 {
+        self.ending_counts.get(session).copied().unwrap_or_default()
+    }
+
+    /// Count only admitted work. A locally refused press cannot affect a waiting tab.
+    fn record_session_work(&mut self, key: &OpKey, work: Work) {
+        if let Key::Session(session) = &key.0
+            && work.ends_session()
+        {
+            self.record_ending(session);
+        }
+    }
+
+    fn record_ending(&mut self, session: &str) {
+        *self.ending_counts.entry(session.to_owned()).or_default() += 1;
     }
 
     /// The pane that sees a tab disappear may have opened after the close
@@ -1513,6 +1588,7 @@ impl Operations {
         } = command;
         let baseline = Baseline::capture(key, work, cx);
         let reply = self.handle.command_in_lane(work.lane(), method, path, body);
+        self.record_session_work(key, work);
         // Every way to ask for Restart comes through here. A queued hold or a local
         // refusal isn't a request, and a replacement observed later may be someone else's.
         if let (Work::Restart, Key::Session(session)) = (work, &key.0) {
@@ -2099,6 +2175,7 @@ impl Operations {
         cx: &mut Context<Operations>,
     ) -> Result<(), NotStarted> {
         self.check_admission(key)?;
+        self.record_session_work(key, work);
         if self
             .failures
             .get(key)
@@ -2190,6 +2267,7 @@ impl Operations {
         self.failures.clear();
         self.removals.clear();
         self.recent_tab_closes.clear();
+        self.ending_counts.clear();
         cx.notify();
     }
 }

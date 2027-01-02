@@ -11,7 +11,8 @@
 //! status chimes.
 //!
 //! A notice can carry the host values it names. The banners for an interrupted or failed upload, an ended download,
-//! an unfinished copy and a refused tab close keep the title, file names, saved path or host's message as host text.
+//! an unfinished copy, a refused tab close and discarded typing keep the title, file names, saved path or host's
+//! message as host text.
 //! They remain safe to draw after the session row and terminal are gone. The one for a host command keeps the host's
 //! name as its row in Hosts shows it. A waiting launch notice follows its source's title while the session is listed.
 
@@ -61,6 +62,8 @@ pub enum Notice {
     /// would have, is gone or has dropped the tab (R-W9PAV, `terminal::set`). If the user comes back to the session and
     /// the tab is still listed, its line shows there as well.
     TabCloseRefused(Rc<RefusedTabClose>),
+    /// The opening terminal tab couldn't tell the user that it discarded their typing (R-8E0C9).
+    TypingDiscarded(Rc<DiscardedTyping>),
     /// The helm refused an explicit Don't show again after the highlights dialog closed.
     UpgradeHighlightsOptOutFailed,
     /// Setting up a host or sandbox that Hosts doesn't list yet didn't start, and only the line at the top of Hosts
@@ -128,6 +131,15 @@ impl DroppedTransfer {
 }
 
 impl Notice {
+    /// The session can already be gone. Take its title from when the user opened the tab.
+    /// Two such tabs in one session need separate Dismiss buttons even when the words match.
+    pub(crate) fn discarded_typing(title: Option<HostText>) -> Self {
+        Self::TypingDiscarded(Rc::new(DiscardedTyping {
+            occurrence: next_occurrence(),
+            title: title.filter(|title| !title.raw().is_empty()),
+        }))
+    }
+
     /// The notice's accessible text, with every host value in it escaped. A banner draws [`Notice::sentence`] instead,
     /// so each file name, session title and host message keeps its direction isolation.
     pub fn text(&self) -> SharedString {
@@ -155,6 +167,7 @@ impl Notice {
             Notice::CopyInterrupted(copy) => copy.sentence().accessible_name(),
             Notice::KeptRecording(kept) => kept.sentence().accessible_name(),
             Notice::TabCloseRefused(refused) => refused.sentence().accessible_name(),
+            Notice::TypingDiscarded(discard) => discard.sentence().accessible_name(),
             Notice::MicrophoneNotChanged(action, reason) => {
                 microphone_sentence(action, reason).accessible_name()
             }
@@ -193,6 +206,7 @@ impl Notice {
             Notice::CopyInterrupted(copy) => copy.sentence().with_id(id),
             Notice::KeptRecording(kept) => kept.sentence().with_id(id),
             Notice::TabCloseRefused(refused) => refused.sentence().with_id(id),
+            Notice::TypingDiscarded(discard) => discard.sentence().with_id(id),
             Notice::HostCommand(command) => command.sentence().with_id(id),
             Notice::MicrophoneNotChanged(action, reason) => {
                 microphone_sentence(action, reason).with_id(id)
@@ -956,6 +970,30 @@ impl RefusedTabClose {
         sentence
             .text(": ")
             .line(&Line::Sentence(self.reason.clone()))
+    }
+}
+
+/// A discard identifies the session without keeping any of what the user typed.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct DiscardedTyping {
+    occurrence: u64,
+    title: Option<HostText>,
+}
+
+impl DiscardedTyping {
+    /// Dismiss follows this one discard across redraws and resets.
+    pub(crate) fn key(&self) -> u64 {
+        self.occurrence
+    }
+
+    /// A failed input handover says nothing about whether the shell itself started.
+    fn sentence(&self) -> HostSentence {
+        let mut line = HostSentence::new(("notice-discarded-typing", self.key()))
+            .text("Your input for a new terminal tab");
+        if let Some(title) = &self.title {
+            line = line.text(" in ").host(title);
+        }
+        line.text(" couldn't be sent and was discarded. If that terminal is open, try again there.")
     }
 }
 

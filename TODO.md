@@ -86,10 +86,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
-- **Let typing start immediately in a new tab.** Make it so when you create a new tab (e.g. you're in an agent session
-  and click + to open a terminal tab) you can immediately start typing and keystrokes are queued up, instead of the
-  current behavior, which seems to be intentionally different. Plan: `plans/queue/type-ahead-in-new-tab.md`.
-
 - **After `/new` in Grok, Restart still offers the old conversation until the next prompt.** Grok Build 2.0.31 clears
   the screen on `/new` but sends its `SessionStart` (source `new`, with the new ID) only when the next prompt is
   submitted. 2.0.15 sent it on the command itself, so Farhelm withdrew Restart right away. Now Restart stays available

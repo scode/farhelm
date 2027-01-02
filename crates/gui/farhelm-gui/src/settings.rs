@@ -673,11 +673,14 @@ pub(crate) fn claude_allowed(cx: &App) -> bool {
     })
 }
 
-/// Both entry points must show the same terms. The link leaves the question
-/// open and pressing Enter on the initial answer leaves the preference alone.
+/// Every entry point must show the same terms. The link leaves the question open and pressing
+/// Enter on the initial answer leaves the preference alone. Each accepted save calls `saving`
+/// so the launcher can record the user's decision even if the write fails. Only a confirmed
+/// save can call `stored` to continue the launch.
 pub(crate) fn ask_claude_consent(
     subject: crate::layers::Subject,
     home_on_escape: bool,
+    saving: impl Fn(&mut App) + 'static,
     stored: impl FnOnce(Mark, &mut App) + 'static,
     window: &mut Window,
     cx: &mut App,
@@ -749,6 +752,9 @@ pub(crate) fn ask_claude_consent(
                     }
                 })
             });
+            if started.is_ok() {
+                saving(cx);
+            }
             if let Err(reason) = started
                 && let Some(attempt) = pending.take()
             {
@@ -1981,6 +1987,7 @@ impl SettingsDialog {
                         ask_claude_consent(
                             layers::Subject::of(&dialog),
                             false,
+                            |_| {},
                             |_, _| {},
                             window,
                             cx,

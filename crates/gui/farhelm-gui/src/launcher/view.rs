@@ -2423,6 +2423,14 @@ impl Launcher {
         self.uses_claude_sdk() && !crate::settings::claude_allowed(cx)
     }
 
+    /// A press or answer can commit to Replace with while only a setting read or write is in flight.
+    /// Record it before the outcome can withdraw the launch or take the session's key (R-8E0C9).
+    fn record_pending_replacement(&self, cx: &mut App) {
+        if let Mode::ReplaceWith { source } = &self.draft.mode {
+            crate::operations::starting_session_end(source, cx);
+        }
+    }
+
     /// Keep the launcher underneath the disclosure. The preference applies to
     /// the whole helm, but the press that opened it applies only to this draft
     /// and installation. A later press must repeat the normal YOLO checks.
@@ -2448,9 +2456,13 @@ impl Launcher {
         };
         let weak = cx.weak_entity();
         let handle = window.window_handle();
+        let saving = weak.clone();
         crate::settings::ask_claude_consent(
             crate::layers::Subject::of(&cx.entity()),
             false,
+            move |cx| {
+                let _ = saving.update(cx, |launcher, cx| launcher.record_pending_replacement(cx));
+            },
             move |accepted, cx| {
                 let _ = handle.update(cx, |_, window, cx| {
                     let _ = weak.update(cx, |launcher, cx| {

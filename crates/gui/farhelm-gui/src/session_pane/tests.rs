@@ -7437,14 +7437,24 @@ mod voice {
     /// Show a live shell tab of session `a`, where dictation is refused, and
     /// return the index of its stream.
     fn open_shell(fleet: &mut Fleet<'_>) -> usize {
+        list_shell(fleet);
+        click(fleet.cx, "session-terminal-tab-tab-0");
+        settle(fleet.cx);
+        start_shell(fleet)
+    }
+
+    /// Leave the terminal attaching so the test can control when the opening tab gives way.
+    fn list_shell(fleet: &mut Fleet<'_>) {
         fleet.helm.push(change(
             listing_meta(&["a", "b"], 2, false),
             &[session("a").tabs(1)],
             &[],
         ));
         settle(fleet.cx);
-        click(fleet.cx, "session-terminal-tab-tab-0");
-        settle(fleet.cx);
+    }
+
+    /// Finish replay on the shell's own stream so any buffered keys would be observable there.
+    fn start_shell(fleet: &mut Fleet<'_>) -> usize {
         let shell = fleet
             .opened
             .borrow()
@@ -7453,11 +7463,33 @@ mod voice {
             .expect("the shell tab attached");
         fleet.go_live(shell);
         assert!(terminal_focused(fleet.cx));
+        assert!(!test_support::drawn(fleet.cx, "terminal-opening"));
         shell
     }
 
+    /// Acknowledge New terminal but withhold the row. The next open is allowed, and
+    /// dictation has to find the opening tab before there's a shell to draw its refusal.
+    fn opening_shell(fleet: &mut Fleet<'_>, id: &str) {
+        crate::session_list::tests::acknowledge_commands(&mut fleet.helm);
+        keys(fleet.cx, crate::actions::NEW_TERMINAL_TAB_CHORD);
+        let request = fleet
+            .helm
+            .commands()
+            .into_iter()
+            .find(|cmd| cmd.path == "/api/sessions/a/tabs")
+            .expect("New terminal");
+        fleet.helm.reply(
+            request.id,
+            200,
+            Some(serde_json::json!({"tab": {"id": id}})),
+        );
+        settle(fleet.cx);
+        assert!(test_support::drawn(fleet.cx, "terminal-opening"));
+        assert!(terminal_focused(fleet.cx));
+    }
+
     /// Press Right Option where dictation can't start and check that the
-    /// refusal is on screen, which the next two tests depend on.
+    /// refusal is on screen before testing what clears it.
     fn refused_press(cx: &mut VisualTestContext) {
         cx.simulate_event(option(61, true));
         settle(cx);
@@ -7470,6 +7502,108 @@ mod voice {
                 |status| matches!(status.phase, controller::Phase::Error(message) if message.contains("main tab")),
             )
         })
+    }
+
+    const SHELL_REFUSAL: &str = "Voice dictation works only in the main tab of an agent session.";
+
+    /// A configured shortcut could otherwise be sent as a key to the new shell. Consume
+    /// the press and its repeats and keep the accessible refusal for its original eight
+    /// seconds, even when the terminal takes over with only one second left.
+    #[gpui::test]
+    fn voice_shortcut_on_an_opening_tab_never_reaches_the_shell(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        let prefs = preferences_state(farhelm_proto::ui_channel::Preferences {
+            visit_history: vec!["a".into()],
+            welcome_seen: Some(true),
+            voice_shortcut: Some("f5".into()),
+            ..Default::default()
+        });
+        fleet.helm.push(CollectionChanges {
+            collection: Collection::Preferences,
+            meta: prefs.meta,
+            upsert: prefs.entries,
+            remove: Vec::new(),
+        });
+        settle(fleet.cx);
+        assert_eq!(fleet.cx.update(|_, cx| controller::shortcut(cx)), "f5");
+        opening_shell(&mut fleet, "tab-0");
+        press(fleet.cx, "f5", false);
+        press(fleet.cx, "f5", true);
+        release(fleet.cx, "f5");
+        check_hint(fleet.cx, SHELL_REFUSAL, false);
+        advance(fleet.cx, Duration::from_secs(7));
+        list_shell(&mut fleet);
+        let shell = start_shell(&mut fleet);
+        check_hint(fleet.cx, SHELL_REFUSAL, false);
+        advance(fleet.cx, Duration::from_secs(1));
+        assert!(!refusal_shown(fleet.cx));
+        assert!(mic.starts.borrow().is_empty());
+        assert!(fleet.input(shell).is_empty());
+        assert!(fleet.input(0).is_empty());
+    }
+
+    /// Option can start an ordinary chord on either side of the handoff. A joining key
+    /// still types. Both a key and a mouse press clear the refusal.
+    #[gpui::test]
+    fn voice_refusal_on_an_opening_tab_yields_to_chords(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton};
+
+        let (mut fleet, mic, _transfers) = live(cx);
+        opening_shell(&mut fleet, "tab-0");
+        refused_press(fleet.cx);
+        press(fleet.cx, "alt-backspace", false);
+        assert!(!refusal_shown(fleet.cx));
+        release(fleet.cx, "alt-backspace");
+        fleet.cx.simulate_event(option(61, false));
+        refused_press(fleet.cx);
+        let at = test_support::center(fleet.cx, "terminal-opening");
+        fleet.cx.simulate_mouse_move(at, None, Modifiers::alt());
+        assert!(refusal_shown(fleet.cx));
+        fleet
+            .cx
+            .simulate_mouse_down(at, MouseButton::Left, Modifiers::alt());
+        assert!(!refusal_shown(fleet.cx));
+        fleet
+            .cx
+            .simulate_mouse_up(at, MouseButton::Left, Modifiers::alt());
+        fleet.cx.simulate_event(option(61, false));
+        settle(fleet.cx);
+
+        assert!(terminal_focused(fleet.cx));
+        refused_press(fleet.cx);
+        list_shell(&mut fleet);
+        let shell = start_shell(&mut fleet);
+        check_hint(fleet.cx, SHELL_REFUSAL, false);
+        let input = fleet.input(shell);
+        assert!(
+            matches!(input.as_slice(), [(GridInput::Key { key, .. }, true)] if key == "Backspace"),
+            "{input:?}"
+        );
+        press(fleet.cx, "alt-backspace", false);
+        assert!(!refusal_shown(fleet.cx));
+        release(fleet.cx, "alt-backspace");
+        fleet.cx.simulate_event(option(61, false));
+        settle(fleet.cx);
+        assert_eq!(fleet.input(shell), input);
+        assert!(mic.starts.borrow().is_empty());
+        assert!(fleet.input(0).is_empty());
+    }
+
+    /// Two successive openings share a terminal set. Reusing that set to draw a refusal
+    /// must not bring the old one back on the next open.
+    #[gpui::test]
+    fn voice_refusal_ends_when_leaving_an_opening_tab(cx: &mut TestAppContext) {
+        let (mut fleet, _mic, _transfers) = live(cx);
+        opening_shell(&mut fleet, "tab-0");
+        refused_press(fleet.cx);
+        fleet.cx.simulate_event(option(61, false));
+        check_hint(fleet.cx, SHELL_REFUSAL, false);
+        click(fleet.cx, crate::terminal::set::AGENT_TAB_ID);
+        settle(fleet.cx);
+        assert!(!test_support::drawn(fleet.cx, "terminal-opening"));
+        assert!(!refusal_shown(fleet.cx));
+        opening_shell(&mut fleet, "tab-1");
+        assert!(node(&frame(fleet.cx), "voice-readiness").is_none());
     }
 
     /// The dictation modifier also types characters and shortcuts. In a shell

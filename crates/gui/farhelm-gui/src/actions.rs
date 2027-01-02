@@ -747,14 +747,20 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     {
         cx.stop_propagation();
     } else if !down.is_held
-        && (down.keystroke.modifiers.platform || down.keystroke.modifiers.control)
+        && (down.keystroke.modifiers.platform
+            || down.keystroke.modifiers.control
+            || down.keystroke.modifiers.shift && down.keystroke.key == "insert")
         && let Some(name) = first_binding_name(&down.keystroke, &event.context_stack, cx)
         && (name == ToggleSessionListFocus.name()
             || name == OpenSettings.name()
             // The opening tab shares the grid's key context but has no Copy handler. GPUI still delivers
             // that press to the pane, so counting it here too would queue a second signal (R-11XY6).
             || (name == CopyTerminalSelection.name()
-                && window.is_action_available(&CopyTerminalSelection, cx)))
+                && window.is_action_available(&CopyTerminalSelection, cx))
+            // A live terminal reports the paste through its input. On the opening tab the
+            // paste may wait, or be discarded entirely, so count the key now (R-0Y33Y).
+            || ((name == Paste.name() || name == PasteViaFileUpload.name())
+                && controller::focused_opening(window, cx).is_some()))
     {
         // The binding consumes the press before the pane's key listener sees it. Count it here, where we still
         // know which pane had focus and can distinguish a key from the gear or the Mac menu. Copy counts even

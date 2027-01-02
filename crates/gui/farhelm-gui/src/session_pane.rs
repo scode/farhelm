@@ -1056,13 +1056,12 @@ impl SessionPane {
         }
     }
 
-    /// Whether an input method is composing in the shown surface: the shown terminal holds focus and has marked text,
-    /// or the shown directly integrated agent's prompt editor, or the text box of the form it waits on, is drawn, holds
-    /// focus and has marked text. The session
-    /// shortcuts can reach the main view before the surface sees their keys, so they ask the surface directly
-    /// (R-VDCN9). Marked text left in an editor that lost focus, or that an inert or closed surface no longer draws, is
-    /// no composition: no key can be part of it, and counting it would hold the shortcuts back for as long as the
-    /// surface lived (`DirectAgentView::composer_state`, `TextInputState::is_composing`).
+    /// Whether an input method is composing in the focused terminal, opening tab, prompt editor
+    /// or form field. Session shortcuts can reach the main view before the surface sees their
+    /// keys, so they ask the surface directly (R-VDCN9). Ignore marked text left in an editor
+    /// that lost focus or that an inert or closed surface no longer draws. No key can be part
+    /// of it, and counting it would hold the shortcuts back for as long as the surface lived
+    /// (`DirectAgentView::composer_state`, `TextInputState::is_composing`).
     ///
     /// An associated function on the pane's entity rather than a method: reading a text field's marked text takes the
     /// window and the app mutably (`TextInputState::is_composing`), which a borrow of the pane would hold.
@@ -1081,6 +1080,9 @@ impl SessionPane {
             return false;
         };
         let set = set.read(cx);
+        if set.opening_is_composing(window) {
+            return true;
+        }
         if let Some(terminal) = set.shown() {
             return terminal.read(cx).is_composing(window);
         }

@@ -384,6 +384,11 @@ impl Launcher {
         });
         if let Some(state) = &mut self.hook_question {
             state.press = press;
+            // A retained press can replace the source without another keystroke. Record it here
+            // even though an edit can still take it back (R-8E0C9).
+            if state.press.is_some() {
+                self.record_pending_replacement(cx);
+            }
         }
         if refused {
             self.launch(source, mark, window, cx);
@@ -770,6 +775,9 @@ fn save(
     let pending = Rc::new(Cell::new(Some(attempt)));
     let settling = pending.clone();
     let continuing = launcher.clone();
+    // Neither "Don't ask again" nor enabling setup beside an unavailable launch authorizes a
+    // replacement. A launch shown with "Set up and replace" does, once the write starts (R-8E0C9).
+    let launches = enable && answer.shown_launch.is_some();
     let started = operations.update(cx, |operations, cx| {
         operations.start(&OpKey::preferences(), command, cx, move |settled, cx| {
             let Some(attempt) = settling.take() else {
@@ -802,7 +810,7 @@ fn save(
             let _ = continuing.update(cx, |_, cx| cx.notify());
         })
     });
-    if let Err(error) = started
+    if let Err(error) = &started
         && let Some(attempt) = pending.take()
     {
         attempt.failed(
@@ -815,5 +823,10 @@ fn save(
             cx,
         );
     }
-    let _ = launcher.update(cx, |_, cx| cx.notify());
+    let _ = launcher.update(cx, |launcher, cx| {
+        if started.is_ok() && launches {
+            launcher.record_pending_replacement(cx);
+        }
+        cx.notify();
+    });
 }

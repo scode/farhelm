@@ -704,7 +704,8 @@ fn is_banner(notice: &Notice) -> bool {
         | Notice::UploadFailed(_)
         | Notice::DownloadEnded(_)
         | Notice::CopyInterrupted(_)
-        | Notice::TabCloseRefused(_) => true,
+        | Notice::TabCloseRefused(_)
+        | Notice::TypingDiscarded(_) => true,
         Notice::LateAnswer { .. } => false,
     }
 }
@@ -975,7 +976,8 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
         Notice::InterruptedUpload(_)
         | Notice::UploadFailed(_)
         | Notice::CopyInterrupted(_)
-        | Notice::TabCloseRefused(_) => Banner::new(words).flush_wrapped_actions(),
+        | Notice::TabCloseRefused(_)
+        | Notice::TypingDiscarded(_) => Banner::new(words).flush_wrapped_actions(),
         // Only a session that still exists can show the recording again if we hide its notice.
         // Remember that choice with the recording.
         Notice::KeptRecording(kept) => {
@@ -994,6 +996,9 @@ pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
         }
         Notice::TabCloseRefused(refused) => {
             format!("notice-dismiss-refused-tab-close-{}", refused.key())
+        }
+        Notice::TypingDiscarded(discard) => {
+            format!("notice-dismiss-discarded-typing-{}", discard.key())
         }
         Notice::HostCommand(command) => format!("notice-dismiss-host-{}", command.host()),
         _ => format!("notice-dismiss-{notice:?}"),

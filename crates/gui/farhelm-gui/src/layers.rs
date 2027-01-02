@@ -227,13 +227,21 @@ impl LayerId {
     }
 }
 
+/// An owner can keep an answered question, or stop drawing an unanswered one.
+/// The Cancel handle tells us whether it's drawn. The weak reference in `is_open` tells us
+/// whether it still needs an answer, including the time a fallible answer is in flight.
+struct InlineQuestion {
+    cancel: WeakFocusHandle,
+    is_open: Box<dyn Fn(&App) -> bool>,
+}
+
 /// One window's overlays: its open layers, display-only slots, approval region and tooltip.
 pub struct LayerStack {
     window: AnyWindowHandle,
     layers: Vec<Layer>,
     /// Inline questions have no layer. Their Cancel handles tell us which surface actually draws one,
     /// even when an owner keeps an undrawn question alive (R-BTVHC).
-    inline_questions: Vec<WeakFocusHandle>,
+    inline_questions: Vec<InlineQuestion>,
     cues: cue::Cues,
     next_id: u64,
     /// The latest layer to take focus, even if it has since closed. A delayed startup dialog can tell that
@@ -313,7 +321,9 @@ struct Layer {
     /// independently of keyboard focus and of the card itself.
     from_card: bool,
     /// Exposing a question or menu after a card detour requires a safe return even if the card remains.
-    question_or_menu: bool,
+    menu: bool,
+    /// Only questions prevent a new terminal from sending held typing.
+    question: bool,
     /// This layer's own control to return to after a visit to the cards (R-EN4P4). A click on empty space can
     /// focus the container, which must never replace this record (R-JM7S7).
     last_focused: Option<WeakFocusHandle>,
@@ -1579,7 +1589,8 @@ fn open(
             opener,
             opener_on_card,
             from_card: false,
-            question_or_menu: menu,
+            menu,
+            question: false,
             last_focused: None,
             safe_return: start.as_ref().map(FocusHandle::downgrade),
             opening_start: start.as_ref().map(FocusHandle::downgrade),
@@ -2257,6 +2268,22 @@ pub fn any_open(window: &Window, cx: &App) -> bool {
     stack(window, cx).is_some_and(|stack| !stack.read(cx).layers.is_empty())
 }
 
+/// A question can cover several sessions (e.g. deleting a sandbox). Include questions underneath another dialog
+/// in the window-wide check for R-7KJS4.
+pub(crate) fn question_open(window: &Window, cx: &App) -> bool {
+    stack(window, cx).is_some_and(|stack| {
+        let stack = stack.read(cx);
+        stack.layers.iter().any(|layer| layer.question)
+            || stack.inline_questions.iter().any(|question| {
+                question.cancel.upgrade().is_some_and(|cancel| {
+                    focus::root_handle(window, cx)
+                        .is_some_and(|root| root.contains(&cancel, window))
+                        && (question.is_open)(cx)
+                })
+            })
+    })
+}
+
 /// Whether a layer that holds focus is open in `window`: any but a popover that never takes focus. Where the focus
 /// coordinator keeps focus from leaving the topmost layer for the page behind it, this is the test, since with only
 /// such a popover open focus is on the page already.
@@ -2407,13 +2434,21 @@ pub(crate) fn remember_focus(control: &FocusHandle, window: &Window, cx: &mut Ap
 
 /// Remember an inline question without making it a layer or keeping it alive. Its owner supplies
 /// the fallback, so Cancel here identifies the question but is not itself the destination.
-pub(crate) fn register_inline_question(cancel: &FocusHandle, window: &Window, cx: &mut App) {
+pub(crate) fn register_inline_question(
+    cancel: &FocusHandle,
+    is_open: impl Fn(&App) -> bool + 'static,
+    window: &Window,
+    cx: &mut App,
+) {
     if let Some(stack) = stack(window, cx) {
         stack.update(cx, |stack, _| {
             stack
                 .inline_questions
-                .retain(|handle| handle.upgrade().is_some());
-            stack.inline_questions.push(cancel.downgrade());
+                .retain(|question| question.cancel.upgrade().is_some());
+            stack.inline_questions.push(InlineQuestion {
+                cancel: cancel.downgrade(),
+                is_open: Box::new(is_open),
+            });
         });
     }
 }
@@ -2424,7 +2459,7 @@ pub(crate) fn set_safe_return(id: LayerId, target: &FocusHandle, window: &Window
         stack.update(cx, |stack, _| {
             if let Some(layer) = stack.layers.iter_mut().find(|layer| layer.id == id) {
                 layer.safe_return = Some(target.downgrade());
-                layer.question_or_menu = true;
+                layer.question = true;
             }
         });
     }
@@ -2974,7 +3009,7 @@ impl LayerStack {
     /// that dialog's return. With no layer left, an inline page question still needs protection.
     fn requires_safe_return(&self, window: &Window, cx: &App) -> bool {
         let top = self.layers.iter().rev().find(|layer| layer.takes_focus);
-        if top.is_some_and(|layer| layer.question_or_menu) {
+        if top.is_some_and(|layer| layer.question || layer.menu) {
             return true;
         }
         let owner = top
@@ -2982,7 +3017,7 @@ impl LayerStack {
             .or_else(|| focus::root_handle(window, cx));
         self.inline_questions
             .iter()
-            .filter_map(WeakFocusHandle::upgrade)
+            .filter_map(|question| question.cancel.upgrade())
             .any(|cancel| {
                 owner
                     .as_ref()

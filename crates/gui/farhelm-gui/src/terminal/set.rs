@@ -47,8 +47,9 @@
 //!   It is refused with the session's other lifecycle commands (`session_list::menu::refused`, which covers the
 //!   questions drawn in place), beside the recovery card, and while a question, dialog or menu holds the keyboard
 //!   (R-DEXZZ, R-M0DN7, R-S4T8H); the helm's refusal shows on the session's row and header as "Open tab: " and the
-//!   helm's words. An admitted open takes the keyboard at once. Its local tab gives way to the shell once the helm
-//!   has answered and listed it, in either order. Each tab's × (`DELETE /api/sessions/{id}/tabs/{tab}`) runs on that
+//!   helm's words. An admitted open takes the keyboard at once. Once the reply names a listed tab (either order),
+//!   that tab takes its place in the strip. The keyboard stays with the placeholder until the shell takes input
+//!   or the wait ends (R-8E0C9). Each tab's × (`DELETE /api/sessions/{id}/tabs/{tab}`) runs on that
 //!   tab's own key, so siblings close side by side. A close holds no lifecycle actions. It asks first under the ×,
 //!   naming the tab and that its shell and everything it started die, unless **Skip session confirmations** is on
 //!   (R-CR7XB: the switch skips "terminal-tab Close"). A refused close shows under the strip, on a line of that tab's
@@ -59,8 +60,8 @@
 //!   At the helm's deadline both operations instead leave a neutral line until the pushed result or Dismiss.
 //!   A close names the tab on that line too. Dismiss hides the wait without affecting a late report in Notifications.
 //!   A late open has no reply naming the new tab, so it never selects or focuses it
-//!   (R-Z6GFB). The opening tab stays selected and inert until the user leaves it, so what they type while waiting
-//!   can't land in the agent.
+//!   (R-Z6GFB). After a discard the opening tab keeps the keyboard until the user leaves it, so the rest of
+//!   a command can't land in the agent.
 //!
 //! - **The close chord closes only the tab on screen.** The shown tab can change with no press of the user's (its
 //!   shell exits or another window closes it and the strip falls back to the tab on its left, or a remembered tab is
@@ -140,6 +141,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, svg,
 };
 
+mod early;
 #[cfg(test)]
 mod tests;
 
@@ -888,20 +890,50 @@ fn agent_tab_face(label: String, ink: Hsla) -> impl IntoElement {
         )
 }
 
-/// A local selection layered over the last real choice. It has no host identity, stream or input
-/// buffer. The same focus handle survives a refusal so Enter can't fall through to the agent.
+/// Typing belongs to one New terminal press until its own shell takes input (R-8E0C9). The press
+/// identifies it even out of sight, before we know which shell that is. The same focus handle
+/// survives a refusal so Enter can't fall through to the agent.
 struct Opening {
     mark: Mark,
+    /// Last choice of this placeholder, including a return after choosing a different tab.
+    selected: Mark,
+    window: AnyWindowHandle,
+    title: Option<HostText>,
+    ending_count: u64,
+    input: early::Input,
+    /// Only the reply can identify the tab. Once listed, losing it ends the wait.
+    id: Option<String>,
+    listed: bool,
+    /// Shells known before the press can't be the new one (R-NQFDG). A short
+    /// row can omit the remembered tab, and an earlier reply can beat its row.
+    preexisting: HashSet<String>,
+    /// A close can start or a shell exit between the row and the reply. In the former
+    /// case the user called off their typing. In the latter we owe them an explanation.
+    closed: HashSet<String>,
+    /// Only the request owns the slot. After settlement every discard can report immediately.
+    unseen: std::rc::Weak<Cell<Option<UnseenTyping>>>,
+    /// The left neighbor at removal. That neighbor can go too before we learn which shell was ours.
+    gone: HashMap<String, Option<String>>,
+    /// The unavailable card has covered the explanation since the discard.
+    covered: bool,
     focus: FocusHandle,
     dismiss: FocusHandle,
     progress: OpeningProgress,
 }
 
-/// How far the request behind an [`Opening`] got. Every state keeps the keyboard and discards what is typed.
+/// A close overtook the open reply locally. Keep just enough to tell whether
+/// the user called the typing off, even if the entire set goes before the reply.
+struct UnseenTyping {
+    closed: HashSet<String>,
+    title: Option<HostText>,
+}
+
+/// Only Pending accepts input. An unsuccessful reply can still explain a discard.
 #[derive(Clone, Copy, PartialEq)]
 enum OpeningProgress {
-    /// No reply yet, or a reply naming a tab the list doesn't show yet.
+    /// Waiting for the reply, the row, or the terminal's first connection.
     Pending,
+    Discarded,
     /// The helm stopped holding the reply but still waits for the host (R-Z6GFB). The shell may yet join the
     /// strip, and no reply will say which tab it is, so this state never resolves itself. Its words must stay true
     /// after the shell has arrived or failed.
@@ -915,10 +947,29 @@ enum OpeningProgress {
 }
 
 impl Opening {
+    /// Before the reply the row can narrow down the candidates but can't identify our shell.
+    fn could_be(&self, id: &str) -> bool {
+        match &self.id {
+            Some(wanted) => wanted == id,
+            None => !self.preexisting.contains(id),
+        }
+    }
+
+    /// The real tab takes the placeholder's place in the strip before the keyboard changes hands.
+    fn waiting_tab(&self) -> Option<&str> {
+        self.id
+            .as_deref()
+            .filter(|_| self.listed && self.progress == OpeningProgress::Pending)
+    }
+
     /// The strip and All tabs show the same selection without assigning it a shell number.
     fn words(&self) -> (&'static str, &'static str) {
         match self.progress {
             OpeningProgress::Pending => ("Opening…", "Opening a new terminal tab"),
+            OpeningProgress::Discarded => (
+                "Input discarded",
+                "Couldn't send your input to the new terminal tab",
+            ),
             OpeningProgress::Delayed => (
                 "Open delayed",
                 "The host didn't confirm the new terminal tab in time to switch to it",
@@ -931,25 +982,397 @@ impl Opening {
     }
 }
 
-/// Replace only the still-selected placeholder for this request. Typing at it advances the input
-/// mark but still belongs to the new tab. A filter, dialog or other control keeps its own focus.
-fn choose_in(
-    set: &Entity<TerminalSet>,
-    id: String,
-    mark: Mark,
-    window: AnyWindowHandle,
-    cx: &mut App,
-) {
-    let set = set.clone();
-    let _ = window.update(cx, move |_, window, cx| {
-        set.update(cx, |set, cx| {
-            let Some(opening) = &set.opening else { return };
-            if opening.mark != mark || set.parked {
+impl TerminalSet {
+    /// Changing tabs abandons a composition, as for a live terminal. A paste already requested
+    /// still belongs to the old press, even if its clipboard read hasn't returned.
+    fn leave_opening(&mut self, cx: &mut Context<Self>) {
+        if let Some(mut opening) = self.opening.take() {
+            crate::voice::controller::interrupt_target(cx.entity_id(), Stopped::Switched, cx);
+            opening.input.leave();
+            if !opening.input.is_empty() {
+                self.hidden_openings.push(opening);
+            }
+        }
+    }
+
+    /// Dismiss calls off the wait. A second press of New terminal may have left another
+    /// waiting tab underneath, so reveal it through the usual choice path. Landing on the agent
+    /// that way isn't always the user's choice. If it stands in for a remembered shell that
+    /// couldn't attach, the session must still return to that shell later (R-Z88Y9).
+    fn dismiss_opening(&mut self, mark: Mark, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.inert
+            && let Some(opening) = &mut self.opening
+            && opening.mark == mark
+        {
+            opening.input = early::Input::default();
+            // Until the new tab is listed nothing has replaced the remembered one. Afterwards
+            // the record names the new tab and has to go back to what Dismiss reveals.
+            let remembered = (!opening.listed && self.chosen.is_none())
+                .then(|| {
+                    cx.default_global::<ShownTerminals>()
+                        .0
+                        .get(&self.key)
+                        .cloned()
+                })
+                .flatten();
+            self.choose(self.chosen.clone(), &Mark::take(cx), window, cx);
+            if let Some(id) = remembered {
+                self.remember(Some(&id), cx);
+            }
+        }
+    }
+
+    /// Before the reply, any shell first known since the press could be ours.
+    /// Both × buttons need the same mark while closing it would lose typing (R-XY93X).
+    fn close_discards(&self, id: &str, skips: bool) -> bool {
+        skips
+            && self
+                .opening
+                .iter()
+                .chain(&self.hidden_openings)
+                .any(|opening| {
+                    opening.progress == OpeningProgress::Pending
+                        && !opening.input.is_empty()
+                        && opening.could_be(id)
+                })
+    }
+
+    /// A close counts at admission, even if it later fails. Before the reply the tab can
+    /// be closed by its × but we can't tell yet whether the user meant this opening.
+    fn cancel_closed(&mut self, id: &str, cx: &mut Context<Self>) {
+        for opening in self.opening.iter_mut().chain(&mut self.hidden_openings) {
+            // Typing may still arrive between this press and the open reply.
+            if opening.id.is_none()
+                && opening.could_be(id)
+                && matches!(
+                    opening.progress,
+                    OpeningProgress::Pending | OpeningProgress::Discarded
+                )
+            {
+                opening.closed.insert(id.to_owned());
+            }
+        }
+        self.hidden_openings.retain(|o| o.id.as_deref() != Some(id));
+        if let Some(opening) = &mut self.opening
+            && opening.id.as_deref() == Some(id)
+        {
+            opening.input = early::Input::default();
+            self.set_choice(Some(id.to_owned()), cx);
+            self.take_carried(cx);
+            cx.notify();
+        }
+    }
+
+    /// Do the check both on notification and at intake and delivery. An operation can
+    /// have started and finished by the time GPUI delivers its first notification.
+    fn can_hold(&self, opening: &Opening, cx: &App) -> bool {
+        !self.parked
+            && !self.inert
+            && opening.progress == OpeningProgress::Pending
+            && session::current_ui_session(cx) == Some(self.session.entity_id())
+            && session::current_operations(cx)
+                .is_some_and(|ops| ops.read(cx).ending_count(&self.key) == opening.ending_count)
+    }
+
+    /// Empty openings still show a connecting shell. If an operation started in the
+    /// meantime, the first attempt to type will explain why it couldn't be sent.
+    fn check_openings(&mut self, cx: &mut Context<Self>) {
+        let discard: Vec<_> = self
+            .opening
+            .iter()
+            .chain(&self.hidden_openings)
+            .filter(|o| !o.input.is_empty() && !self.can_hold(o, cx))
+            .map(|o| o.mark)
+            .collect();
+        for mark in discard {
+            self.discard_opening(mark, cx);
+        }
+    }
+
+    /// A discard ends the entire command (R-8E0C9). Only the visible placeholder
+    /// survives to explain that. Late replies can add a reason but can't resume typing.
+    fn discard_opening(&mut self, mark: Mark, cx: &mut Context<Self>) {
+        if let Some(opening) = &mut self.opening
+            && opening.mark == mark
+        {
+            if opening.progress == OpeningProgress::Pending {
+                // A failed open under the unavailable card needn't have lost any input.
+                opening.covered = self.inert && !opening.input.is_empty();
+                opening.input = early::Input::default();
+                opening.progress = OpeningProgress::Discarded;
+                self.chosen_reveal.set(ChosenReveal::Wanted);
+                crate::voice::controller::interrupt_target(cx.entity_id(), Stopped::Switched, cx);
+                cx.notify();
+            }
+        } else if let Some(index) = self.hidden_openings.iter().position(|o| o.mark == mark) {
+            let opening = self.hidden_openings.swap_remove(index);
+            self.report_unseen(opening, cx);
+            cx.notify();
+        }
+    }
+
+    /// A reset can keep the old view alive through the last frame. Its notices
+    /// mustn't surface in the new window session.
+    fn report_unseen(&self, opening: Opening, cx: &mut App) {
+        if (!opening.input.is_empty() || opening.covered)
+            && session::current_ui_session(cx) == Some(self.session.entity_id())
+        {
+            // Freeze the candidate closes at the loss. A later close can't call
+            // it off. No input, clipboard read or terminal survives for the reply.
+            if !opening.closed.is_empty()
+                && let Some(unseen) = opening.unseen.upgrade()
+            {
+                unseen.set(Some(UnseenTyping {
+                    closed: opening.closed,
+                    title: opening.title,
+                }));
+            } else {
+                notices::post(Notice::discarded_typing(opening.title), cx);
+            }
+        }
+    }
+
+    /// The session is leaving or the recovery card took the entire pane. Neither
+    /// a waiting tab nor a message hidden under the unavailable card can speak for itself.
+    fn end_openings(&mut self, cx: &mut Context<Self>) {
+        if let Some(opening) = self.opening.take() {
+            crate::voice::controller::interrupt_target(cx.entity_id(), Stopped::Switched, cx);
+            self.report_unseen(opening, cx);
+        }
+        for opening in std::mem::take(&mut self.hidden_openings) {
+            self.report_unseen(opening, cx);
+        }
+    }
+
+    /// Match a reply to its press, wherever the user is now. Even a discarded
+    /// placeholder needs the id so its shell's × can dismiss it.
+    fn opened(&mut self, mark: Mark, id: String, cx: &mut Context<Self>) {
+        let Some(opening) = self
+            .opening
+            .iter_mut()
+            .chain(&mut self.hidden_openings)
+            .find(|o| o.mark == mark)
+        else {
+            return;
+        };
+        let closed = opening.closed.contains(&id);
+        let gone = std::mem::take(&mut opening.gone);
+        opening.preexisting = HashSet::new();
+        opening.closed.clear();
+        opening.id = Some(id.clone());
+        if closed {
+            if self.tabs.iter().any(|tab| tab.id == id) && !self.confirmed_closed.contains(&id) {
+                self.cancel_closed(&id, cx);
+            } else {
+                self.hidden_openings.retain(|o| o.mark != mark);
+                if self.opening.as_ref().is_some_and(|o| o.mark == mark) {
+                    self.opening = None;
+                    crate::voice::controller::interrupt_target(
+                        cx.entity_id(),
+                        Stopped::Switched,
+                        cx,
+                    );
+                    self.replace_gone_choice(self.predecessor_at_reply(&id, gone), true, cx);
+                    self.take_carried(cx);
+                }
+            }
+        } else if gone.contains_key(&id) {
+            let shown = self.opening.as_ref().is_some_and(|o| o.mark == mark);
+            self.opening_gone(mark, cx);
+            // The row that would normally arm the close guard already came and went.
+            if shown && self.opening.is_none() {
+                self.replace_gone_choice(self.predecessor_at_reply(&id, gone), false, cx);
+                self.take_carried(cx);
+            }
+        } else {
+            self.follow_openings(cx);
+        }
+        cx.notify();
+    }
+
+    /// Recover the same fallback a timely reply would have picked. The tab under
+    /// Dismiss can be anywhere in the strip. Only the old order tells us what was
+    /// immediately to the left, and each removal since then may have changed that.
+    fn predecessor_at_reply(
+        &self,
+        id: &str,
+        mut gone: HashMap<String, Option<String>>,
+    ) -> Option<String> {
+        let mut candidate = id.to_owned();
+        while let Some(previous) = gone.remove(&candidate) {
+            candidate = previous?;
+        }
+        // A close can already have succeeded while its button is still in the strip.
+        if self.confirmed_closed.contains(&candidate) {
+            self.previous_surviving_tab(&candidate, |_| true)
+        } else {
+            Some(candidate)
+        }
+    }
+
+    /// The next ordinary fallback handles an empty wait. A command that couldn't
+    /// be sent needs its explanation even after the shell's button has disappeared.
+    fn opening_gone(&mut self, mark: Mark, cx: &mut Context<Self>) {
+        if let Some(opening) = &mut self.opening
+            && opening.mark == mark
+        {
+            if opening.listed {
+                opening.listed = false;
+                self.remember(self.chosen.clone().as_deref(), cx);
+            }
+            if let Some(opening) = &self.opening
+                && opening.progress == OpeningProgress::Pending
+                && opening.input.is_empty()
+            {
+                self.leave_opening(cx);
                 return;
             }
-            set.choose(Some(id), &mark, window, cx);
+        }
+        self.discard_opening(mark, cx);
+    }
+
+    /// Either half of the reply/row pair can come first. Once paired, remember a
+    /// visible choice and scroll to it now. Delivery mustn't scroll a second time.
+    fn follow_openings(&mut self, cx: &mut Context<Self>) {
+        let mut discard = Vec::new();
+        let mut check = Vec::new();
+        for opening in self.opening.iter_mut().chain(&mut self.hidden_openings) {
+            let Some(id) = &opening.id else { continue };
+            let Some(tab) = self.tabs.iter().find(|tab| &tab.id == id) else {
+                continue;
+            };
+            if opening.progress != OpeningProgress::Pending || opening.listed {
+                continue;
+            }
+            if tab.ever_shown {
+                discard.push(opening.mark);
+                continue;
+            }
+            opening.listed = true;
+            check.push(id.clone());
+        }
+        if let Some(id) = check
+            .iter()
+            .find(|new| self.opening.as_ref().and_then(Opening::waiting_tab) == Some(new.as_str()))
+        {
+            self.remember(Some(id), cx);
+            self.takeover = None;
+            self.chosen_reveal.set(ChosenReveal::Wanted);
+        }
+        for mark in discard {
+            self.discard_opening(mark, cx);
+        }
+        for id in check {
+            self.check_terminal(&id, cx);
+        }
+    }
+
+    /// Readiness comes from a terminal notification or the reply naming a terminal
+    /// that's already live. Checking questions and moving focus need the window, so
+    /// finish in one update after the notifying entity and window have been released.
+    fn check_terminal(&self, id: &str, cx: &mut Context<Self>) {
+        let Some(opening) = self
+            .opening
+            .iter()
+            .chain(&self.hidden_openings)
+            .find(|o| o.waiting_tab() == Some(id))
+        else {
+            return;
+        };
+        if self
+            .tabs
+            .iter()
+            .find(|tab| tab.id == id)
+            .and_then(|tab| tab.terminal.as_ref())
+            .is_some_and(|terminal| terminal.read(cx).waiting_for_input())
+        {
+            return;
+        }
+        let handle = opening.window;
+        let mark = opening.mark;
+        let weak = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, move |_, window, cx| {
+                let _ = weak.update(cx, |set, cx| set.finish_opening(mark, window, cx));
+            });
         });
-    });
+    }
+
+    /// Take the input once, before exposing a live keyboard. Hidden delivery must
+    /// leave the user's current choice, focus, scroll position and dictation alone.
+    fn finish_opening(&mut self, mark: Mark, window: &mut Window, cx: &mut Context<Self>) {
+        if self.parked || session::current_ui_session(cx) != Some(self.session.entity_id()) {
+            return;
+        }
+        let Some(opening) = self
+            .opening
+            .iter()
+            .chain(&self.hidden_openings)
+            .find(|o| o.mark == mark)
+        else {
+            return;
+        };
+        let Some(id) = opening.waiting_tab() else {
+            return;
+        };
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else {
+            return;
+        };
+        let terminal = tab.terminal.clone();
+        let ready = terminal
+            .as_ref()
+            .is_some_and(|term| term.read(cx).ready_for_input(cx));
+        if !opening.input.is_empty()
+            && (!ready
+                || !self.can_hold(opening, cx)
+                || opening.input.pending_paste()
+                || layers::question_open(window, cx))
+        {
+            self.discard_opening(mark, cx);
+            return;
+        }
+        let shown = self.opening.as_ref().is_some_and(|o| o.mark == mark);
+        let opening = if shown {
+            let id = id.to_owned();
+            let Some(opening) = self.opening.take() else {
+                return;
+            };
+            self.chosen = Some(id);
+            if let Some(term) = &terminal
+                && ready
+            {
+                crate::voice::controller::handoff_opening(cx.entity_id(), term.entity_id(), cx);
+            } else {
+                crate::voice::controller::interrupt_target(cx.entity_id(), Stopped::Switched, cx);
+            }
+            if !self.inert {
+                // Typing advances the mark, but the placeholder still owns this focus.
+                let selected = if opening.focus.is_focused(window) {
+                    Mark::take(cx)
+                } else {
+                    opening.selected
+                };
+                match self.home(cx) {
+                    Some(home) => focus::choose_terminal(&home, &selected, window, cx),
+                    None => focus::set_home(None, window, cx),
+                }
+            }
+            self.take_carried(cx);
+            opening
+        } else {
+            let Some(index) = self.hidden_openings.iter().position(|o| o.mark == mark) else {
+                return;
+            };
+            self.hidden_openings.swap_remove(index)
+        };
+        // Even a hidden delivery changes which × buttons can discard input.
+        cx.notify();
+        if let Some(term) = terminal
+            && ready
+        {
+            opening.input.deliver(&term, shown, cx);
+        }
+    }
 }
 
 /// Says how much of the terminals' notices is held back now; shared by every terminal of the set (see
@@ -987,6 +1410,8 @@ struct RefusedClose {
 
 /// One shell tab, in the helm's order.
 struct Tab {
+    /// If the user got here before the reply, later keys may already have gone to this shell.
+    ever_shown: bool,
     /// The helm's id for it, never parsed.
     id: String,
     /// The strip, All tabs and close questions all use the same name. Even an unnumbered tab
@@ -994,7 +1419,7 @@ struct Tab {
     label: String,
     /// Its terminal, while it is among the first [`MAX_ATTACHED_TABS`].
     terminal: Option<Entity<AttachedTerminal>>,
-    /// Follows the terminal's attach outcome while this set can still be restoring the tab.
+    /// Follows the first attachment for restoration and for typing behind another tab.
     _attach: Option<Subscription>,
     /// Its button's focus handle in the strip, kept with the tab so focus stays on its button as tabs come and go.
     focus: FocusHandle,
@@ -1363,10 +1788,11 @@ pub struct TerminalSet {
     refused_closes: Vec<RefusedClose>,
     /// Whether the session pane holds the set out of view for another session ([`Self::park`]).
     parked: bool,
-    /// Cleared by an explicit choice or departure, independently of the operation and pointer guards.
+    /// The placeholder on screen. While it is up, `chosen` is where Dismiss returns.
     opening: Option<Opening>,
-    /// The last open whose reply beat the row. Its mark identifies which placeholder it can replace.
-    opened: Option<(String, Mark, AnyWindowHandle)>,
+    /// Only presses with typing (including a paste being read) survive another choice.
+    hidden_openings: Vec<Opening>,
+    _ending: Subscription,
     /// Protect unidentified arrivals between admission of a pointer open and its reply.
     /// One bit suffices because the session's operation key serializes pointer and keyboard opens.
     opening_by_pointer: bool,
@@ -1455,6 +1881,10 @@ impl TerminalSet {
         cx: &mut Context<Self>,
     ) -> Self {
         let tabs_follow = session::observe_current(cx, |set: &mut Self, cx| set.follow_tabs(cx));
+        let operations = session.read(cx).operations().clone();
+        let ending = cx.observe(&operations, |set: &mut Self, _, cx| {
+            set.check_openings(cx);
+        });
         let carried = cx.observe_global::<Carried>(|set, cx| set.take_carried(cx));
         let released = cx.on_release(|set, cx| set.post_refused_closes(|_| true, cx));
         let restore = cx
@@ -1502,7 +1932,8 @@ impl TerminalSet {
             refused_closes: Vec::new(),
             parked: false,
             opening: None,
-            opened: None,
+            hidden_openings: Vec::new(),
+            _ending: ending,
             opening_by_pointer: false,
             pointer_open_unresolved: false,
             opened_by_pointer: HashMap::new(),
@@ -1627,7 +2058,22 @@ impl TerminalSet {
 
     /// Count the strip items the layout pass will actually measure, including the local tab.
     fn shell_items(&self) -> usize {
-        self.tabs.len() + usize::from(self.opening.is_some())
+        self.tabs.len() + usize::from(self.local_tab().is_some())
+    }
+
+    /// A listed shell occupies its own slot while typing waits. Only a placeholder without
+    /// such a slot needs a separate button at the end of the strip.
+    fn local_tab(&self) -> Option<&Opening> {
+        self.opening.as_ref().filter(|o| o.waiting_tab().is_none())
+    }
+
+    /// The strip, both tab shortcuts and All tabs must agree even while Dismiss would
+    /// still reveal a different tab.
+    fn strip_choice(&self) -> Option<&str> {
+        match &self.opening {
+            Some(opening) => opening.waiting_tab(),
+            None => self.chosen.as_deref(),
+        }
     }
 
     /// Whether the main tab is the one drawn now (no shell tab chosen).
@@ -1739,18 +2185,18 @@ impl TerminalSet {
         {
             return;
         }
-        // A deliberate choice supersedes the shell revealed by an exit, even when a reply
-        // makes that choice without another key press.
+        // A deliberate choice supersedes the shell revealed by an exit.
         if matches!(self.takeover, Some((Takeover::ShellTabAfterExit, _))) {
             self.takeover = None;
         }
         // Notified even when the choice stays: the reveal it armed needs a draw of the strip, and a press that moves no
         // focus (one already on the tab, or a macOS click, which leaves a button unfocused) would cause none.
-        self.set_choice(id, cx);
-        self.opening = None;
+        if id.is_none() || self.opening.as_ref().and_then(Opening::waiting_tab) != id.as_deref() {
+            self.set_choice(id, cx);
+        }
         cx.notify();
         self.take_carried(cx);
-        // A reply can select the shell behind the unavailable card, which owns focus until recovery.
+        // The unavailable card owns focus until recovery.
         if self.inert {
             return;
         }
@@ -1780,7 +2226,7 @@ impl TerminalSet {
                 .filter(|tab| tab.terminal.is_some() && !self.confirmed_closed.contains(&tab.id))
                 .map(|tab| Some(tab.id.as_str())),
         );
-        if self.opening.is_some() {
+        if self.local_tab().is_some() {
             let id = match direction {
                 TabStep::Previous => live.last().copied().flatten().map(str::to_owned),
                 TabStep::Next => None,
@@ -1793,7 +2239,7 @@ impl TerminalSet {
         }
         let current = live
             .iter()
-            .position(|&id| id == self.chosen.as_deref())
+            .position(|&id| id == self.strip_choice())
             .unwrap_or(0);
         let target = match direction {
             TabStep::Previous => (current + live.len() - 1) % live.len(),
@@ -1809,17 +2255,23 @@ impl TerminalSet {
     /// choice did not change: a press on a tab half scrolled out shows it whole. The caller notifies, which brings that
     /// draw.
     fn set_choice(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        self.remember(id.as_deref(), cx);
+        self.show_tab(id, cx);
+    }
+
+    /// A reset should return to a listed shell as soon as its button is selected,
+    /// even if the placeholder still has the keyboard.
+    fn remember(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
         self.restore = None;
         let shown = cx.default_global::<ShownTerminals>();
-        match &id {
+        match id {
             Some(id) => {
-                shown.0.insert(self.key.clone(), id.clone());
+                shown.0.insert(self.key.clone(), id.to_owned());
             }
             None => {
                 shown.0.remove(&self.key);
             }
         }
-        self.show_tab(id, cx);
     }
 
     /// Show the nearest surviving predecessor. Closing tabs in a row through Farhelm stays
@@ -1830,12 +2282,26 @@ impl TerminalSet {
         closed_here: bool,
         cx: &mut Context<Self>,
     ) {
+        if let Some(opening) = &self.opening {
+            // The user hasn't seen a tab disappear under the keyboard, so leave `takeover` alone.
+            // Dismiss and leaving the session use this choice. Once the new tab is listed it owns
+            // the record. Until then a new view must find the fallback, not the dead tab (R-5H8MK).
+            if !opening.listed {
+                self.remember(fallback.as_deref(), cx);
+            }
+            self.chosen = fallback;
+            return;
+        }
         self.takeover = match &fallback {
             None => Some((Takeover::Main, Mark::take(cx))),
             Some(_) if !closed_here => Some((Takeover::ShellTabAfterExit, Mark::take(cx))),
             Some(_) => None,
         };
         self.set_choice(fallback, cx);
+        // If the fallback is still waiting, Dismiss there mustn't restore the dead tab.
+        if self.opening.is_some() {
+            self.chosen = None;
+        }
     }
 
     /// Whether the Mac's Cmd+W being handled is the first input since the shown shell tab went and the main terminal,
@@ -1905,7 +2371,31 @@ impl TerminalSet {
         if self.chosen != id {
             self.hide_shown_surface(cx);
         }
-        self.chosen = id;
+        self.leave_opening(cx);
+        if let Some(wanted) = id.as_deref()
+            && let Some(index) = self
+                .hidden_openings
+                .iter()
+                .position(|o| o.waiting_tab() == Some(wanted))
+        {
+            let mut opening = self.hidden_openings.swap_remove(index);
+            opening.selected = Mark::take(cx);
+            self.opening = Some(opening);
+            // Dismiss on a second opening can restore the first one. Keep Dismiss
+            // useful there too, even though its original predecessor may be gone.
+            if self.chosen == id {
+                self.chosen = self.previous_surviving_tab(wanted, |_| true);
+            }
+        } else {
+            if let Some(tab) = self
+                .tabs
+                .iter_mut()
+                .find(|tab| Some(&tab.id) == id.as_ref())
+            {
+                tab.ever_shown = true;
+            }
+            self.chosen = id;
+        }
         self.chosen_reveal.set(ChosenReveal::Wanted);
     }
 
@@ -1959,7 +2449,8 @@ impl TerminalSet {
 
     /// The session pane is leaving this set. It can keep the set, just its direct view or neither. Until [`Self::unpark`],
     /// nobody sees what the set would draw, so a refused close becomes a window notice at once, those just refused
-    /// included ([`Self::remember_refused_close`]).
+    /// included ([`Self::remember_refused_close`]). Leaving the session also ends every wait for typing,
+    /// even behind another tab. Keep only the choice a reset would restore.
     ///
     /// It also forgets which terminal the user was last shown. The strip usually returns exactly as it was left, and
     /// drawing it would then reuse the old record as already on screen. A close shortcut pressed before the returning
@@ -1968,7 +2459,12 @@ impl TerminalSet {
     /// record, which is how [`Self::close_shown`] tells a tab that has just gone from a main terminal the user was
     /// looking at.
     pub(crate) fn park(&mut self, cx: &mut Context<Self>) {
-        self.opening = None;
+        if let Some(opening) = &self.opening
+            && opening.listed
+        {
+            self.chosen.clone_from(&opening.id);
+        }
+        self.end_openings(cx);
         self.parked = true;
         self.shown_choice.borrow_mut().clear();
         self.post_refused_closes(|_| true, cx);
@@ -1990,8 +2486,11 @@ impl TerminalSet {
         }
         self.card = card;
         // The card takes the opening tab's place, so the next Cmd+W may still be meant for that tab (R-X3S14).
-        if card && self.tabs.is_empty() && self.opening.take().is_some() {
-            self.takeover = Some((Takeover::Main, Mark::take(cx)));
+        if card && self.tabs.is_empty() {
+            if self.opening.is_some() {
+                self.takeover = Some((Takeover::Main, Mark::take(cx)));
+            }
+            self.end_openings(cx);
         }
         if card {
             self.main.agent_ended(cx);
@@ -2027,6 +2526,21 @@ impl TerminalSet {
             return;
         }
         self.inert = inert;
+        if inert {
+            self.check_openings(cx);
+            if let Some(opening) = &mut self.opening {
+                // With no committed typing the wait survives, but the card took
+                // focus. Don't carry an unfinished composition through it.
+                opening.input.leave();
+                crate::voice::controller::interrupt_target(
+                    cx.entity_id(),
+                    Stopped::Disconnected,
+                    cx,
+                );
+            }
+        } else if let Some(opening) = &mut self.opening {
+            opening.covered = false;
+        }
         self.main.set_inert(inert, cx);
         let tabs: Vec<_> = self
             .tabs
@@ -2065,9 +2579,12 @@ impl TerminalSet {
             return;
         };
         // With no listed shell the recovery card stands alone (R-S4T8H), in the opening tab's place (R-X3S14).
-        if self.card && listed.is_empty() && self.opening.take().is_some() {
-            self.takeover = Some((Takeover::Main, Mark::take(cx)));
-            cx.notify();
+        if self.card && listed.is_empty() {
+            if self.opening.is_some() {
+                self.takeover = Some((Takeover::Main, Mark::take(cx)));
+                cx.notify();
+            }
+            self.end_openings(cx);
         }
         self.follow_main_kind(cx);
         let waiting_for_row = self
@@ -2099,6 +2616,45 @@ impl TerminalSet {
         let listed_ids: HashSet<&str> = listed.iter().map(|tab| tab.id.as_str()).collect();
         self.confirmed_closed
             .retain(|id| listed_ids.contains(id.as_str()));
+        // A row can come and go before the open answers. Retain that evidence only
+        // for the duration of the outstanding request.
+        let mut gone = Vec::new();
+        for opening in self.opening.iter_mut().chain(&mut self.hidden_openings) {
+            if let Some(id) = &opening.id {
+                if opening.listed && !listed_ids.contains(id.as_str()) {
+                    gone.push(opening.mark);
+                }
+            } else if matches!(
+                opening.progress,
+                OpeningProgress::Pending | OpeningProgress::Discarded
+            ) {
+                // Even after a discard the shell's × can end this placeholder.
+                let mut previous = None;
+                for tab in &self.tabs {
+                    if !listed_ids.contains(tab.id.as_str()) {
+                        opening
+                            .gone
+                            .insert(tab.id.clone(), previous.map(str::to_owned));
+                    }
+                    previous = Some(tab.id.as_str());
+                }
+            }
+        }
+        for mark in gone {
+            let waiting = self
+                .opening
+                .as_ref()
+                .filter(|o| o.mark == mark)
+                .and_then(Opening::waiting_tab)
+                .map(str::to_owned);
+            self.opening_gone(mark, cx);
+            if let Some(id) = waiting
+                && self.opening.is_none()
+            {
+                // Treat the empty placeholder exactly as the tab on screen below.
+                self.chosen = Some(id);
+            }
+        }
         if let Some(chosen) = &self.chosen
             && !listed_ids.contains(chosen.as_str())
         {
@@ -2129,6 +2685,7 @@ impl TerminalSet {
                     guard: CloseGuard(cx.new(|_| self.disarm_new_tab(&id))),
                     id,
                     label,
+                    ever_shown: false,
                     terminal: None,
                     _attach: None,
                     focus: cx.focus_handle().tab_stop(true),
@@ -2190,25 +2747,12 @@ impl TerminalSet {
             self.restore = chosen.clone().map(Restore::Attaching);
             self.show_tab(chosen, cx);
         }
-        // One push can remove the restoring tab and list the tab New requested. Let the deferred choice
-        // settle before delivering notices, so they reach the terminal the user will see after this push.
-        if let Some((id, _, _)) = &self.opened
-            && self.tabs.iter().any(|tab| &tab.id == id)
-            && let Some((id, mark, window)) = self.opened.take()
-        {
-            let set = cx.entity();
-            cx.defer(move |cx| {
-                choose_in(&set, id, mark, window, cx);
-                // The user may have moved on. In that case `choose` did not run to deliver the notices.
-                set.update(cx, |set, cx| set.take_carried(cx));
-            });
-        } else {
-            self.take_carried(cx);
-        }
+        self.follow_openings(cx);
+        self.take_carried(cx);
         cx.notify();
     }
 
-    /// Settle restoration only for the tab this opening chose automatically. If its first attach is refused, the main
+    /// Follow both waits. Only the tab chosen automatically can settle restoration. If its first attach is refused, the main
     /// terminal becomes home and receives the notices. Keep the remembered choice for the next opening.
     fn follow_tab_attach(
         &mut self,
@@ -2216,6 +2760,7 @@ impl TerminalSet {
         terminal: &Entity<AttachedTerminal>,
         cx: &mut Context<Self>,
     ) {
+        self.check_terminal(tab, cx);
         if !matches!(&self.restore, Some(Restore::Attaching(wanted)) if wanted == tab) {
             return;
         }
@@ -2319,8 +2864,8 @@ impl TerminalSet {
 
     /// The shown terminal `shown` measured its pane, as it does after every frame it is drawn in: fit every other
     /// terminal of the set to it. So a tab that appears is fitted, and attaches, after the next frame; a resize of the
-    /// window or the text size reaches the hidden tabs the same way. `None` is the recovery card, drawn in the
-    /// terminal's place ([`Self::beside_card`]).
+    /// window or the text size reaches the hidden tabs the same way. `None` means a card or placeholder
+    /// supplied the size in place of a terminal.
     fn measured(
         &mut self,
         shown: Option<EntityId>,
@@ -2404,14 +2949,14 @@ impl TerminalSet {
             return None;
         }
         let key = this.key.clone();
-        let chosen = this.chosen.clone();
+        let chosen = this.strip_choice().map(str::to_owned);
         let inert = this.inert;
         let card = this.card;
         // Read once per draw: every × and the close chord's snapshot act on this frame's value.
         let skips = skips_questions(cx);
         let asking = this.asking.clone();
         let layout = this.layout();
-        let opening = this.opening.as_ref().map(Opening::words);
+        let opening = this.local_tab().map(Opening::words);
         let shell_tabs = this.shell_items() > 0;
         // The scroll handle's item bounds are still the last frame's, laid out in the layout that frame was built in.
         let last_drawn = this.drawn_layout.replace(Some(layout));
@@ -2579,6 +3124,7 @@ impl TerminalSet {
                     Role::Button,
                 )
                 .tier(Tier::TerminalTabClose { on_fill: selected })
+                .discards(set.read(cx).close_discards(&id, skips))
                 .focus(&close_focus)
                 .disabled(inert)
                 .busy(closing)
@@ -3256,13 +3802,13 @@ impl TerminalSet {
         if state == ChosenReveal::Done || focus_revealed {
             return false;
         }
-        let index = match &self.chosen {
-            _ if self.opening.is_some() => Some(self.tabs.len() + layout.first_tab_item()),
+        let index = match self.strip_choice() {
+            _ if self.local_tab().is_some() => Some(self.tabs.len() + layout.first_tab_item()),
             None => (layout == StripLayout::Scrolling).then_some(0),
             Some(id) => self
                 .tabs
                 .iter()
-                .position(|tab| &tab.id == id)
+                .position(|tab| tab.id == id)
                 .map(|n| n + layout.first_tab_item()),
         };
         let Some(index) = index else {
@@ -3364,9 +3910,26 @@ impl TerminalSet {
         );
         let weak = set.downgrade();
         let handle = window.window_handle();
+        let unseen = Rc::new(Cell::new(None::<UnseenTyping>));
+        let pending_notice = Rc::downgrade(&unseen);
+        let owner = set.read(cx).session.entity_id();
         let started = operations.update(cx, |operations, cx| {
             operations.start(&OpKey::session(&key), command, cx, move |settled, cx| {
-                let window = handle;
+                let id = match &settled.outcome {
+                    Outcome::Done(Some(body)) => body["tab"]["id"].as_str().map(str::to_owned),
+                    _ => None,
+                };
+                // The set can already be gone. Only a positive match proves
+                // cancellation. Keep a stale view out of the next UI session.
+                if let Some(loss) = unseen.take()
+                    && session::current_ui_session(cx) == Some(owner)
+                    && id.as_ref().is_none_or(|id| !loss.closed.contains(id))
+                {
+                    notices::post(Notice::discarded_typing(loss.title), cx);
+                }
+                // A refusal below can itself discard a hidden opening. It must
+                // report now, since there won't be another answer.
+                drop(unseen);
                 let Some(set) = weak.upgrade() else {
                     return;
                 };
@@ -3377,10 +3940,6 @@ impl TerminalSet {
                         set.pointer_open_unresolved = true;
                     }
                 });
-                let id = match &settled.outcome {
-                    Outcome::Done(Some(body)) => body["tab"]["id"].as_str().map(str::to_owned),
-                    _ => None,
-                };
                 let Some(id) = id else {
                     let progress = match &settled.outcome {
                         Outcome::Refused(refusal) if refusal.waiting_for_host() => {
@@ -3392,7 +3951,9 @@ impl TerminalSet {
                         _ => OpeningProgress::Failed,
                     };
                     set.update(cx, |set, cx| {
+                        set.discard_opening(mark, cx);
                         if let Some(opening) = &mut set.opening && opening.mark == mark {
+                            opening.preexisting = HashSet::new();
                             opening.progress = progress;
                             cx.notify();
                         }
@@ -3403,29 +3964,61 @@ impl TerminalSet {
                     if !by_pointer {
                         tab.guard.clone().release(cx);
                     }
-                    choose_in(&set, id, mark, window, cx);
                 } else {
                     // The reply can beat the pushed row. Match the two by the helm's id.
-                    set.update(cx, |set, cx| {
+                    set.update(cx, |set, _| {
                         set.opened_by_pointer.insert(id.clone(), by_pointer);
-                        set.opened = Some((id, mark, window));
-                        // A short-lived shell might never appear in the list. A missing row
-                        // proves neither failure nor success, so let the user leave the wait.
-                        cx.notify();
                     });
                 }
+                set.update(cx, |set, cx| set.opened(mark, id, cx));
             })
         });
         if let Err(not_started) = started {
             tracing::debug!(?not_started, "New terminal sent nothing");
         } else {
             set.update(cx, |set, cx| {
+                // The previous placeholder can still identify a shell that
+                // left the strip. Capture it before giving up the placeholder.
+                let preexisting = set
+                    .tabs
+                    .iter()
+                    .map(|tab| &tab.id)
+                    .chain(set.opened_by_pointer.keys())
+                    .chain(set.opening.as_ref().and_then(|o| o.id.as_ref()))
+                    .chain(
+                        cx.try_global::<ShownTerminals>()
+                            .and_then(|shown| shown.0.get(&key)),
+                    )
+                    .cloned()
+                    .collect();
                 set.hide_shown_surface(cx);
+                if let Some(id) = set.opening.as_ref().and_then(Opening::waiting_tab) {
+                    set.chosen = Some(id.to_owned());
+                } else if set.opening.as_ref().is_some_and(|o| o.listed) {
+                    // After a discard the record still names the listed shell. This press gives
+                    // that shell up, so the session has to return to the tab Dismiss would show
+                    // (R-5H8MK).
+                    let behind = set.chosen.clone();
+                    set.remember(behind.as_deref(), cx);
+                }
+                set.leave_opening(cx);
                 set.opening_by_pointer = by_pointer;
                 set.restore = None;
                 let focus = cx.focus_handle();
                 set.opening = Some(Opening {
                     mark,
+                    selected: mark,
+                    window: handle,
+                    title: session::title(&key, cx),
+                    ending_count: operations.read(cx).ending_count(&key),
+                    id: None,
+                    listed: false,
+                    preexisting,
+                    closed: HashSet::new(),
+                    unseen: pending_notice,
+                    gone: HashMap::new(),
+                    covered: false,
+                    input: early::Input::default(),
                     focus: focus.clone(),
                     dismiss: cx.focus_handle().tab_stop(true),
                     progress: OpeningProgress::Pending,
@@ -3458,6 +4051,8 @@ impl TerminalSet {
     /// become unavailable, so the close is refused rather than asked (R-2TZ5M), and the press is not turned into a
     /// Delete the user aimed at no session.
     ///
+    /// A listed shell waiting for its first connection counts as shown. A separate opening
+    /// or error button consumes the press but has no shell to close.
     /// The press acts only on the tab the user was shown (R-M0DN7, R-TS3VJ, R-2TZ5M, R-XEHXG): the strip's record of
     /// its shown tab (`shown_choice`) must be on screen, still name the tab chosen now, and have drawn that tab's ×
     /// enabled. Otherwise what the user last saw differs from what the press would act on: another tab, no tab (the
@@ -3492,11 +4087,11 @@ impl TerminalSet {
             _ => {}
         }
         // A local tab has no close target. Never reinterpret the chord as Delete on the Mac.
-        if this.opening.is_some() || matches!(shown, Some(Some(choice)) if choice.opening) {
+        if this.local_tab().is_some() || matches!(shown, Some(Some(choice)) if choice.opening) {
             return true;
         }
         let shown = shown.map(|choice| choice.map(|choice| &choice.tab));
-        let Some(id) = this.chosen.clone() else {
+        let Some(id) = this.strip_choice().map(str::to_owned) else {
             // The main terminal is chosen.
             return match shown {
                 // No strip drawn yet, or none since the set was parked, or the frame on screen shows the main terminal
@@ -3629,7 +4224,10 @@ impl TerminalSet {
         });
         match started {
             // The user is trying again, so the last refusal has done its job. Its line goes too.
-            Ok(()) => self.refused_closes.retain(|refused| refused.tab != id),
+            Ok(()) => {
+                self.cancel_closed(id, cx);
+                self.refused_closes.retain(|refused| refused.tab != id);
+            }
             Err(not_started) => tracing::debug!(?not_started, "a tab's close sent nothing"),
         }
     }
@@ -3772,21 +4370,7 @@ impl TerminalSet {
     /// the user chooses it: the tab shortcuts skip it, and its shell keeps the size it had before a window resize.
     pub(crate) fn beside_card(set: &Entity<Self>, card: AnyElement, cx: &App) -> AnyElement {
         let refusals = set.read(cx).refusals(set.downgrade(), cx);
-        let set = set.downgrade();
-        // Handed over after the frame, as a terminal's own measurement is: a notify during paint would be lost.
-        let measure = canvas(
-            |_, _, _| (),
-            move |bounds, (), window, cx| {
-                let scale = window.scale_factor();
-                window.defer(cx, move |_, cx| {
-                    let _ = set.update(cx, |set, cx| set.measured(None, bounds, scale, cx));
-                });
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full();
+        let measure = Self::measure_hidden(set.downgrade());
         div()
             .size_full()
             .flex()
@@ -3802,97 +4386,43 @@ impl TerminalSet {
             )
             .into_any_element()
     }
+
+    /// Supply the first size even when no terminal is drawn. Otherwise a shell
+    /// waiting behind its own placeholder could never start its first attachment.
+    fn measure_hidden(set: WeakEntity<Self>) -> impl IntoElement {
+        // Handed over after the frame, as a terminal's own measurement is: a notify during paint would be lost.
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                let scale = window.scale_factor();
+                window.defer(cx, move |_, cx| {
+                    let _ = set.update(cx, |set, cx| set.measured(None, bounds, scale, cx));
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
 }
 
 impl Render for TerminalSet {
-    /// The refused closes' lines ([`Self::refusals`]), then the shown terminal, or the not-attached notice, in the
-    /// rest.
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The refused closes' lines ([`Self::refusals`]), then the placeholder or terminal. Even the
+    /// not-attached notice must supply a size for a new shell that is waiting out of sight.
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
+        // Like a live terminal, forget an unfinished accent or marked range on
+        // losing focus. Committed input and outstanding pastes still belong here.
+        if let Some(opening) = &mut self.opening
+            && (!opening.focus.is_focused(window) || !ticker::is_active(window, cx))
+        {
+            opening.input.composition = Default::default();
+        }
         let shown = if let Some(opening) = &self.opening {
-            // Keep the error on the same inert surface. In particular, don't focus Dismiss:
-            // an Enter intended for the shell must not return the next line to the agent.
-            let waiting = self
-                .opened
-                .as_ref()
-                .is_some_and(|(_, mark, _)| *mark == opening.mark);
-            let text = match opening.progress {
-                OpeningProgress::Failed => {
-                    "Couldn't open the terminal. Typing here has no effect. Dismiss this message or choose another tab."
-                }
-                OpeningProgress::Unconfirmed => {
-                    "The terminal may not have opened. If it did, it appears as a separate tab. Typing here has no \
-                     effect. Dismiss this message or choose another tab."
-                }
-                OpeningProgress::Delayed => {
-                    "The host didn't confirm the new terminal in time to switch to it. If it opened or opens later, it \
-                     appears as a separate tab. Check Notifications if opening it fails or can't be confirmed. Typing \
-                     here has no effect. Dismiss this message or choose another tab."
-                }
-                OpeningProgress::Pending if waiting => {
-                    "Waiting for the terminal to appear. It may have closed already. Anything you type now is discarded."
-                }
-                OpeningProgress::Pending => {
-                    "Opening terminal… Anything you type before it’s ready is discarded."
-                }
-            };
-            let dismissable = waiting || opening.progress != OpeningProgress::Pending;
-            let mark = opening.mark;
-            let set = cx.weak_entity();
-            let message = div()
-                .id("terminal-opening")
-                .debug_selector(|| "terminal-opening".into())
-                .text_size(px(NOT_ATTACHED_TEXT_SIZE))
-                .text_color(theme::color(palette.fg_dim))
-                .role(Role::Status)
-                .aria_label(text)
-                .child(text);
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .items_start()
-                .p(px(NOT_ATTACHED_PAD))
-                .gap(px(8.))
-                // Tab is shell completion, even before the shell exists. Let the terminal
-                // bindings suppress page navigation. The tab-switch shortcuts still work.
-                .child(message.when(!self.inert, |message| {
-                    focus::track(
-                        message.key_context(crate::actions::TERMINAL_CONTEXT),
-                        &opening.focus,
-                        focus::OnPress::Focus,
-                    )
-                }))
-                .when(dismissable && !self.inert, |body| {
-                    body.child(
-                        Button::new(
-                            "terminal-opening-dismiss",
-                            "Dismiss",
-                            HoverHelp::tooltip("Return to the previous tab"),
-                            Role::Button,
-                        )
-                        .focus(&opening.dismiss)
-                        .on_click(move |_, window, cx| {
-                            let Some(set) = set.upgrade() else { return };
-                            set.update(cx, |set, cx| {
-                                if !set.inert
-                                    && set.opening.as_ref().is_some_and(|o| o.mark == mark)
-                                {
-                                    // Dismiss reveals the previous surface, even a fallback. It
-                                    // isn't an explicit choice that overwrites the remembered tab.
-                                    set.opening = None;
-                                    set.chosen_reveal.set(ChosenReveal::Wanted);
-                                    set.take_carried(cx);
-                                    cx.notify();
-                                    if let Some(home) = set.home(cx) {
-                                        focus::choose_terminal(&home, &Mark::take(cx), window, cx);
-                                    }
-                                }
-                            });
-                        }),
-                    )
-                })
+            self.render_opening(opening, window, cx)
+                .relative()
+                .child(Self::measure_hidden(cx.weak_entity()))
         } else {
             match (self.chosen.is_none(), self.shown()) {
                 (true, _) => div().flex_1().min_h_0().child(self.main.element()),
@@ -3900,17 +4430,22 @@ impl Render for TerminalSet {
                 (false, None) => {
                     let text =
                         SharedString::from(not_attached_text(&self.tabs, self.chosen.as_deref()));
-                    div().flex_1().min_h_0().child(
-                        div()
-                            .id(NOT_ATTACHED_ID)
-                            .debug_selector(|| NOT_ATTACHED_ID.into())
-                            .role(Role::Label)
-                            .aria_label(text.clone())
-                            .p(px(NOT_ATTACHED_PAD))
-                            .text_size(px(NOT_ATTACHED_TEXT_SIZE))
-                            .text_color(theme::color(palette.fg_dim))
-                            .child(text),
-                    )
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .child(Self::measure_hidden(cx.weak_entity()))
+                        .child(
+                            div()
+                                .id(NOT_ATTACHED_ID)
+                                .debug_selector(|| NOT_ATTACHED_ID.into())
+                                .role(Role::Label)
+                                .aria_label(text.clone())
+                                .p(px(NOT_ATTACHED_PAD))
+                                .text_size(px(NOT_ATTACHED_TEXT_SIZE))
+                                .text_color(theme::color(palette.fg_dim))
+                                .child(text),
+                        )
                 }
             }
         };
@@ -3982,13 +4517,9 @@ impl AllTabsMenu {
             })
             .collect();
         let this = set.read(cx);
-        let reveal = match &this.chosen {
+        let reveal = match this.strip_choice() {
             None => Some(0),
-            Some(id) => this
-                .tabs
-                .iter()
-                .position(|tab| &tab.id == id)
-                .map(|n| n + 1),
+            Some(id) => this.tabs.iter().position(|tab| tab.id == id).map(|n| n + 1),
         };
         AllTabsMenu {
             set: set.downgrade(),
@@ -4003,8 +4534,7 @@ impl AllTabsMenu {
 
     /// Where focus starts: the shown tab's row, or the main terminal's.
     fn start(&self, set: &TerminalSet) -> FocusHandle {
-        set.chosen
-            .as_ref()
+        set.strip_choice()
             .and_then(|id| self.rows.get(id))
             .map_or_else(|| self.agent.clone(), |(row, _)| row.clone())
     }
@@ -4089,8 +4619,8 @@ impl Render for AllTabsMenu {
                 .collect();
             (
                 set.key.clone(),
-                set.chosen.clone(),
-                set.opening.as_ref().map(Opening::words),
+                set.strip_choice().map(str::to_owned),
+                set.local_tab().map(Opening::words),
                 set.inert,
                 set.card,
                 tabs,
@@ -4158,6 +4688,7 @@ impl Render for AllTabsMenu {
                     Role::Button,
                 )
                 .square(px(ADD_SIDE))
+                .discards(set.read(cx).close_discards(&id, skips))
                 .focus(&close)
                 .disabled(inert)
                 .busy(closing)

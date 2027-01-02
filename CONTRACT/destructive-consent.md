@@ -43,7 +43,9 @@ bulk bar and marks in the session-list part.
 - R-7KJS4: Where the session list showed open tabs, Stop, Delete or Replace also closes a tab opened too recently for
   the list to show it, between the prompt and the click, or while a session in a batch waits for its turn (accepted).
   The prompt need not name the exact tabs. This includes Stop with the prompt skipped. The opening tab takes focus
-  immediately and discards early typing. A failure keeps focus until dismissal or departure.
+  immediately. Early typing reaches its shell only once the tab is listed and ready, never while one of Farhelm's own
+  questions is on screen, and not if the user has started a Stop, Delete or Replace of the session in this window since
+  pressing New terminal (detail). A failure keeps focus until dismissal or departure.
 - R-A4QZ1: Once the main program has exited, consent for Stop, Delete or Replace also covers its leftover background
   jobs, reaped within the containment limits. The help for these controls says they can stop background jobs even after
   the agent or shell exits.
@@ -299,11 +301,15 @@ doesn't change that. A session that showed no tab at the click isn't covered (R-
 
 The same gap is accepted when the session list shows another open tab but hasn't yet shown a newly opened one. Stop,
 Delete or Replace closes the new tab too, even though the question didn't count it. This also applies when Skip session
-confirmations skips the Stop question (R-CR7XB). The app selects the opening tab immediately, but the user cannot type
-into it before it is listed and ready. Early typing is discarded and explained. If opening fails, the error keeps
-keyboard focus until the user dismisses it or moves away. A late failure never takes focus back.
+confirmations skips the Stop question (R-CR7XB). The app selects the opening tab immediately, but nothing typed there
+reaches the shell before the tab is listed and ready, or while one of Farhelm's own questions is on screen. If the user
+starts a Stop, Delete or Replace of this session in this window after pressing New terminal, nothing still waiting there
+reaches it at all (R-8E0C9 says what counts as starting). One that an agent asked for isn't covered: it can run without
+a card, and the window isn't told when it starts. If opening fails, the error keeps keyboard focus until the user
+dismisses it or moves away. A late failure never takes focus back.
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests/ending.rs::ending_the_session_discards_early_typing,
+review
 
 ### R-A4QZ1: Leftover background jobs
 

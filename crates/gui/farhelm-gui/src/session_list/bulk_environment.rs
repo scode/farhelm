@@ -585,8 +585,13 @@ impl SessionList {
         }
         self.current.current(cx).marks.touch();
         let hosts: Vec<_> = action.groups().iter().map(|g| g.id).collect();
+        // One Stop question covers the entire batch, including rows that wouldn't ask on their own.
+        let starting_stop = action.verb == Verb::StopAndSuspend && !action.rows_ask();
         for row in &action.rows {
             if row.eligibility.is_ok() {
+                if starting_stop {
+                    crate::operations::starting_session_end(&row.key, cx);
+                }
                 environment::set_reading(&row.key, true, cx);
             }
         }

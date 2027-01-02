@@ -599,6 +599,10 @@ pub(crate) fn begin_shown(
     }
     // Stop and suspend also asks wherever an ordinary Stop of the clicked row would.
     let stop_asks = stop && super::stop::asks(&target.row, target.skips_questions);
+    // The activity read may still ask about suspension. The user has already asked to stop the program.
+    if stop && !stop_asks {
+        crate::operations::starting_session_end(key, cx);
+    }
     set_reading(key, true, cx);
     let reading = key.clone();
     let exclude = (stop && can_stop_work(&asked.guard)).then_some(key.as_str());

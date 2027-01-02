@@ -106,6 +106,15 @@ pub(crate) fn shown_set(cx: &App) -> Option<(String, Entity<TerminalSet>)> {
     pane.read(cx).voice_set(cx)
 }
 
+/// The opening tab takes shell keys before there's a terminal to receive them (R-8E0C9).
+/// Its set owns the keyboard and draws the refusal until the shell takes over.
+pub(crate) fn focused_opening(window: &Window, cx: &App) -> Option<EntityId> {
+    let (_, set) = shown_set(cx)?;
+    set.read(cx)
+        .opening_is_focused(window)
+        .then(|| set.entity_id())
+}
+
 /// The session whose kept recordings have their bar on screen: its agent is shown, and no pill (a new recording, or a
 /// message) has the bar's place.
 pub(crate) fn shows_kept(cx: &App) -> Option<String> {
@@ -583,14 +592,17 @@ fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> boo
         }
         return true;
     }
-    let Some((surface, agent)) = Surface::shown(cx) else {
-        return false;
+    // An opening tab can take the shortcut for the same refusal as any other shell.
+    // Keep it out of Surface, where it would also need to handle recordings.
+    let (target, recipient) = match Surface::shown(cx) {
+        Some((surface, agent)) if surface.focused(window, cx) => {
+            (surface.id(), agent.map(|agent| (surface, agent)))
+        }
+        None if let Some(id) = focused_opening(window, cx) => (id, None),
+        _ => return false,
     };
-    if !surface.focused(window, cx) {
-        return false;
-    }
     let status = Status {
-        target: surface.id(),
+        target,
         stream: 0,
         label: None,
         toggle: false,
@@ -606,7 +618,7 @@ fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> boo
         // shortcut can also stop a recording that hid the note all along.
         state.clear_withheld(cx);
         state.message = None;
-        let Some(Agent { key, title, host }) = agent else {
+        let Some((surface, Agent { key, title, host })) = recipient else {
             state.message(
                 status,
                 Phase::Error(
@@ -747,6 +759,21 @@ fn interrupt_capture(why: Stopped, cx: &mut App) {
                 state.stop_and_keep(capture, why, cx);
             }
             state.clear_message(cx);
+        });
+    }
+}
+
+/// The same shell tab is still selected. Move its refusal in place so the deadline and
+/// the pending lone modifier gesture survive the change of view (R-6VHWT).
+pub(crate) fn handoff_opening(set: EntityId, shell: EntityId, cx: &mut App) {
+    if let Some(controller) = current(cx) {
+        controller.update(cx, |state, cx| {
+            if let Some((status, _)) = &mut state.message
+                && status.target == set
+            {
+                status.target = shell;
+                redraw(shell, cx);
+            }
         });
     }
 }

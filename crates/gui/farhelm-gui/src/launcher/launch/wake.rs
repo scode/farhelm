@@ -114,7 +114,11 @@ pub(in crate::launcher) fn start(
     let pill = cx.new(|_| WakePill::new(name, words.status));
     let shown = layers::show_launch_pill(pill.into(), window, cx);
     let source = match &draft.mode {
-        Mode::ReplaceWith { source } => Some(source.clone()),
+        Mode::ReplaceWith { source } => {
+            // The user committed to replacing the source. We won't take its key until the host wakes.
+            crate::operations::starting_session_end(source, cx);
+            Some(source.clone())
+        }
         Mode::RestartWith(restart) => Some(restart.source.clone()),
         Mode::New | Mode::Clone { .. } => None,
     };

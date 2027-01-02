@@ -730,6 +730,9 @@ impl Owner {
         if let Some(launcher) = &self.launcher {
             let _ = launcher.update(cx, |launcher, cx| {
                 launcher.yolo_writes_in_flight += 1;
+                // A returned form can predate the user's new tab. The original Replace didn't
+                // cover that tab, but this accepted answer can replace the source (R-8E0C9).
+                launcher.record_pending_replacement(cx);
                 cx.notify();
             });
         }

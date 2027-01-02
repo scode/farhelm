@@ -59,9 +59,11 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
   parts of one control starts from the part holding focus.
 - R-GTEKC: An element tracks a focus handle only through `focus::track` or its button variant `focus::track_button`.
   Both use the same press rule in place of GPUI's.
-- R-57V6P: On the page, a result that arrives later moves focus only through `focus::focus_control`.
+- R-57V6P: On the page, a result that arrives later moves focus only through `focus::focus_control` or, for the terminal
+  the user chose, `focus::choose_terminal`.
 - R-V4D20: Inside the open dialog, a move to another control goes through `focus::focus_in_layer`.
-- R-895Y0: Both do nothing once the user has moved on; `focus_in_layer` also refuses once focus left the dialog.
+- R-895Y0: `focus::focus_control` and `focus::focus_in_layer` do nothing once the user has moved on; `focus_in_layer`
+  also refuses once focus left the dialog.
 - R-FZ5CF: In the open dialog or menu, a move to a control not drawn yet waits as the window's one pending move until a
   frame draws it. An action that resizes the scroll region and requests a redraw can ask a drawn Tab stop to wait for
   fresh bounds the same way. On the page, `focus::focus_control` moves focus at once.
@@ -71,7 +73,8 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
   `layers::return_instead_to` instead, which holds until that layer closes. Only a safe replacement qualifies on returns
   under R-EN4P4.
 - R-MGT79: Area code never defers a focus move with `window.defer`. From the action it calls `focus::focus_in_layer` in
-  the open dialog or menu, which waits for the frame, or `focus::focus_control` on the page, which moves focus at once.
+  the open dialog or menu, which waits for the frame. On the page it calls the coordinator as in R-57V6P, which moves
+  focus at once.
 - R-60DWB: A dialog or menu opened from a button does not focus that button first; closing follows R-DK175, including
   safe returns under R-EN4P4.
 - R-BW0PR: `focus::move_within_control` scrolls nothing.
@@ -105,8 +108,9 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
   repeat only for one owner in some states (an agent editor's Escape and Ctrl+C) is checked in that owner's hook
   instead.
 - R-R94TA: A repeat-ignoring action's handler takes every key that reaches it.
-- R-VDCN9: Session Delete and Rename check whether the shown surface holds focus with marked text (a terminal, or a
-  directly integrated agent's drawn prompt editor or the text field of its open form, R-YC4WY) before acting.
+- R-VDCN9: Session Delete and Rename check whether the shown surface holds focus with marked text (a terminal, the
+  opening tab, or a directly integrated agent's drawn prompt editor or the text field of its open form, R-YC4WY) before
+  acting.
 - R-XQ00Q: Shortcuts matched by key position are rows of one physical-key table.
 - R-54985: A mode that takes every key without taking focus arms the one key capture slot. Changing sections or closing
   Settings disarms its recorder. Active dictation leaves the slot free and takes only its own keys (R-Y35VV).
@@ -114,7 +118,7 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
 - R-08A13: The capture handler answers consumed or cancel; modifiers alone never reach it.
 - R-KMZ31: Arming an armed slot is refused; the holder disarms, and a reset disarms and tells the holder.
 - R-52JBW: The capture slot never sees input-method text (known gap).
-- R-TWPXK: The terminal drops input-method commits while the capture slot is armed.
+- R-TWPXK: The terminal, the opening tab included (R-8E0C9), drops input-method commits while the capture slot is armed.
 - R-9ZHBH: Only the actions module installs GPUI's app-wide keystroke interceptor.
 - R-7H6BW: Inside a key binding's action, `focus::key_held` says whether the key-down behind it was a held repeat,
   except in the action of a replayed held-back chord key, which reads the key-down before it (detail).
@@ -454,15 +458,16 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::approval_shortcut_from_te
 
 Beyond R-SSWX3 (the session shortcuts ignore composition): GPUI's key events do not say whether an input method is
 composing, so the session Delete and Rename handlers ask the shown surface whether it is composing, and do not act while
-it is: a terminal when it holds focus and has marked text, or a directly integrated agent's surface when its prompt
-editor, or the text field of its open form (R-YC4WY), is drawn, holds focus, and has marked text. That marked text is
-read with the window and app taken mutably, which the handlers have.
+it is: a terminal or the opening tab (R-8E0C9) when it holds focus and has marked text, or a directly integrated agent's
+surface when its prompt editor, or the text field of its open form (R-YC4WY), is drawn, holds focus, and has marked
+text. That marked text is read with the window and app taken mutably, which the handlers have.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::session_shortcuts_ignore_a_focused_terminal_composition,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::session_shortcuts_ignore_a_composing_direct_agent_editor,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::shortcuts_ignore_a_composing_form,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_or_hiding_a_composing_direct_agent_editor_commits_the_text_and_blocks_no_shortcut
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_or_hiding_a_composing_direct_agent_editor_commits_the_text_and_blocks_no_shortcut,
+test:crates/gui/farhelm-gui/src/terminal/set/tests/keys.rs::marked_text_follows_the_opening_tab_into_its_terminal
 
 ### R-XQ00Q: One physical-key table
 
@@ -521,13 +526,14 @@ enforced_by: review
 
 ### R-TWPXK: The terminal drops commits while armed
 
-The terminal's input handler drops input-method commits (composition, CJK input source, dead key, multi-character
-Wayland commits) while the key capture slot is armed. A directly integrated agent's prompt editor is a text field, not
-the terminal: it shares the text fields' gap (R-52JBW) rather than dropping commits.
+The terminal's input handler, which the opening tab shares, drops input-method commits (composition, CJK input source,
+dead key, multi-character Wayland commits) while the key capture slot is armed. A directly integrated agent's prompt
+editor is a text field, not the terminal: it shares the text fields' gap (R-52JBW) rather than dropping commits.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_dead_key_in_a_sequence_leaves_no_composition_behind,
-test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_composed_commit_during_quick_launch_stays_out_of_the_terminal
+test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_composed_commit_during_quick_launch_stays_out_of_the_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests/keys.rs::a_commit_during_key_capture_stays_out_of_early_typing
 
 ### R-9ZHBH: One keystroke interceptor
 

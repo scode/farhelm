@@ -38,9 +38,10 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 - R-Y7VXX: A shell that dies before the tab's open completes refuses the open loudly, with the shell's last words as the
   error.
 - R-Z6GFB: If New terminal is still waiting at the 20-second host reply bound, the session shows a neutral waiting line
-  with the lifetime R-FYHV7 gives it. The opening tab keeps the keyboard and discards typing until the user dismisses it
-  or moves away, without claiming that the open failed. A tab that opens late is listed without switching to it or
-  taking focus. A late failure or unconfirmed outcome appears in the Notifications bell.
+  with the lifetime R-FYHV7 gives it. The opening tab discards what was typed for the new shell, says so, and takes no
+  more typing. It keeps the keyboard until the user dismisses it or moves away, without claiming that the open failed.
+  If it isn't shown, a notice reports the discarded typing (R-8E0C9). A tab that opens late is listed without switching
+  to it or taking focus. A late failure or unconfirmed outcome appears in the Notifications bell.
 
 **Closing a tab that cannot confirm its cleanup**
 
@@ -81,7 +82,9 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 **After a close**
 
 - R-F9MX6: Closing the active shell tab, including when its shell exits or another client closes it, shows the nearest
-  surviving tab to its left (else the main terminal); closing a background tab leaves the active one.
+  surviving tab to its left (else the main terminal), except that a new tab that goes while typing waits for it leaves
+  the opening tab selected (detail); closing a background tab leaves the active one, except that closing a new tab also
+  ends the opening tab that stands for it (detail).
 - R-GWJA3: The fallback terminal takes focus only if the closed terminal held it; an open question or dialog keeps its
   focus.
 
@@ -93,7 +96,7 @@ terminal-core part; process cleanup in general is the process-cleanup part.
   anywhere in the main window, and focus and reveal the chosen tab.
 - R-DKAHM: The tab chords do nothing with only the main terminal, no usable terminal, a card covering every tab (the
   recovery card beside shell tabs does not, R-S4T8H), a dialog or menu holding the keyboard, or marked IME text in the
-  focused terminal, prompt editor or form field.
+  focused terminal, opening tab, prompt editor or form field.
 - R-R870F: The tab chords are consumed before they can reach a terminal program or text field.
 - R-C1C20: `Cmd+T` (macOS) / `Ctrl+Shift+T` (Linux) opens a new shell tab as New terminal does, from anywhere in the
   main window. New terminal's tooltip names the chord, or says why no tab can be opened while the recovery card
@@ -471,11 +474,17 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_strip_widening_into_roo
 This holds whether the user closed the active tab, its shell exited, or another client closed it. The nearest tab is in
 opening order.
 
+If a new tab goes while typing is waiting for it, and the user didn't close it, the opening tab, if shown, stays and
+says the typing was discarded (R-8E0C9). If the user closes the new tab in this window, the opening tab ends as soon as
+the close starts, also when it already says the typing was discarded. The nearest tab to the left is then shown as after
+any close of the active tab.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::closing_the_second_tab_remembers_its_predecessor_after_remount,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::closing_a_tab_asks_first_then_sends_one_delete,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reaped_tab_goes_silently_and_its_predecessor_takes_focus,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::concurrent_closes_skip_an_acknowledged_predecessor
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::concurrent_closes_skip_an_acknowledged_predecessor,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::closing_a_waiting_or_discarded_tab_cancels_its_input
 
 ### R-GWJA3: Focus after a close
 
@@ -507,8 +516,8 @@ review
 
 ### R-DKAHM: When the tab chords do nothing
 
-The IME case is marked text in the focused terminal or in a focused text field of a direct agent's surface: its prompt
-editor or the text field of its open form (R-YC4WY).
+The IME case is marked text in the focused terminal or opening tab (R-8E0C9), or in a focused text field of a direct
+agent's surface: its prompt editor or the text field of its open form (R-YC4WY).
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::shortcuts_ignore_a_composing_form,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_do_nothing_with_only_the_main_terminal,
@@ -516,6 +525,7 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_shell_tab_works_beside_
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_inert_set_makes_every_terminal_and_the_strip_inert,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_leave_dialog_focus_and_terminal_composition_alone,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_or_hiding_a_composing_direct_agent_editor_commits_the_text_and_blocks_no_shortcut,
+test:crates/gui/farhelm-gui/src/terminal/set/tests/keys.rs::marked_text_follows_the_opening_tab_into_its_terminal,
 review
 
 ### R-R870F: The tab chords are consumed
@@ -586,15 +596,17 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_press_against_a_busy_cl
 ### R-M0DN7: When the new-tab and close chords do nothing
 
 Both do nothing with no session open, while a card covers every tab (the recovery card beside shell tabs covers only the
-main tab, R-S4T8H), while a dialog or menu holds the keyboard, or while the focused terminal, or a focused text field of
-a directly integrated agent's surface (its prompt editor or its open form's, R-YC4WY), has marked text from an input
-method. The new-tab chord also does nothing while New terminal is refused: while a request on the session or a change to
-its environment is pending, or one of its lifecycle questions is open (R-DEXZZ), or while the recovery card applies
-(R-S4T8H). The close chord does nothing where the tab's close button is disabled (an inert strip or a close already in
-flight), and also, with that button enabled, when the tab it would close was drawn but is not yet on screen, or is gone,
-when the press is handled (R-TS3VJ, R-2TZ5M): the shown tab can change on its own (its shell exits, another window
-closes it, a remembered tab is restored), and the user presses again once the new tab shows. It also does nothing while
-the opening tab is shown (R-V4P1S). There is no shell to close yet, and the Mac's `Cmd+W` does not delete the session.
+main tab, R-S4T8H), while a dialog or menu holds the keyboard, or while the focused terminal or opening tab (R-8E0C9),
+or a focused text field of a directly integrated agent's surface (its prompt editor or its open form's, R-YC4WY), has
+marked text from an input method. The new-tab chord also does nothing while New terminal is refused: while a request on
+the session or a change to its environment is pending, or one of its lifecycle questions is open (R-DEXZZ), or while the
+recovery card applies (R-S4T8H). The close chord does nothing where the tab's close button is disabled (an inert strip
+or a close already in flight), and also, with that button enabled, when the tab it would close was drawn but is not yet
+on screen, or is gone, when the press is handled (R-TS3VJ, R-2TZ5M): the shown tab can change on its own (its shell
+exits, another window closes it, a remembered tab is restored), and the user presses again once the new tab shows. It
+also does nothing while the opening tab is shown (R-V4P1S), except while the strip shows the new shell as the selected
+tab. Then it closes that shell as its close button does. Otherwise, including after a failure or a discard (R-8E0C9),
+there is no selected shell to close, and the Mac's `Cmd+W` does not delete the session.
 
 Exception: while a card covers every tab, or the recovery card is shown in the main tab's place, the Mac's `Cmd+W` still
 deletes the session, as on the main terminal.
@@ -609,6 +621,7 @@ test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::a_container_s
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_cmd_w_while_the_tabs_close_is_in_flight_does_nothing,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_refuses_a_tab_shown_on_its_own_until_it_is_on_screen,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_does_nothing_on_the_opening_tab,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::close_shortcut_only_closes_a_listed_waiting_tab,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_shortcut_waits_for_a_parked_sessions_tab_to_be_shown_again,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_shortcut_does_nothing_when_a_returning_session_becomes_unavailable,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_aimed_at_a_tab_that_has_gone_does_not_delete_the_session,

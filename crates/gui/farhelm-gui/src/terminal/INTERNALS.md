@@ -200,7 +200,8 @@ refusal or `tab_closed` before a successful attachment. The shell remains listed
 remembered choice survives the fallback. An explicit choice ends restoration.
 
 enforced_by: test:set/tests.rs::a_closed_remembered_tab_routes_the_upload_notice_to_main,
-test:set/tests.rs::a_remembered_shell_tab_falls_back_after_a_retry_is_refused
+test:set/tests.rs::a_remembered_shell_tab_falls_back_after_a_retry_is_refused,
+test:set/tests.rs::dismissing_an_unopened_tab_keeps_the_shell_hidden_by_a_fallback
 
 ### R-6YTCT: Carried attachment messages and upload interruptions
 

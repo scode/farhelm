@@ -118,9 +118,10 @@ enum InputTag {
 ///
 /// The last two can reach a window that is not active, and this path cannot tell: the helm sees the frame, not the
 /// window it came from. The ntfy alerts' awareness rule counts only activity in an active window, so the frames that
-/// count here are those a user produces only in the window they are using. Scrolling in an open session is the
-/// desktop app's to report, as an `interaction` through the attention route, where it can check that the window is
-/// active. A frame that does not decode counts for nothing, which is also what the supervisor makes of it.
+/// count here are those a user produces only in the window they are using. The one exception is typing held for a
+/// new shell, which arrives when the shell is ready (R-Q43TG). Scrolling in an open session is the desktop app's to
+/// report, as an `interaction` through the attention route, where it can check that the window is active. A frame that
+/// does not decode counts for nothing, which is also what the supervisor makes of it.
 fn counts_as_attention(frame: &[u8]) -> bool {
     let Ok(shape) = serde_json::from_slice::<InputShape>(frame) else {
         return false;
