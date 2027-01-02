@@ -2,6 +2,12 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Undo of an in-place Replace
+
+- 2027-01-01 (R-5P8S9) An undone Restart keeps the failed launch's number. Doing that for an in-place Replace would let
+  a failure file or a late report of the new agent count as the previous agent's. Advancing again avoids depending on
+  successful cleanup.
+
 ## Restart without a transcript
 
 - 2026-12-30 (R-KTME5) A replacement host can disappear before it answers a request for earlier messages. Forgetting

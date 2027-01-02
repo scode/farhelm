@@ -36,8 +36,9 @@ CONTRACT.
 
 **Restart's sequence**
 
-- R-5P8S9: In the claim transaction, without moving the row first, Restart takes one more than the highest of the stored
-  number and all agent launch numbers seen during settlement, even those retired then. Refuse overflow.
+- R-5P8S9: In the claim transaction, without moving the row first, Restart and an in-place Replace take one more than
+  the highest of the stored number and all agent launch numbers seen during settlement, even those retired then. Undo of
+  an in-place Replace takes one more again. Refuse overflow of either number before opening the launch.
 - R-R68CG: A terminal Restart skips records of either kind at or before its held host's generation when settling. Delete
   handles earlier launches, as does startup for earlier terminals. R-5S878 covers the held host and R-BQ832 covers a
   chat's Restart.
@@ -251,9 +252,13 @@ Settlement lists the launch directory in full. Every recognized agent artifact f
 settlement retires it. Tab records do not count. The generation transaction takes one more than the larger of the stored
 generation and the highest number seen, refusing overflow. No preliminary move of the row is needed. A restored backup
 can leave files of a later launch, including a failure sentinel which would otherwise apply to the new run (R-HWJTJ).
-Recovery orders launches by these numbers and running hosts carry them in their tags (R-HQJ57, R-PJ6RK).
+Recovery orders launches by these numbers and running hosts carry them in their tags (R-HQJ57, R-PJ6RK). An in-place
+Replace reserves its launch as Restart does, but its undo takes the following number. Refuse before opening the launch
+unless both fit.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::undo_after_restore_keeps_the_surviving_later_terminal,
+test:crates/farhelm-supervisor/src/store.rs::a_refused_replacement_commits_nothing,
+test:crates/farhelm-supervisor/src/store.rs::replacement_and_undo_account_for_every_session_column,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_terminal_restart_steps_past_a_later_status_file,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_skips_every_kind_of_launch_artifact,
 test:crates/farhelm-supervisor/src/store.rs::a_relaunch_generation_cannot_wrap_or_move_the_row_on_overflow

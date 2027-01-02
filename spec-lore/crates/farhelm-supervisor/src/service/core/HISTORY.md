@@ -5,6 +5,9 @@ admission. Read before changing or removing a cited rule; nothing here is a curr
 
 ## Decisions
 
+- 2027-01-01 (R-E8RX5, R-8G7M0) An in-place Replace can change the saved launch. A late report from the previous agent
+  can't change what the new one should open, but even an identical launch can be another attempt by now. The store
+  compares the launch number.
 - undated (R-KA324, R-RG0ME, R-K2W85) Codex can start spending on a goal before the next prompt. Checking by resuming
   would already allow that work. The maintainer required a separate metadata read and consent for an active or unknown
   goal. Consent still can't establish that a thread exists. Even a thread whose first turn was accepted can be missing

@@ -111,8 +111,10 @@ report goes through in the `CONTRACT.md` of `crates/farhelm-supervisor/src/servi
 - R-C0AHZ: Only a definitive relaunch failure (nothing outside the database left running) restores the previous launch;
   every other outcome keeps the replacement.
 - R-8G7M0: The final relaunch comparison still fences a conversation report that races Restart, except one that only
-  changed how the same Claude conversation is stored before the old agent was gone (detail).
-- R-E8RX5: Restart with is the only exception to the create-time immutability of a session's launch.
+  changed how the same Claude conversation is stored before the old agent was gone (detail). An in-place Replace
+  compares the launch number instead.
+- R-E8RX5: Restart with and an in-place Replace are the only exceptions to the create-time immutability of a session's
+  launch.
 
 **Codex (Farhelm) resume**
 
@@ -431,15 +433,15 @@ test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_with_whose_confirmat
 
 After the stop, Restart reads the capture again. If it names the same Claude conversation in another form (R-MY1TD),
 Restart goes on with that form, also for the transcript check (R-31KTP). Any other change stops the relaunch, after the
-old agent has been stopped.
+old agent has been stopped. An in-place Replace doesn't compare the capture. It requires the launch number the user saw.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_turn_finished_while_the_old_agent_stops_is_resumed,
-review
+test:crates/farhelm-supervisor/src/store.rs::a_refused_replacement_commits_nothing, review
 
 ### R-E8RX5: A session's launch is otherwise immutable
 
-enforced_by: review
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::replacement_and_undo_account_for_every_session_column, review
 
 ### R-KA324: Inspecting and resuming a Codex (Farhelm) thread
 

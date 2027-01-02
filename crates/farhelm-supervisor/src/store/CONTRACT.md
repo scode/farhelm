@@ -67,28 +67,31 @@ parts. The rules for changing the store itself are in this module's `INTERNALS.m
   seal refuses a sealed database.
 - R-BP4V9: `SessionInfo`'s `invocation` (the launch's display command) and `agent_kind` (its integration kind) are
   derived from the stored launch; no column of their own stores them.
-- R-1WTF6: Schema 46 stores the dropped Claude conversation ID or unconfirmed Podman container IDs in the same statement
-  as the session notification's text, so they always match it. Existing rows get SQL `NULL`, without backfill from their
-  text.
+- R-1WTF6: Schema 46 stores the ID of a dropped Claude conversation or a replaced agent's conversation, or unconfirmed
+  Podman container IDs, in the same statement as the session notification's text, so they always match it. Existing rows
+  get SQL `NULL`, without backfill from their text.
 
 **Session launches**
 
 - R-6F34G: Schema 48 stores the ID of the session's current agent, none for its first. A launch is that agent's only if
-  its host's tag carries the same ID or both have none (R-30NDZ).
+  its host's tag carries the same ID or both have none (R-30NDZ). An in-place Replace assigns a new random ID. Its undo
+  restores the previous one.
 - R-HSF8C: For a `host` or `agent_host` row the address is that host's socket name, and an empty address means "launch
   not confirmed" for every kind, except on a row schema 42 rewrote from `tmux`, where it means no recorded terminal
   (R-4XKDA).
-- R-D2PVJ: A relaunch writes its new launch's kind as it opens the generation and saves the previous kind; an abort
-  restores the kind and address, except that the address stays empty when Restart kept a later launch's host (R-N0C8H).
+- R-D2PVJ: A relaunch writes the new launch's kind as it opens the generation and saves the previous kind. An in-place
+  Replace can change the kind. An abort restores the kind and address, except that the address stays empty when the
+  relaunch kept a later launch's host (R-N0C8H).
 - R-ZRWZT: Schema 43 stores a direct agent's confirmed model and effort choice IDs separately from its launch. Writes
-  check the generation and report order. Plain Restart keeps the pair, Restart with and moving a row to a later running
-  launch (R-HQJ57, R-BQ832, R-WQRM7) clear it, and only a definitive abort restores it. Existing rows get SQL `NULL`,
-  distinct from a pair with both choices absent. For Codex (Farhelm), a mid-session pick needs both an accepted turn
-  start carrying it and confirmation by a root settings update or metadata-only read. Use the confirming report or
-  reply's position even if the update came first.
+  check the generation and report order. Plain Restart keeps the pair. Restart with, an in-place Replace and moving a
+  row to a later running launch (R-HQJ57, R-BQ832, R-WQRM7) clear it, and only a definitive abort restores it. Existing
+  rows get SQL `NULL`, distinct from a pair with both choices absent. For Codex (Farhelm), a mid-session pick needs both
+  an accepted turn start carrying it and confirmation by a root settings update or metadata-only read. Use the
+  confirming report or reply's position even if the update came first.
 - R-N0C8H: Schema 44 records in `sessions.failed_before_host` that a launch failed and left no host. It is set only when
-  a refused create is retained, cleared when a relaunch opens a generation or the row moves to a later launch (R-PJ6RK,
-  R-HQJ57, R-BQ832, R-WQRM7), and restored only by a definitive abort. Existing rows get 0, which proves nothing.
+  a refused create is retained, cleared when Restart or an in-place Replace opens a generation or the row moves to a
+  later launch (R-PJ6RK, R-HQJ57, R-BQ832, R-WQRM7), and restored only by a definitive abort. Existing rows get 0, which
+  proves nothing.
 
 **Conversation pins**
 
@@ -301,22 +304,27 @@ enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::reload_reports_
 ### R-1WTF6: Schema 46: copyable notification IDs
 
 Schema 46 adds the nullable TEXT columns `dropped_conversation_id` and `podman_container_ids` (a JSON list) to
-`session_notifications`. A warning updated for different containers (R-XWYAY) replaces text and IDs together.
+`session_notifications`. The first also holds the conversation ID of an agent replaced in place. A warning updated for
+different containers (R-XWYAY) replaces text and IDs together.
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_46_keeps_older_notifications_text_only,
+test:crates/farhelm-supervisor/src/store.rs::replacement_undo_recovers_the_whole_notification_history,
 test:crates/farhelm-supervisor/src/store.rs::notification_ids_follow_the_warning_across_refresh_and_reopen
 
 ### R-6F34G: The current agent across launches
 
 Schema 48 stores the ID of the session's current agent in `sessions.agent_instance` (nullable TEXT). NULL means the
 session's first agent. Create stores NULL, and existing rows get NULL since no earlier release could change a session's
-agent. Restart, its undo and moving the row to a later launch keep the value.
+agent. Restart, its undo and moving the row to a later launch keep the value. An in-place Replace stores a new random ID
+in the transaction that opens its launch. Its undo restores the previous ID.
 
 A launch is the current agent's only if its host's tag (R-30NDZ) carries the same ID, or none where the session has
 none. The launch at which an agent began can't stand in for the ID. Once an older database and its launch files are
 restored, two agents can begin at the same generation.
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_48_keeps_a_restarted_session_on_its_first_agent,
+test:crates/farhelm-supervisor/src/store.rs::replacement_and_undo_account_for_every_session_column,
+test:crates/farhelm-supervisor/src/store.rs::only_the_latest_replacement_can_restore_an_agent,
 test:crates/farhelm-supervisor/src/store.rs::the_agent_id_survives_restart_undo_and_adoption, review
 
 ### R-HSF8C: An empty address means not confirmed
@@ -328,11 +336,12 @@ test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_an
 ### R-D2PVJ: A relaunch and its abort carry the kind
 
 A Restart writes `host` when it opens the generation for a terminal host, and a directly integrated agent's Restart
-writes `agent_host`. The previous kind is saved with the rest of the relaunch's prior state, so a restored address is
-read the way it was written.
+writes `agent_host`. An in-place Replace can switch between the two. The previous kind is saved with the rest of the
+relaunch's prior state, so a restored address is read the way it was written.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/store.rs::a_relaunch_into_another_kind_writes_it_and_an_abort_restores_the_old_one,
+test:crates/farhelm-supervisor/src/store.rs::replacement_and_undo_account_for_every_session_column,
 test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_and_survives_an_aborted_relaunch
 
 ### R-ZRWZT: A direct agent's choices belong to the session
@@ -340,8 +349,8 @@ test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_an
 Schema 43 adds `sessions.direct_config_overrides`, a nullable TEXT column holding the choice IDs (`model`, `effort`) and
 a report position (`accepted_at`) as JSON. SQL `NULL`, the default on upgrade, means to use the launch settings. A pair
 with both IDs null leaves both settings to the agent. Keeping the pair separate leaves `session_launch` unchanged
-outside Restart with (R-E8RX5). Replace, Replace with, Clone, `--inherit-agent` and launcher defaults never inherit a
-mid-session switch.
+outside Restart with and an in-place Replace (R-E8RX5). Replace, Replace with, Clone, `--inherit-agent` and launcher
+defaults never inherit a mid-session switch.
 
 Recording a pair checks both session ID and generation in the write. Within that transaction, replace an existing pair
 only for a strictly later report, even if the IDs are unchanged. Use the host's combined output offset when the runtime
@@ -353,15 +362,16 @@ update or the metadata-only `thread/read` for that switch (R-H7VBZ, R-A6JEC). Us
 that of the update, even if it preceded acceptance. Never backfill an older session from stored thread metadata. A
 pending pick, an unconfirmed start, a rejected choice and a reroute for one turn all leave the stored pair alone.
 
-In the transaction that opens the generation, `begin_relaunch_named` keeps and returns the pair for plain Restart,
-resetting its position to zero for the fresh host. A submitted replacement clears the column even if the launch compares
-equal. Only on definitive failure does `abort_relaunch` restore the previous host's JSON from `PriorRun`, including its
-position (R-C0AHZ).
+In the transaction that opens the generation, `claim_relaunch` keeps and returns the pair for plain Restart, resetting
+its position to zero for the fresh host. Restart with and an in-place Replace clear the column even if the launch
+compares equal. Only on definitive failure does `abort_relaunch_generation` restore the previous host's JSON from
+`PriorRun`, including its position (R-C0AHZ).
 
 Moving a row to a later running launch clears the pair to SQL `NULL`. That launch's host may run with a pair the row
 never saw, and a carried pair reports position zero, which could not replace a stored one.
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_43_keeps_direct_choices_until_restart_with,
+test:crates/farhelm-supervisor/src/store.rs::replacement_and_undo_account_for_every_session_column,
 test:crates/farhelm-supervisor/src/store.rs::a_row_moves_to_a_later_launch_only_from_the_one_that_was_read,
 test:crates/farhelm-supervisor/src/store.rs::direct_choices_follow_reply_order_within_one_host
 
@@ -375,17 +385,18 @@ every existing row at 0, including an Error with no address, because a launch wh
 that shape too.
 
 Only `settle_create_refusal_retaining_session` writes a 1, in the transaction that records the Error, so its caller must
-know that no host is left. `begin_relaunch_named` saves the value in `PriorRun` and writes 0 in the transaction that
-opens the generation, since the value describes one launch. Only on definitive failure does `abort_relaunch` restore it,
-together with the outcome and the address (R-C0AHZ), so a Restart that fails without leaving a host keeps a retained
-refusal's 1. Moving a row to a later launch at reload (R-PJ6RK, R-HQJ57), when a refused Restart reconnects it
-(R-BQ832), or when the launch folder can be read again (R-WQRM7) writes 0 too and saves nothing. When a failed Restart
-kept a host from a launch later than the row's, undo leaves the row launching with no address and a 0 so startup still
-looks for that launch (`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, R-6EKEX).
+know that no host is left. `claim_relaunch` saves the value in `PriorRun` and writes 0 in the transaction that opens the
+generation, since the value describes one launch. Only on definitive failure does `abort_relaunch_generation` restore
+it, together with the outcome and the address (R-C0AHZ), so a Restart or an in-place Replace that fails without leaving
+a host keeps a retained refusal's 1. Moving a row to a later launch at reload (R-PJ6RK, R-HQJ57), when a refused Restart
+reconnects it (R-BQ832), or when the launch folder can be read again (R-WQRM7) writes 0 too and saves nothing. When a
+failed relaunch kept a host from a launch later than the row's, undo leaves the row launching with no address and a 0 so
+startup still looks for that launch (`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, R-6EKEX).
 
 Every kind of session records it. Only a directly integrated agent's evidence reads it (R-CF6Z6, R-1PMHJ).
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_44_does_not_guess_that_an_older_error_left_no_host,
+test:crates/farhelm-supervisor/src/store.rs::replacement_undo_restores_only_the_retained_launchs_finality,
 test:crates/farhelm-supervisor/src/store.rs::undo_with_a_later_host_clears_both_finality_marks,
 test:crates/farhelm-supervisor/src/store.rs::a_retained_refusals_no_host_mark_follows_its_launch,
 test:crates/farhelm-supervisor/src/store.rs::a_row_moves_to_a_later_launch_only_from_the_one_that_was_read
@@ -396,10 +407,11 @@ The column on the session row holds the launch authority separately from the con
 name and JSON shape are kept for the shared `ReportPin` used by Claude, Codex, Muse, Grok, Antigravity and custom
 agents.
 
-Why: a session has only one agent kind, so no migration or vendor tag is needed.
+Opening a launch clears the column and an undo doesn't restore it. It only ever holds the current launch's pin, and a
+launch has one agent kind. No migration or vendor tag is needed.
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::report_pin_cas_reload_and_relaunch_share_the_launch_contract,
-review
+test:crates/farhelm-supervisor/src/store.rs::replacement_and_undo_account_for_every_session_column, review
 
 ### R-DAA2M: The pin column's migration
 

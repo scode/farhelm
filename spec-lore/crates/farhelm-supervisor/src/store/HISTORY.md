@@ -162,3 +162,8 @@ retired: R-BB46B
 - 2027-01-01 (R-6F34G): schema 48 gives the session's current agent a separate ID. Restoring an older database and
   launch files can reuse a launch number while a host from after the backup still runs. Every existing session has its
   first agent, so NULL matches what its host already carries. Source: plan `tell-agents-apart`.
+
+- 2027-01-01 (R-6F34G, R-D2PVJ, R-ZRWZT, R-N0C8H, R-9KS5Z, R-1WTF6) An in-place Replace can change the kind even though
+  the session stays. The agent ID, choices and evidence about its host have to change together. The old conversation's
+  ID goes in the same column as a dropped Claude conversation's, saved with the new launch so a crash can't separate
+  them.

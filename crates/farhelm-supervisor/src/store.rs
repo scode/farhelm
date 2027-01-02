@@ -50,10 +50,9 @@
 //! The per-session integration snapshot and the conversation identity
 //! captured against it form the capture half of the schema (PLAN_M3.md
 //! items 7 and 8).
-//! The integration kind is immutable; the invocation, structured launch, and
-//! resume template may change only through restart-with's generation-fenced
-//! post-spawn write. Restart-with holds the kind fixed, so the PATH-sensitive
-//! re-derivation concern does not apply.
+//! Restart with can change the launch but keeps the agent's kind. An in-place
+//! Replace changes agents, so even the kind can change. Both write the launch
+//! as they open the generation, before any report from it can arrive.
 //! Identity writes go through [`SessionStore::record_reported_conversation`].
 //! A repeated report is idempotent; a different id replaces the old one because
 //! `/clear` or `/new` can change conversation without changing process. The
@@ -63,12 +62,10 @@
 //! Each session row keeps the resolved invocation and integration fields
 //! needed to relaunch that session without consulting a helm.
 //!
-//! The `title` is the one piece of metadata a USER can change after
-//! creation (PLAN_M5.md item 3), and its writer —
-//! [`SessionStore::set_session_title`] — is deliberately unlike those two:
-//! unconditional, because a rename is a deliberate overwrite of a label
-//! whose previous value carries no authority, which is what makes
-//! concurrent renames last-write-wins rather than write-once.
+//! Ordinary renames ([`SessionStore::set_session_title`]) are unconditional.
+//! An in-place Replace can also set the title. It holds the same lifecycle
+//! lock as Rename through any undo, so restoring the previous agent's
+//! title cannot lose a concurrent edit.
 //!
 //! The crash-safety/atomicity policy for directly written state files
 //! (PLAN_M3.md item 5, implemented in `crate::files`) is separate from
@@ -887,8 +884,11 @@ pub struct DirectConfigOverrides {
 /// ([`SessionStore::abort_relaunch`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PriorRun {
+    /// Only an in-place Replace changes agents. Its undo has to put back
+    /// the old identity and the history its first notifications displaced.
+    replaced_agent: Option<PriorAgent>,
     /// The prior identity withdrawn by a fresh Claude start, or by a named restart that might receive no replacement
-    /// report.
+    /// report. An in-place Replace always withdraws the old capture.
     /// Restored only when the existing abort boundary proves no external start.
     pub cleared_capture: Option<(Option<String>, Option<String>, i64)>,
     pub outcome: LastOutcome,
@@ -924,11 +924,9 @@ pub struct PriorRun {
     /// a definitive failure of that restart must leave the row as it was,
     /// its restored socket name read in the directory its own kind says.
     pub terminal_kind: TerminalKind,
-    /// The stored launch, as its serialized column, that a Restart with's
-    /// replacement launch overwrote when the generation opened; `None` when
-    /// the relaunch kept the session's launch. A definitive abort puts it
-    /// back, so a Restart with that started nothing outside the database
-    /// leaves the session's settings as they were.
+    /// The exact stored launch overwritten by Restart with or by an
+    /// in-place Replace. A definitive abort puts it back. Plain Restart
+    /// leaves the column alone and needs no copy.
     replaced_launch: Option<String>,
     /// A definitive abort brings the previous host back under the new
     /// generation. Restore its exact JSON, including its reply position.
@@ -940,7 +938,7 @@ pub struct PriorRun {
 }
 
 impl PriorRun {
-    /// Once Restart claims a number past a host the backup never saw,
+    /// Once a relaunch claims a number past a host the backup never saw,
     /// restoring the backup's address would mark that host superseded.
     /// Leave the chooser at startup free to recover its screen or transcript.
     pub(crate) fn keep_later_host(&mut self) {
@@ -949,6 +947,197 @@ impl PriorRun {
         self.failed_before_host = false;
         self.launch_boot_ended = false;
         self.tracking_skip = None;
+    }
+}
+
+/// An in-place Replace starts with Create's choices even when the user
+/// chose to reuse the launch settings. The caller has checked the folder
+/// and holds the lifecycle lock through publication or recovery.
+pub(crate) struct Replacement {
+    pub expected_generation: i64,
+    pub expected_agent_instance: Option<String>,
+    pub title: Option<String>,
+    /// For a session without a recorded real path, the caller must protect
+    /// any managed ancestors under directory admission. Filling in the
+    /// path here alone wouldn't keep Delete from archiving the checkout.
+    pub canonical_cwd: String,
+    pub launch: farhelm_proto::SessionLaunch,
+    pub kind: TerminalKind,
+    pub setup_persistent_hooks_on_create: bool,
+    pub notification: Option<ReplacementNotice>,
+}
+
+/// The last conversation seen can differ from the one safe to resume.
+/// Take the user-facing ID from the caller, independently of the capture
+/// the transaction saves for undo.
+pub(crate) struct ReplacementNotice {
+    /// The service supplies the stored spelling, as for other notifications.
+    pub kind: &'static str,
+    pub text: String,
+    pub conversation_id: String,
+    pub recorded_at: i64,
+}
+
+/// The two claims depend on different observations. A new agent can start
+/// even when a late report changed the previous agent's Restart offer.
+enum Relaunch {
+    Restart {
+        basis: OfferBasis,
+        clear_capture: bool,
+        kind: Option<TerminalKind>,
+        launch: Option<String>,
+    },
+    Replace(Box<Replacement>),
+}
+
+/// What Replace can overwrite in addition to Restart with's rollback state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PriorAgent {
+    agent_instance: Option<String>,
+    title: String,
+    canonical_cwd: Option<String>,
+    setup_persistent_hooks_on_create: bool,
+    notifications: Vec<PriorNotification>,
+}
+
+/// Keep the stored representation of the (at most ten) earlier notifications.
+/// The listing loses the resolution time and folds missing container IDs
+/// into an empty list. An undo has to preserve both distinctions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PriorNotification {
+    seq: i64,
+    generation: i64,
+    kind: String,
+    recorded_at: i64,
+    text: String,
+    resolved_at: Option<i64>,
+    dropped_conversation_id: Option<String>,
+    podman_container_ids: Option<String>,
+}
+
+impl Replacement {
+    /// The new ID is the one the caller will put in the host tag. Keep
+    /// the session's established folder identity, even for a new agent.
+    fn install(
+        self,
+        tx: &rusqlite::Transaction<'_>,
+        id: &str,
+        generation: i64,
+    ) -> anyhow::Result<String> {
+        let agent = uuid::Uuid::new_v4().to_string();
+        let updated = tx.execute(
+            "UPDATE sessions SET agent_instance = ?3, title = COALESCE(?4, title), \
+             canonical_cwd = COALESCE(canonical_cwd, ?5), setup_persistent_hooks_on_create = ?6 \
+             WHERE id = ?1 AND generation = ?2",
+            rusqlite::params![
+                id,
+                generation,
+                agent,
+                self.title,
+                self.canonical_cwd,
+                self.setup_persistent_hooks_on_create
+            ],
+        )?;
+        anyhow::ensure!(updated == 1, "could not record the new agent");
+        if let Some(notice) = self.notification {
+            let saved = record_notification_within(
+                tx,
+                id,
+                generation,
+                notice.kind,
+                &notice.text,
+                notice.recorded_at,
+                NotificationAdmission::ConversationDropped(notice.conversation_id),
+            )?;
+            anyhow::ensure!(
+                saved,
+                "could not save the previous conversation's notification"
+            );
+        }
+        Ok(agent)
+    }
+}
+
+impl PriorAgent {
+    /// Save history before the first insert can push an old ID out of the
+    /// list. Even a claim without a notice can produce warnings at spawn.
+    fn read(
+        tx: &rusqlite::Transaction<'_>,
+        id: &str,
+        agent_instance: Option<String>,
+    ) -> rusqlite::Result<Self> {
+        let (title, canonical_cwd, setup_persistent_hooks_on_create) = tx.query_row(
+            "SELECT title, canonical_cwd, setup_persistent_hooks_on_create FROM sessions WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let notifications = tx.prepare(
+            "SELECT seq, generation, kind, recorded_at, text, resolved_at, dropped_conversation_id, \
+             podman_container_ids FROM session_notifications WHERE session_id = ?1",
+        )?.query_map([id], |r| Ok(PriorNotification {
+            seq: r.get(0)?,
+            generation: r.get(1)?,
+            kind: r.get(2)?,
+            recorded_at: r.get(3)?,
+            text: r.get(4)?,
+            resolved_at: r.get(5)?,
+            dropped_conversation_id: r.get(6)?,
+            podman_container_ids: r.get(7)?,
+        }))?.collect::<rusqlite::Result<_>>()?;
+        Ok(Self {
+            agent_instance,
+            title,
+            canonical_cwd,
+            setup_persistent_hooks_on_create,
+            notifications,
+        })
+    }
+
+    /// Once the common restore has matched the failed generation, move
+    /// past it and remove anything the failed agent could have authorized.
+    /// A late report can then match neither the generation nor a saved pin.
+    fn restore(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        id: &str,
+        failed: i64,
+    ) -> anyhow::Result<i64> {
+        let generation = failed
+            .checked_add(1)
+            .context("no launch number left for undo")?;
+        let restored = tx.execute(
+            "UPDATE sessions SET generation = ?3, agent_instance = ?4, title = ?5, canonical_cwd = ?6, \
+             setup_persistent_hooks_on_create = ?7, codex_report_pin = NULL, omp_reporter_asset = NULL, \
+             omp_launch_program = NULL WHERE id = ?1 AND generation = ?2",
+            rusqlite::params![id, failed, generation, self.agent_instance, self.title, self.canonical_cwd,
+                              self.setup_persistent_hooks_on_create],
+        )?;
+        anyhow::ensure!(restored == 1, "could not restore the previous agent");
+        tx.execute(
+            "DELETE FROM session_notifications WHERE session_id = ?1 AND generation = ?2",
+            rusqlite::params![id, failed],
+        )?;
+        // Recording and resolving both check the current generation.
+        // Earlier rows can only have aged out, never changed in place.
+        let mut restore = tx.prepare(
+            "INSERT INTO session_notifications \
+             (session_id, seq, generation, kind, recorded_at, text, resolved_at, dropped_conversation_id, podman_container_ids) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT(session_id, seq) DO NOTHING",
+        )?;
+        for n in &self.notifications {
+            restore.execute(rusqlite::params![
+                id,
+                n.seq,
+                n.generation,
+                n.kind,
+                n.recorded_at,
+                n.text,
+                n.resolved_at,
+                n.dropped_conversation_id,
+                n.podman_container_ids
+            ])?;
+        }
+        Ok(generation)
     }
 }
 
@@ -1009,12 +1198,12 @@ type LaunchTakeoverColumns = (
     String,
 );
 
-/// The new launch generation a restart claimed, and what it replaced.
+/// The new launch generation a relaunch claimed, and what it replaced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelaunchClaim {
     pub generation: i64,
-    /// Tag the new host with the agent ID read in the transaction that
-    /// opened this generation. Restart keeps the same agent (R-6F34G).
+    /// Tag the new host with this ID. Restart keeps the current agent's
+    /// ID and an in-place Replace mints one in the claim (R-6F34G).
     pub agent_instance: Option<String>,
     /// Keep the rollback state out of the inline size of every
     /// [`RelaunchDecision`], including refusals.
@@ -1036,8 +1225,9 @@ pub enum RelaunchDecision {
     Claimed(RelaunchClaim),
     /// The session's captured identity or ownership provenance changed since
     /// the caller validated the requested mode against them, so the mode
-    /// may no longer be the one the session's offer authorizes. Nothing was
-    /// written.
+    /// may no longer be the one the session's offer authorizes. For an
+    /// in-place Replace the launch number or agent ID changed. Nothing
+    /// was written.
     OfferChanged,
     /// The row is gone — a delete committed while the restart was being
     /// prepared. Nothing was written, and nothing may be recreated.
@@ -1442,11 +1632,9 @@ pub struct StoredSession {
     /// JSON in one column. The integration kind and the displayed command
     /// are derived from it ([`StoredSession::agent_kind`],
     /// [`farhelm_proto::SessionLaunch::display_command`]) rather than stored
-    /// beside it, so the three can never disagree. Only Restart with
-    /// changes it, as it opens the new generation
-    /// ([`SessionStore::begin_relaunch_named`]), and a definitive abort puts
-    /// the previous one back ([`SessionStore::abort_relaunch`]); the launch
-    /// kind and agent type stay fixed across that.
+    /// beside it, so the three can never disagree. Restart with and an
+    /// in-place Replace can change the launch as they open the generation.
+    /// Only Replace can change the launch kind and agent type.
     pub launch: farhelm_proto::SessionLaunch,
     /// Where the agent's terminal is, read by
     /// [`StoredSession::terminal_kind`]: the terminal host's socket name for
@@ -1483,15 +1671,17 @@ pub struct StoredSession {
     pub outcome: LastOutcome,
     /// Working directory resolved at create, used to refuse a relaunch if a
     /// symlink now points elsewhere. The user-facing `cwd` retains its spelling.
-    /// `None` belongs to rows older than the integration snapshot.
+    /// In-place Replace fills this in for a session that predates the
+    /// integration snapshot. Its undo restores the absence.
     pub canonical_cwd: Option<String>,
     /// The stored conversation used for Resume, if known. Accepted reports may
     /// replace it within the same launch; historical identities remain usable
     /// regardless of their provenance.
     pub captured_conversation: Option<String>,
     /// Which LAUNCH of this session the row currently describes: 0 for the
-    /// session's original launch, incremented once by every relaunch
-    /// ([`SessionStore::begin_relaunch`]).
+    /// session's original launch. A relaunch advances past the row and
+    /// any launch artifacts. Undo of an in-place Replace advances again
+    /// to fence out the failed agent's reports and files.
     ///
     /// The fence every durable write about the current run carries. Two
     /// failures it exists to exclude, both real races rather than
@@ -1549,7 +1739,9 @@ pub struct StoredSession {
     pub handoff_marker_expected: bool,
     /// What Farhelm did to install the vendor's persistent hooks for this launch.
     pub persistent_hook_setup: PersistentHookSetup,
-    /// The accepted create's opt-in, retained so recovery uses the same consent after a supervisor stops mid-create.
+    /// The accepted create's opt-in, retained so recovery uses the same
+    /// consent after a supervisor stops mid-create. In-place Replace
+    /// records the new agent's own choice.
     pub setup_persistent_hooks_on_create: bool,
     /// A recorded host reboot ended every possible writer of this launch.
     /// This is finality proof, not a cached negative read: existing launch
@@ -5380,12 +5572,65 @@ impl SessionStore {
         replacement_launch: Option<&farhelm_proto::SessionLaunch>,
         min_generation_floor: Option<i64>,
     ) -> anyhow::Result<RelaunchDecision> {
-        let id = id.to_string();
-        let kind = kind.map(TerminalKind::column);
-        let replacement_launch = replacement_launch
+        let launch = replacement_launch
             .map(serde_json::to_string)
             .transpose()
             .context("serializing the restart-with launch")?;
+        self.claim_relaunch(
+            id,
+            Relaunch::Restart {
+                basis,
+                clear_capture,
+                kind,
+                launch,
+            },
+            scope_available,
+            min_generation_floor,
+        )
+        .await
+    }
+
+    /// Commit the new agent and the old conversation's notification before
+    /// starting a host. Even a crash at that boundary must leave the two
+    /// together. The floor includes artifacts retired during settlement.
+    ///
+    /// Undo can withdraw notifications and reuse their numbers. Pair this
+    /// claim with the publication check in R-2Q321 so a client's read mark
+    /// can't hide an unrelated warning.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the next change connects in-place Replace to its store claim"
+        )
+    )]
+    pub(crate) async fn begin_replacement(
+        &self,
+        id: &str,
+        replacement: Replacement,
+        scope_available: bool,
+        min_generation_floor: Option<i64>,
+    ) -> anyhow::Result<RelaunchDecision> {
+        self.claim_relaunch(
+            id,
+            Relaunch::Replace(Box::new(replacement)),
+            scope_available,
+            min_generation_floor,
+        )
+        .await
+    }
+
+    /// The generation fence, prior run and per-launch resets are common
+    /// to both claims. Only Restart can carry a conversation or model
+    /// choices into the newly opened launch.
+    async fn claim_relaunch(
+        &self,
+        id: &str,
+        relaunch: Relaunch,
+        scope_available: bool,
+        min_generation_floor: Option<i64>,
+    ) -> anyhow::Result<RelaunchDecision> {
+        let id = id.to_string();
         self.conn
             .call(
                 "relaunch generation task panicked",
@@ -5422,7 +5667,10 @@ impl SessionStore {
                             },
                         )
                         .optional()
-                        .context("reading the session a restart is about to relaunch")?;
+                        .context(match &relaunch {
+                            Relaunch::Restart { .. } => "reading the session a restart is about to relaunch",
+                            Relaunch::Replace(_) => "reading the session whose agent is being replaced",
+                        })?;
                     let Some((
                         (state, exit_code, annotation, error_detail),
                         terminal_address,
@@ -5443,12 +5691,30 @@ impl SessionStore {
                     else {
                         return Ok(RelaunchDecision::Gone);
                     };
-                    if captured_conversation != basis.captured_conversation
-                        || capture_ownership_version != basis.capture_ownership_version
-                    {
-                        return Ok(RelaunchDecision::OfferChanged);
-                    }
+                    let (kind, clear_capture, replacement_launch, replacement) = match relaunch {
+                        Relaunch::Restart { basis, clear_capture, kind, launch } => {
+                            if captured_conversation != basis.captured_conversation
+                                || capture_ownership_version != basis.capture_ownership_version
+                            {
+                                return Ok(RelaunchDecision::OfferChanged);
+                            }
+                            (kind, clear_capture, launch, None)
+                        }
+                        Relaunch::Replace(new) => {
+                            if generation != new.expected_generation || agent_instance != new.expected_agent_instance {
+                                return Ok(RelaunchDecision::OfferChanged);
+                            }
+                            let launch = serde_json::to_string(&new.launch).context("serializing the new agent's launch")?;
+                            (Some(new.kind), true, Some(launch), Some(new))
+                        }
+                    };
+                    let replaced_agent = if replacement.is_some() {
+                        Some(PriorAgent::read(&tx, &id, agent_instance.clone())?)
+                    } else {
+                        None
+                    };
                     let prior = PriorRun {
+                        replaced_agent,
                         direct_config_overrides,
                         failed_before_host,
                         tracking_skip,
@@ -5478,7 +5744,11 @@ impl SessionStore {
                                     [&id],
                                     |r| r.get(0),
                                 )
-                                .context("reading the launch a restart-with replaces")?,
+                                .context(if replacement.is_some() {
+                                    "reading the previous agent's launch"
+                                } else {
+                                    "reading the launch a restart-with replaces"
+                                })?,
                             )
                         } else {
                             None
@@ -5488,18 +5758,23 @@ impl SessionStore {
                     let generation = opened_from.max(min_generation_floor.unwrap_or(opened_from))
                         .checked_add(1)
                         .context("no higher launch number is available for this session")?;
-                    // Relaunches that resume keep capture. A fresh Claude
-                    // start, or a named start without reports, withdraws it
-                    // below, in this same transaction.
+                    if replacement.is_some() {
+                        // Reserve room for the undo before opening the launch.
+                        generation.checked_add(1).context("no launch number left for undo")?;
+                    }
                     open_launch_generation(
                         &tx,
                         &id,
                         opened_from,
                         generation,
                         scope_available,
-                        kind,
+                        kind.map(TerminalKind::column),
                     )
-                    .context("opening a new launch generation for a restart")?;
+                    .context(if replacement.is_some() {
+                        "opening a launch generation for the new agent"
+                    } else {
+                        "opening a new launch generation for a restart"
+                    })?;
                     if clear_capture {
                         tx.execute("UPDATE sessions SET captured_conversation = NULL, conversation_source = NULL, capture_ownership_version = 0 WHERE id = ?1", [&id])?;
                     }
@@ -5508,7 +5783,11 @@ impl SessionStore {
                             "UPDATE sessions SET session_launch = ?2, direct_config_overrides = NULL WHERE id = ?1",
                             rusqlite::params![id, launch],
                         )
-                        .context("storing the restart-with launch with its generation")?;
+                        .context(if replacement.is_some() {
+                            "storing the new agent's launch with its generation"
+                        } else {
+                            "storing the restart-with launch with its generation"
+                        })?;
                         None
                     } else if let Some(json) = &prior.direct_config_overrides {
                         // Fail plain Restart on unreadable choices. Falling
@@ -5525,6 +5804,10 @@ impl SessionStore {
                         Some(choices)
                     } else {
                         None
+                    };
+                    let agent_instance = match replacement {
+                        Some(new) => Some(new.install(&tx, &id, generation)?),
+                        None => agent_instance,
                     };
                     tx.commit().context("committing the launch generation")?;
                     Ok(RelaunchDecision::Claimed(RelaunchClaim {
@@ -5610,15 +5893,13 @@ impl SessionStore {
     /// by the time this loses that race, the newer generation's own outcome
     /// is the truth and this one's prior run is ancient history.
     ///
-    /// When a relaunch withdrew capture (a fresh Claude start or a named start), an abort restores its capture columns
-    /// alongside the prior outcome.
-    /// When a Restart with stored its replacement launch, an abort restores the launch it replaced.
-    /// The Codex reporting-process pin, OMP reporter asset and launch program stay cleared: they
-    /// authorize one launch, not the conversation, so a later launch must
-    /// establish its own pair. The outcome, terminal address, kind and scope
-    /// selection describe the prior run; they and its boot-finality proof are
-    /// restored together. This also puts back any model and effort
-    /// choices that Restart with cleared.
+    /// Restore any withdrawn capture or overwritten launch, the model
+    /// choices and the outcome with its address, kind, scope and finality
+    /// proof. Never restore the old reporting-process pin, OMP reporter
+    /// asset or launch program. They authorized only the old launch.
+    /// In-place Replace also clears anything the failed launch wrote in
+    /// those columns. Its caller needs [`Self::abort_relaunch_generation`]
+    /// to learn which generation now owns the row.
     ///
     /// The generation itself is deliberately NOT rolled back — it is monotonic,
     /// and a reused number is exactly what would let a stale sentinel or a
@@ -5633,6 +5914,25 @@ impl SessionStore {
         generation: i64,
         prior: &PriorRun,
     ) -> anyhow::Result<bool> {
+        debug_assert!(prior.replaced_agent.is_none());
+        Ok(self
+            .abort_relaunch_generation(id, generation, prior)
+            .await?
+            .is_some())
+    }
+
+    /// Return the generation a reopened runtime must use, or None if the
+    /// launch no longer owns the row. Restart keeps its claimed number.
+    /// A Replace advances again, so even a late write from the failed
+    /// agent cannot touch the restored one. Cleanup of that failed agent
+    /// still uses the number the caller passed in.
+    pub(crate) async fn abort_relaunch_generation(
+        &self,
+        id: &str,
+        generation: i64,
+        prior: &PriorRun,
+    ) -> anyhow::Result<Option<i64>> {
+        let replaced_agent = prior.replaced_agent.clone();
         let id = id.to_string();
         let (state, exit_code, annotation, error_detail) = prior.outcome.columns();
         let (state, annotation, error_detail) = (
@@ -5655,8 +5955,14 @@ impl SessionStore {
         self.conn
             .call(
                 "relaunch abort task panicked",
-                move |conn: &mut Connection| -> anyhow::Result<bool> {
-                    let restored = conn
+                move |conn: &mut Connection| -> anyhow::Result<Option<i64>> {
+                    let context = if replaced_agent.is_some() {
+                        "restoring the previous agent after a failed replacement"
+                    } else {
+                        "restoring the outcome a failed restart replaced"
+                    };
+                    let tx = conn.transaction().context(context)?;
+                    let restored = tx
                 .execute(
                     "UPDATE sessions SET outcome_state = ?2, exit_code = ?3, annotation = ?4, \
                      error_detail = ?5, terminal_address = ?6, launch_scoped = ?8, launch_boot_ended = ?9, \
@@ -5691,8 +5997,16 @@ impl SessionStore {
                         tracking_skip,
                     ],
                 )
-                .context("restoring the outcome a failed restart replaced")?;
-                    Ok(restored > 0)
+                .context(context)?;
+                    if restored == 0 {
+                        return Ok(None);
+                    }
+                    let restored_generation = match replaced_agent {
+                        Some(agent) => agent.restore(&tx, &id, generation).context(context)?,
+                        None => generation,
+                    };
+                    tx.commit().context(context)?;
+                    Ok(Some(restored_generation))
                 },
             )
             .await
@@ -12812,6 +13126,560 @@ mod tests {
         assert_eq!(moved.generation, 6);
         assert_eq!(moved.agent_instance, claim.agent_instance);
         assert_eq!(read().await, moved);
+    }
+
+    /// Compare the database itself. StoredSession leaves out the report
+    /// pin and the model choice, and a listing loses notification fields.
+    fn raw_rows(
+        store: &SessionStore,
+        query: &str,
+        id: &str,
+    ) -> Vec<HashMap<String, rusqlite::types::Value>> {
+        store
+            .conn
+            .lock()
+            .prepare(query)
+            .unwrap()
+            .query_map([id], |r| {
+                r.as_ref()
+                    .column_names()
+                    .into_iter()
+                    .map(|name| Ok((name.to_owned(), r.get(name)?)))
+                    .collect::<rusqlite::Result<_>>()
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    /// Require exactly one session, including when verifying a refused claim.
+    fn replacement_row(store: &SessionStore, id: &str) -> HashMap<String, rusqlite::types::Value> {
+        let mut rows = raw_rows(store, "SELECT * FROM sessions WHERE id = ?1", id);
+        assert_eq!(rows.len(), 1);
+        rows.pop().unwrap()
+    }
+
+    /// Use a different last observation from the durable capture. Only
+    /// the former belongs in the notice, only the latter in an undo.
+    fn replacement() -> Replacement {
+        Replacement {
+            expected_generation: 0,
+            expected_agent_instance: None,
+            title: Some("new title".into()),
+            canonical_cwd: "/resolved".into(),
+            launch: farhelm_proto::SessionLaunch::plain_command("new-agent"),
+            kind: TerminalKind::Host,
+            setup_persistent_hooks_on_create: true,
+            notification: Some(ReplacementNotice {
+                kind: "test-replacement",
+                text: "Previous conversation: observed".into(),
+                conversation_id: "observed".into(),
+                recorded_at: 123,
+            }),
+        }
+    }
+
+    /// Classify every real column. A new column must get an explicit
+    /// decision here, including ones omitted by both the session projection
+    /// and Create's insert. Compare the new agent with a fresh row inserted
+    /// through the store. A failed launch restores everything except launch
+    /// authority and generation.
+    #[farhelm_testtrace::test]
+    async fn replacement_and_undo_account_for_every_session_column() {
+        use rusqlite::types::Value;
+        let (dir, store) = fresh_store().await;
+        let id = "original";
+        let old = StoredSession {
+            outcome: LastOutcome::Exited {
+                exit_code: Some(13),
+                annotation: Some("stopped".into()),
+            },
+            created_at: 10,
+            last_activity_at: 90,
+            last_work_started_at: 45_000,
+            terminal_address: "prior-host".into(),
+            captured_conversation: Some("saved".into()),
+            conversation_source: Some("hook".into()),
+            capture_ownership_version: 1,
+            launch_hooked: true,
+            launch_boot_ended: true,
+            persistent_hook_setup: PersistentHookSetup::Installed,
+            omp_reporter_asset: Some("asset".into()),
+            omp_launch_program: Some("program".into()),
+            ..direct_launching_row(id)
+        };
+        store.insert_session(old, None).await.unwrap();
+        // Mix facts from different integrations to make leakage visible
+        // without needing a separate fixture for each possible old agent.
+        store.conn.lock().execute(
+            "UPDATE sessions SET fresh_checkout_id = 'origin', codex_report_pin = 'old-pin' WHERE id = ?1",
+            [id],
+        ).unwrap();
+        let choices = DirectConfigOverrides {
+            model: Some("old-model".into()),
+            effort: Some("high".into()),
+            accepted_at: 55,
+        };
+        assert!(
+            store
+                .record_direct_config_overrides(id, 0, &choices)
+                .await
+                .unwrap()
+        );
+        let new = replacement();
+        // Stand in for the row launch_reserved builds before spawning.
+        // The insert itself supplies the database defaults.
+        let fresh = StoredSession {
+            launch: new.launch.clone(),
+            setup_persistent_hooks_on_create: true,
+            handoff_marker_expected: true,
+            launch_scoped: true,
+            title: "new title".into(),
+            canonical_cwd: Some("/resolved".into()),
+            ..launching_row("create")
+        };
+        store.insert_session(fresh, None).await.unwrap();
+        let before = replacement_row(&store, id);
+        let create = replacement_row(&store, "create");
+        assert_eq!(before["fresh_checkout_id"], Value::Text("origin".into()));
+        assert_eq!(before["codex_report_pin"], Value::Text("old-pin".into()));
+        assert_eq!(before["captured_conversation"], Value::Text("saved".into()));
+        assert_ne!(before["direct_config_overrides"], Value::Null);
+        assert_eq!(before["canonical_cwd"], Value::Null);
+        assert_eq!(before["agent_instance"], Value::Null);
+        let claim = claimed(
+            store
+                .begin_replacement(id, new, true, Some(6))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(claim.generation, 7);
+        assert_eq!(claim.direct_config_overrides, None);
+        assert!(claim.scoped);
+        let agent = claim.agent_instance.as_ref().unwrap();
+        assert_eq!(uuid::Uuid::parse_str(agent).unwrap().get_version_num(), 4);
+        let opened = replacement_row(&store, id);
+
+        // Let the failed launch write its own capture and authorization
+        // before the abort. Leaving those fields untouched would leak both.
+        assert!(
+            store
+                .record_reported_conversation(id, 7, "failed")
+                .await
+                .unwrap()
+        );
+        store.conn.lock().execute(
+            "UPDATE sessions SET codex_report_pin = 'new-pin', omp_reporter_asset = 'new-asset', \
+             omp_launch_program = 'new-program' WHERE id = ?1", [id],
+        ).unwrap();
+        let failed = replacement_row(&store, id);
+        assert_eq!(
+            failed["captured_conversation"],
+            Value::Text("failed".into())
+        );
+        for column in [
+            "codex_report_pin",
+            "omp_reporter_asset",
+            "omp_launch_program",
+        ] {
+            assert_ne!(failed[column], Value::Null);
+            assert_ne!(failed[column], before[column]);
+        }
+        assert_eq!(
+            store
+                .abort_relaunch_generation(id, 7, &claim.prior)
+                .await
+                .unwrap(),
+            Some(8)
+        );
+        assert!(
+            !store
+                .record_reported_conversation(id, 7, "late")
+                .await
+                .unwrap()
+        );
+        // A newer report position would win on this host. Only the
+        // generation check can reject the failed host's choices.
+        let late = DirectConfigOverrides {
+            model: Some("failed-model".into()),
+            accepted_at: 56,
+            ..choices
+        };
+        assert!(
+            !store
+                .record_direct_config_overrides(id, 7, &late)
+                .await
+                .unwrap()
+        );
+        let restored = replacement_row(&store, id);
+        let new_agent = Value::Text(agent.clone());
+        for column in column_names(&dir.path().join("supervisor.db"), "sessions") {
+            let name = column.as_str();
+            let (on_claim, on_undo) = match name {
+                "id"
+                | "created_at"
+                | "creation_seq"
+                | "session_token"
+                | "fresh_checkout_id"
+                | "cwd"
+                | "last_activity_at"
+                | "last_work_started_at" => (&before[name], &before[name]),
+                "generation" => (&Value::Integer(7), &Value::Integer(8)),
+                "agent_instance" => (&new_agent, &before[name]),
+                "codex_report_pin" | "omp_reporter_asset" | "omp_launch_program" => {
+                    assert_eq!(create[name], Value::Null, "{name}");
+                    (&create[name], &Value::Null)
+                }
+                "title"
+                | "canonical_cwd"
+                | "terminal_kind"
+                | "terminal_address"
+                | "session_launch"
+                | "outcome_state"
+                | "exit_code"
+                | "annotation"
+                | "error_detail"
+                | "failed_before_host"
+                | "captured_conversation"
+                | "conversation_source"
+                | "capture_ownership_version"
+                | "direct_config_overrides"
+                | "launch_scoped"
+                | "launch_hooked"
+                | "launch_boot_ended"
+                | "persistent_hook_setup"
+                | "setup_persistent_hooks_on_create"
+                | "handoff_marker_expected"
+                | "tracking_skip" => (&create[name], &before[name]),
+                _ => panic!("decide what replacement and undo do with sessions.{name}"),
+            };
+            assert_eq!(&opened[name], on_claim, "claim: {name}");
+            assert_eq!(&restored[name], on_undo, "undo: {name}");
+        }
+    }
+
+    /// A conversation ID may live only in the oldest notification. Both
+    /// the replacement notice and a second warning displace history. Undo
+    /// must remove both and recover every field, even after a store reopen.
+    #[farhelm_testtrace::test]
+    async fn replacement_undo_recovers_the_whole_notification_history() {
+        let (dir, store) = fresh_store().await;
+        let id = "full";
+        store.insert_session(launching_row(id), None).await.unwrap();
+        for n in 1..=10 {
+            assert!(
+                store
+                    .record_session_notification(
+                        id,
+                        0,
+                        &format!("problem-{n}"),
+                        &format!("notice {n}"),
+                        n,
+                        false,
+                    )
+                    .await
+                    .unwrap()
+            );
+        }
+        store.conn.lock().execute_batch(
+            "UPDATE session_notifications SET dropped_conversation_id = 'older' WHERE seq = 1;
+             UPDATE session_notifications SET resolved_at = 999, podman_container_ids = '[\"container\"]' WHERE seq = 2;",
+        ).unwrap();
+        let history = |store: &SessionStore| {
+            raw_rows(
+                store,
+                "SELECT * FROM session_notifications WHERE session_id = ?1 ORDER BY seq",
+                id,
+            )
+        };
+        let before = history(&store);
+        assert_eq!(before.len(), 10);
+        assert_eq!(
+            before[0]["dropped_conversation_id"],
+            rusqlite::types::Value::Text("older".into())
+        );
+        assert_eq!(
+            before[1]["resolved_at"],
+            rusqlite::types::Value::Integer(999)
+        );
+        assert_ne!(
+            before[1]["podman_container_ids"],
+            rusqlite::types::Value::Null
+        );
+        let claim = claimed(
+            store
+                .begin_replacement(id, replacement(), false, None)
+                .await
+                .unwrap(),
+        );
+        assert_eq!(claim.generation, 1);
+        drop(store);
+        let store = SessionStore::open(&dir.path().join("supervisor.db"), true)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.session(id).await.unwrap().unwrap().agent_instance,
+            claim.agent_instance
+        );
+        let saved = store.session_notification_records(id).await.unwrap();
+        assert_eq!(saved.len(), 10);
+        assert_eq!(saved[0].generation, 1);
+        assert_eq!(saved[0].kind, "test-replacement");
+        assert_eq!(saved[0].notification.seq, 11);
+        assert_eq!(saved[0].notification.at, 123);
+        assert_eq!(
+            saved[0].notification.dropped_conversation_id.as_deref(),
+            Some("observed")
+        );
+        assert_eq!(
+            saved[0].notification.text,
+            "Previous conversation: observed"
+        );
+        assert!(
+            store
+                .record_session_notification(id, 1, "failed", "another", 124, false)
+                .await
+                .unwrap()
+        );
+        let during = history(&store);
+        assert_eq!(during.len(), 10);
+        assert_eq!(&during[..8], &before[2..]);
+        let opened = replacement_row(&store, id);
+
+        // Fail after the row restore and withdrawal. Neither may commit
+        // if a displaced warning couldn't be put back.
+        store.conn.lock().execute_batch(
+            "CREATE TRIGGER reject_restore BEFORE INSERT ON session_notifications WHEN NEW.seq = 2
+             BEGIN SELECT RAISE(ABORT, 'refused restoration'); END;",
+        ).unwrap();
+        let err = store
+            .abort_relaunch_generation(id, 1, &claim.prior)
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("refused restoration"));
+        assert_eq!(replacement_row(&store, id), opened);
+        assert_eq!(history(&store), during);
+        store
+            .conn
+            .lock()
+            .execute_batch("DROP TRIGGER reject_restore")
+            .unwrap();
+        assert_eq!(
+            store
+                .abort_relaunch_generation(id, 1, &claim.prior)
+                .await
+                .unwrap(),
+            Some(2)
+        );
+        assert_eq!(history(&store), before);
+        assert_eq!(
+            store
+                .session(id)
+                .await
+                .unwrap()
+                .unwrap()
+                .captured_conversation,
+            None
+        );
+    }
+
+    /// A stale caller, an exhausted generation counter or an unsavable
+    /// notification must never leave the session half replaced. The last
+    /// usable number is reserved for undo even when settlement set the floor.
+    #[farhelm_testtrace::test]
+    async fn a_refused_replacement_commits_nothing() {
+        let (_dir, store) = fresh_store().await;
+        let id = "refused";
+        assert_eq!(
+            store
+                .begin_replacement(id, replacement(), false, None)
+                .await
+                .unwrap(),
+            RelaunchDecision::Gone
+        );
+        store.insert_session(launching_row(id), None).await.unwrap();
+        let before = replacement_row(&store, id);
+        for stale in [
+            Replacement {
+                expected_generation: 1,
+                ..replacement()
+            },
+            Replacement {
+                expected_agent_instance: Some("different".into()),
+                ..replacement()
+            },
+        ] {
+            assert_eq!(
+                store
+                    .begin_replacement(id, stale, false, None)
+                    .await
+                    .unwrap(),
+                RelaunchDecision::OfferChanged
+            );
+            assert_eq!(replacement_row(&store, id), before);
+        }
+        let err = store
+            .begin_replacement(id, replacement(), false, Some(i64::MAX - 1))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("no launch number left for undo"));
+        assert_eq!(replacement_row(&store, id), before);
+        store
+            .conn
+            .lock()
+            .execute_batch(
+                "CREATE TRIGGER reject_notice BEFORE INSERT ON session_notifications
+             BEGIN SELECT RAISE(ABORT, 'refused notice'); END;",
+            )
+            .unwrap();
+        let err = store
+            .begin_replacement(id, replacement(), false, None)
+            .await
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("refused notice"));
+        assert_eq!(replacement_row(&store, id), before);
+        assert!(store.session_notifications(id).await.unwrap().is_empty());
+    }
+
+    /// Reusing the exact same launch still changes agents. Undo of the
+    /// second claim restores the first agent's ID, tracking decision and
+    /// title. The earlier claim cannot undo its successor or its notice.
+    #[farhelm_testtrace::test]
+    async fn only_the_latest_replacement_can_restore_an_agent() {
+        let (_dir, store) = fresh_store().await;
+        let id = "again";
+        let row = StoredSession {
+            launch: replacement().launch,
+            canonical_cwd: Some("/established".into()),
+            ..launching_row(id)
+        };
+        store.insert_session(row, None).await.unwrap();
+        let first = claimed(
+            store
+                .begin_replacement(
+                    id,
+                    Replacement {
+                        title: None,
+                        notification: None,
+                        ..replacement()
+                    },
+                    false,
+                    None,
+                )
+                .await
+                .unwrap(),
+        );
+        assert_eq!(first.generation, 1);
+        assert!(first.agent_instance.is_some());
+        assert!(store.session_notifications(id).await.unwrap().is_empty());
+        store
+            .record_persistent_hook_setup(
+                id,
+                1,
+                false,
+                &PersistentHookSetup::NotRequested,
+                Some(TrackingSkip::HostPolicy),
+            )
+            .await
+            .unwrap();
+        let previous = store.session(id).await.unwrap().unwrap();
+        assert_eq!(previous.tracking_skip, Some(TrackingSkip::HostPolicy));
+        assert_eq!(previous.title, id);
+        assert_eq!(previous.canonical_cwd.as_deref(), Some("/established"));
+        assert_eq!(previous.agent_instance, first.agent_instance);
+        let second = claimed(
+            store
+                .begin_replacement(
+                    id,
+                    Replacement {
+                        expected_generation: 1,
+                        expected_agent_instance: first.agent_instance.clone(),
+                        ..replacement()
+                    },
+                    false,
+                    None,
+                )
+                .await
+                .unwrap(),
+        );
+        assert_eq!(second.generation, 2);
+        assert!(second.agent_instance.is_some());
+        assert_ne!(first.agent_instance, second.agent_instance);
+        let current = store.session(id).await.unwrap().unwrap();
+        assert_eq!(current.tracking_skip, None);
+        assert_eq!(current.agent_instance, second.agent_instance);
+        let notices = store.session_notifications(id).await.unwrap();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(
+            store
+                .abort_relaunch_generation(id, 1, &first.prior)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(store.session(id).await.unwrap().unwrap(), current);
+        assert_eq!(store.session_notifications(id).await.unwrap(), notices);
+        assert_eq!(
+            store
+                .abort_relaunch_generation(id, 2, &second.prior)
+                .await
+                .unwrap(),
+            Some(3)
+        );
+        assert_eq!(
+            store.session(id).await.unwrap().unwrap(),
+            StoredSession {
+                generation: 3,
+                ..previous
+            }
+        );
+        assert!(store.session_notifications(id).await.unwrap().is_empty());
+    }
+
+    /// The no-host proof is about one launch. Restore it on a definitive
+    /// failure unless the session kept a later host the backup never saw.
+    /// In that case startup still has to look for the host.
+    #[farhelm_testtrace::test]
+    async fn replacement_undo_restores_only_the_retained_launchs_finality() {
+        let (_dir, store) = fresh_store().await;
+        for (id, later) in [("refusal", false), ("backup", true)] {
+            let old = StoredSession {
+                outcome: LastOutcome::Error {
+                    detail: "no host".into(),
+                },
+                failed_before_host: true,
+                launch_boot_ended: true,
+                ..direct_launching_row(id)
+            };
+            store.insert_session(old, None).await.unwrap();
+            let mut previous = store.session(id).await.unwrap().unwrap();
+            assert!(previous.failed_before_host && previous.launch_boot_ended);
+            let mut claim = claimed(
+                store
+                    .begin_replacement(id, replacement(), false, Some(8))
+                    .await
+                    .unwrap(),
+            );
+            assert_eq!(claim.generation, 9);
+            let opened = store.session(id).await.unwrap().unwrap();
+            assert!(!opened.failed_before_host && !opened.launch_boot_ended);
+            assert_eq!(opened.outcome, LastOutcome::Launching);
+            if later {
+                claim.prior.keep_later_host();
+                previous.outcome = LastOutcome::Launching;
+                previous.failed_before_host = false;
+                previous.launch_boot_ended = false;
+            }
+            assert_eq!(
+                store
+                    .abort_relaunch_generation(id, 9, &claim.prior)
+                    .await
+                    .unwrap(),
+                Some(10)
+            );
+            previous.generation = 10;
+            assert_eq!(store.session(id).await.unwrap().unwrap(), previous);
+        }
     }
 
     /// A hook belongs to one launch, even when Restart preserves its identity.
