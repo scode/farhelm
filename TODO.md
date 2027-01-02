@@ -92,11 +92,12 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   connecting, Restart leaves out only the session's own main terminal (`settle_outstanding_launches` in
   `crates/farhelm-supervisor/src/service/core/host_restart.rs`). It should refuse, with nothing stopped or disconnected,
   when a record names a terminal that a tab or another session holds. `replace-agent-in-supervisor` builds that check
-  for the new Replace but leaves Restart alone, so use it here if it has landed. From plan `tell-agents-apart`.
+  for the new Replace but leaves Restart alone, so use it here if it has landed. From plan `tell-agents-apart`. Plan:
+  `plans/queue/restart-spares-other-terminals.md`.
 
 - **Let typing start immediately in a new tab.** Make it so when you create a new tab (e.g. you're in an agent session
   and click + to open a terminal tab) you can immediately start typing and keystrokes are queued up, instead of the
-  current behavior, which seems to be intentionally different.
+  current behavior, which seems to be intentionally different. Plan: `plans/queue/type-ahead-in-new-tab.md`.
 
 - **After `/new` in Grok, Restart still offers the old conversation until the next prompt.** Grok Build 2.0.31 clears
   the screen on `/new` but sends its `SessionStart` (source `new`, with the new ID) only when the next prompt is
@@ -144,7 +145,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   that goes wrong halfway can leave a session that only Restart gets out of. Set up the new conversation beside the live
   one, switch when it is ready, and drop it when anything fails. Plan this after experimental Codex (Farhelm), which
   needs the same thing. First check on a real agent that one process keeps two conversations apart, permission mode
-  included. Effort: `efforts/direct-agent-slash-and-clear.md`.
+  included. Effort: `efforts/direct-agent-slash-and-clear.md`. Plan: `plans/queue/antigravity-background-clear.md`.
 
 - **Change the model and effort while Claude (Farhelm) runs.** `/model`, `/effort` and the strip above the prompt should
   switch a running session, as they do in Codex (Farhelm). Today they point to Restart with…. Effort:
