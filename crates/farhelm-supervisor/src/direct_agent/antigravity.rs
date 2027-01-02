@@ -55,7 +55,7 @@ pub(crate) trait AcpAdapter: Send + Sync {
     /// mode still keeps the launch Guarded. Judged on the ID alone; the
     /// driver also refuses a listed mode [`Self::is_unrestricted_mode`]
     /// flags, so an ID and a name that disagree fail closed
-    /// (`super::acp`, `AcpDriver::current_mode_is_guarded`).
+    /// (`super::acp`, `Menu::current_mode_is_guarded`).
     fn is_guarded_mode(&self, mode_id: &str) -> bool;
     /// Whether switching to this mode makes the agent run without asking,
     /// which latches observed YOLO (R-X3YRS/R-P951M).
