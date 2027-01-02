@@ -2,6 +2,11 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Replacing an agent
+
+- 2027-01-01 (R-KQHJK) Switching agent kinds doesn't change which child can outlive a host. In-place Replace needs the
+  same pinned roots on stop and on rollback as Restart.
+
 ## Terminal activity
 
 - 2026-12-26 (R-ZF624) A drag away and back can finish between samples. The runtime reports which request took effect

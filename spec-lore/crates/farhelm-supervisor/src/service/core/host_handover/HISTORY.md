@@ -5,6 +5,9 @@ removing a cited rule; nothing here is a current rule.
 
 ## Hosts that cannot be used
 
+- 2027-01-01 (R-PJ6RK) In-place Replace can change a terminal to a chat. The agent ID changes with it, preserving the
+  reason a chat record can't name a terminal row's agent.
+
 - 2027-01-01 (R-S1W5K) Publishing a replacement can precede shutdown of the old terminal runtime. A chat Restart
   following a damaged record during that interval could take over the old connection. Keep its socket on the held
   Restart row through shutdown. Source is plan `tell-agents-apart`.

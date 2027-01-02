@@ -190,7 +190,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::prompts::{
-    After, LossWarnings, MAX_UNREAD, PromptRecord, PromptState, Undelivered, UndeliveredList,
+    After, ListUpdate, LossWarnings, MAX_UNREAD, PromptRecord, PromptState, Undelivered,
+    UndeliveredList,
 };
 use agent_host::protocol::{ChildExit, Info, InputOutcome, StdinState, Stream};
 use farhelm_proto::direct_agent::permissions::{
@@ -2071,32 +2072,42 @@ impl Core {
             .collect()
     }
 
-    /// Settle only a copy for Restart. If the replacement fails, the
-    /// same host still owns every prompt in the original queue.
-    fn settled_copy(&self) -> (PromptRecord, UndeliveredList, Vec<DirectAgentOutput>) {
+    /// Settle only a copy for Restart or an in-place Replace. A failed
+    /// start can leave the old host owning every prompt in its queue.
+    fn settled_copy(&self) -> (PromptRecord, UndeliveredList, ListUpdate) {
         let mut record = self.record.clone();
         let mut list = self.undelivered.clone();
-        let mut warnings = Vec::new();
+        let mut update = ListUpdate::default();
         if let Some(before) = &self.before_clear_list {
             // A host lost before accepting the opening leaves Restart
             // in the previous conversation, with its list. Any losses
             // since the opening are still losses.
             let mut combined = before.clone();
-            warnings.extend(combined.append(&list.0));
+            if let Some(warning) = combined.append(&list.0) {
+                update.evicted = true;
+                update.warnings.push(warning);
+            }
             list = combined;
         }
         let losses = self.prompt_losses(&[], &[], None, true);
         record.finish(&losses, self.next_input_seq);
-        warnings.extend(list.add(&losses, &[]));
-        (record, list, warnings)
+        let added = list.add(&losses, &[]);
+        update.evicted |= added.evicted;
+        update.warnings.extend(added.warnings);
+        (record, list, update)
     }
 
-    /// Restart carries the ledger and acceptance count. A new launch
-    /// starts a new run, so its own first prompt gets a fresh ID.
+    /// Restart continues the ledger and acceptance count. Replace supplies
+    /// an empty record whose ledger also identifies its first prompt, as
+    /// on Create. Neither operation queues anything from the list.
     pub(crate) fn carry_prompts(&mut self, mut record: PromptRecord, list: UndeliveredList) {
         record.recorded_through(u64::MAX);
         if self.plan.initial_prompt.is_some() {
-            let mut id = self.record.initial_id();
+            let mut id = if self.plan.restart {
+                self.record.initial_id()
+            } else {
+                record.initial_id()
+            };
             while record.get(&id).is_some() || list.contains(&id) {
                 id.push('-');
             }
@@ -2117,11 +2128,11 @@ impl Core {
         if missing.is_empty() {
             return Vec::new();
         }
-        let warnings =
+        let update =
             self.record
                 .recover(&mut self.undelivered, missing.clone(), self.next_input_seq);
         self.mark_losses(&missing);
-        warnings
+        update.warnings
     }
 
     /// A single exit can settle 80 prompts. Track acknowledgements
@@ -2180,9 +2191,9 @@ impl Core {
             self.mark_losses(&losses);
             return;
         }
-        let warnings = self.undelivered.add(&losses, dropped);
+        let update = self.undelivered.add(&losses, dropped);
         self.mark_losses(&losses);
-        for warning in warnings {
+        for warning in update.warnings {
             self.emit(warning);
         }
         // A batch can itself evict older entries. Viewers need the
@@ -3969,8 +3980,9 @@ impl Core {
     pub(crate) fn carried_run(&self) -> CarriedRun {
         let (transcript, mut warnings) = self.restart_transcript();
         let (record, list, settled) = self.settled_copy();
-        warnings.extend(settled);
+        warnings.extend(settled.warnings);
         CarriedRun {
+            evicted: settled.evicted,
             transcript,
             warnings,
             conversation: self.driver.view().conversation,
@@ -3997,12 +4009,12 @@ impl Core {
             run.transcript = transcript;
             run.warnings = warnings;
         }
-        run.warnings.extend(
-            self.prompt_warnings
-                .take()
-                .expect("reading a host for Restart")
-                .finish(),
-        );
+        let held = self
+            .prompt_warnings
+            .take()
+            .expect("reading a host for Restart");
+        run.evicted |= held.evicted;
+        run.warnings.extend(held.finish());
         run
     }
 
@@ -4390,9 +4402,10 @@ impl UnsavedInput {
     }
 }
 
-/// What survives a lost host or an unsuccessful attempt to replace
-/// it. Only a successful Restart uses the settled copy. A reopen uses
-/// the host's checkpoint and adds back only input it missed.
+/// What survives a lost host or an unsuccessful attempt to replace it.
+/// Restart can carry the whole settled copy. A different agent gets
+/// only [`CarriedRun::undelivered_only`]. Reopening the same host uses
+/// its checkpoint and adds back only input it missed.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Recovery {
     pub(crate) run: CarriedRun,
@@ -4400,7 +4413,7 @@ pub(crate) struct Recovery {
 }
 
 impl Recovery {
-    /// A failed replacement can leave the previous host alive. Keep the
+    /// A failed Restart can leave the previous host alive. Keep the
     /// unsaved prompts to check against that host, and the settled copy
     /// and unfinished load in case it dies. Other input belongs only to
     /// a same-host reopen.
@@ -4423,9 +4436,10 @@ impl Core {
             .map_or_else(Vec::new, |before| UndeliveredList::warnings(&before.0, &[]));
         warnings.extend(UndeliveredList::warnings(&self.undelivered.0, &[]));
         let (record, list, settled) = self.settled_copy();
-        warnings.extend(settled);
+        warnings.extend(settled.warnings);
         Recovery {
             run: CarriedRun {
+                evicted: settled.evicted,
                 prompts: Some((record, list)),
                 interrupted_load: self.driver.interrupted_load().map(str::to_owned),
                 unconfirmed: self.unconfirmed && !self.opening_unsaved(),
@@ -4437,9 +4451,14 @@ impl Core {
     }
 }
 
-/// What a Restart carries from the run it replaces ([`DirectAgentHandle::carried_run`]).
+/// The settled run for Restart ([`DirectAgentHandle::carried_run`]).
+/// Project it through [`Self::undelivered_only`] before changing agents.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct CarriedRun {
+    /// An append during settlement dropped older entries. Track that
+    /// separately so Replace never has to recognize a warning by its text.
+    /// This bit lasts only in memory.
+    pub(crate) evicted: bool,
     pub(crate) transcript: Vec<DirectAgentOutput>,
     /// Warnings kept with the list or from an unfinished continuation,
     /// followed by those for prompts settled by Restart itself.
@@ -4479,7 +4498,43 @@ impl CarriedRun {
             // The host might have cleared an older list, or trimmed
             // settled entries. Adding those back would undo the clear.
             let missing = old.unsaved.missing_since(self.saved_conversation);
-            self.warnings.extend(record.recover(list, missing, 0));
+            let update = record.recover(list, missing, 0);
+            self.evicted |= update.evicted;
+            self.warnings.extend(update.warnings);
+        }
+    }
+
+    /// What a different agent may inherit after the close or host read.
+    /// Call after `include_missing` so the old record still decides which
+    /// prompts the host lacked. The new host gets this exact list in its
+    /// initial checkpoint. Until then, keep the same copy as a fallback.
+    /// None of it is unsaved input to recover on top of that checkpoint.
+    pub(crate) fn undelivered_only(self) -> Recovery {
+        let Some((_, list)) = self.prompts else {
+            return Recovery::default();
+        };
+        if list.0.is_empty() && !self.evicted {
+            return Recovery::default();
+        }
+        let mut warnings = UndeliveredList::warnings(&list.0, &[]);
+        if self.evicted {
+            warnings.push(UndeliveredList::eviction_warning());
+        }
+        // A viewer could have supplied any ID, even one of the form
+        // `initial-<ledger>`. Pick the ledger before making either copy.
+        let record = loop {
+            let record = PromptRecord::new(uuid::Uuid::new_v4().simple().to_string());
+            if !list.contains(&record.initial_id()) {
+                break record;
+            }
+        };
+        Recovery {
+            run: Self {
+                prompts: Some((record, list)),
+                warnings,
+                ..Self::default()
+            },
+            ..Recovery::default()
         }
     }
 

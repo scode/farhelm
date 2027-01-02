@@ -55,8 +55,9 @@ report goes through in the `CONTRACT.md` of `crates/farhelm-supervisor/src/servi
   starting; the refusal names the folder and a refused create adds no session.
 - R-7DQPY: If permissions change after that check, the host can still fail to enter the directory and reports its own
   launch error (known gap).
-- R-3J0VK: Every create that would launch, Restart, Restart with and tab open check the seal and refuse with
-  `ErrorKind::Sealed`, which means nothing was created (list in detail; a replay that only answers is R-KY294).
+- R-3J0VK: Every create that would launch, Restart, Restart with, in-place Replace and tab open check the seal and
+  refuse with `ErrorKind::Sealed`, which means nothing was created (list in detail; a replay that only answers is
+  R-KY294).
 - R-KY294: A replay that only answers an existing session still answers on a sealed supervisor.
 - R-HS1AQ: `SessionList.sealed` carries the seal on every listing, because the hello is sent only once per connection.
 - R-AR07K: The 64 KiB create bound counts the launch as its stored JSON (escapes and field names count), slightly
@@ -103,13 +104,14 @@ report goes through in the `CONTRACT.md` of `crates/farhelm-supervisor/src/servi
 
 - R-QN0AS: `RestartSession` optionally carries `with`, the replacement launch; the exact-version handshake refuses an
   older peer that would ignore it.
-- R-VE4WN: The replacement launch is validated as create does, then, before destructive work, checked against the stored
-  launch and the current `Resume` offer (what named Restart with bypasses is R-RG0ME; for a directly integrated agent's
-  other launch, its stored capture's offer, R-A6JEC).
+- R-VE4WN: Restart with validates the replacement launch as create does, then, before destructive work, checks it
+  against the stored launch and the current `Resume` offer (what named Restart with bypasses is R-RG0ME; for a directly
+  integrated agent's other launch, its stored capture's offer, R-A6JEC). An in-place Replace uses create's checks
+  without requiring the same kind or type, a resume command or the offer.
 - R-PHAQ3: Restart with publishes the new session entry, listing and reply (restart offer included) from the replacement
   launch and its snapshot.
 - R-C0AHZ: Only a definitive relaunch failure (nothing outside the database left running) restores the previous launch;
-  every other outcome keeps the replacement.
+  every other outcome keeps the replacement. An in-place Replace then never reads the previous agent's host.
 - R-8G7M0: The final relaunch comparison still fences a conversation report that races Restart, except one that only
   changed how the same Claude conversation is stored before the old agent was gone (detail). An in-place Replace
   compares the launch number instead.
@@ -121,7 +123,8 @@ report goes through in the `CONTRACT.md` of `crates/farhelm-supervisor/src/servi
 - R-KA324: Resume only a current durable capture in the same folder on this host. Recheck the root, competing owners,
   goal and launches before stopping or resuming. Approval can cover an unknown goal but never an unverified thread. For
   a user, inspect with the capture's launch. For an agent request, use the exact launch the helm authorized, wrapper
-  included (R-PQBQ7). On agent Restart require a stored launch match before inspection.
+  included (R-PQBQ7). On agent Restart require a stored launch match before inspection. A named in-place Replace takes a
+  named Create's inspection and excludes its own session from competing owners.
 
 **Named starts**
 
@@ -183,7 +186,7 @@ refusal record, stays false. It is checked:
 - at the top of `create_session_admitted`, after reservation resolution, which every create passes through: the helm's
   own create, Replace's replacement, agent spawns and creates, a keyed retry that would launch, and managed-checkout
   recovery, whose inspect-only path offers no recovery on a sealed supervisor;
-- at Restart and Restart with, after their lifecycle claim;
+- at Restart, Restart with and an in-place Replace, after their lifecycle claim;
 - at a tab open, after its lifecycle claim.
 
 enforced_by:
@@ -387,16 +390,20 @@ enforced_by: review
 
 ### R-VE4WN: Validating the replacement launch
 
-The supervisor validates the launch exactly as create does before it looks the session up. Then, before destructive
-work, it checks it against the stored launch (same launch kind and agent type, a resume command, no legacy session) and
-the current `Resume` offer, and fills the new resume command with the captured conversation. Named Restart with bypasses
-the captured-target offer and locator filling (R-RG0ME). A directly integrated agent's replacement needs no resume
-command, since it resumes through its protocol (R-CWSC0), and a switch between a directly integrated agent and a
-terminal agent is refused: the launch kind and agent type stay. Its other launch is checked against the stored capture's
-offer, not the one withdrawn while its current run can continue no conversation, which binds only the same launch
-(R-8J5JV).
+For Restart with, the supervisor validates the launch exactly as create does before it looks the session up. Then,
+before destructive work, it checks it against the stored launch (same launch kind and agent type, a resume command, no
+legacy session) and the current `Resume` offer, and fills the new resume command with the captured conversation. Named
+Restart with bypasses the captured-target offer and locator filling (R-RG0ME). A directly integrated agent's replacement
+needs no resume command, since it resumes through its protocol (R-CWSC0), and a switch between a directly integrated
+agent and a terminal agent is refused: the launch kind and agent type stay. Its other launch is checked against the
+stored capture's offer, not the one withdrawn while its current run can continue no conversation, which binds only the
+same launch (R-8J5JV).
+
+An in-place Replace validates its launch the same way but needn't match the stored launch's kind or agent type or have a
+resume command or the `Resume` offer.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_checks_settings_and_identity_before_stopping,
 test:crates/farhelm-supervisor/src/service/core.rs::restart_with_keeps_kind_and_type_and_needs_a_resume_command,
 test:crates/farhelm-supervisor/src/service/core.rs::restart_with_refuses_create_check_failures_before_lookup,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::restart_with_refuses_a_harness_mismatch,
@@ -414,11 +421,14 @@ address when Restart kept the host of a launch later than the row's (R-6EKEX). E
 replacement, because its process has started or may have: a relaunch that published its new process and then hit a
 cleanup or reply error, an ambiguous failure left for reload to reconcile, and a crash after the generation opened. A
 definitive failure whose undo the database refuses also keeps the replacement as launching; a directly integrated
-agent's session then still reads its previous host (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
-The entry a failed relaunch republishes describes whichever launch the row then holds. A later restart uses the stored
-launch.
+agent's session then still reads its previous host after Restart
+(`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). The same rules apply to an in-place Replace except
+that a session keeping the replacement never reads the previous agent's host. The entry a failed relaunch republishes
+describes whichever launch the row then holds. A later restart uses the stored launch.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/replace_failures.rs::replacement_keeps_the_new_agent_when_recovery_cannot_restore_the_old_one,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_failures.rs::replacement_survives_a_supervisor_crash,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_restart_with_keeps_the_published_terminal_when_the_reply_fails,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_restart_with_whose_undo_fails_keeps_the_edit_for_retry,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_whose_undo_cannot_be_saved_leaves_the_session_usable,
@@ -483,13 +493,16 @@ unavailable. Consent to stop an agent is separate (R-BB0YW).
 For a mutation that would launch, claim the thread without waiting and hold the claim through publication. A settled
 keyed Create replay opens nothing. Even a refusal because another session still owns the thread consumes the key. Retry
 with a new key once the conflict clears (R-J2SY6). Check the durable capture and competing owners before and after each
-mutation probe. Exclude the session being restarted. Refuse if another session might still be running and has that
-direct capture, a direct runtime that might own or be opening the thread, or a terminal Codex capture whose verified
-persistent thread ID matches (R-893NT), even if the terminal session cannot resume. A stored error alone doesn't
-establish exit. This claim coordinates direct resumes on one supervisor. A terminal or outside writer can still open or
-change the thread after the check. On failure never start fresh or fall back to a pre-clear capture.
+mutation probe. Exclude the session being restarted. An in-place Replace naming a conversation takes the same inspection
+as a named Create and likewise excludes its own session from the competing owners. Refuse if another session might still
+be running and has that direct capture, a direct runtime that might own or be opening the thread, or a terminal Codex
+capture whose verified persistent thread ID matches (R-893NT), even if the terminal session cannot resume. A stored
+error alone doesn't establish exit. This claim coordinates direct resumes on one supervisor. A terminal or outside
+writer can still open or change the thread after the check. On failure never start fresh or fall back to a pre-clear
+capture.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_rechecks_the_inspected_goal_after_stopping,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_resume_decision_covers_one_thread_and_both_launches,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::named_resume_requires_a_current_direct_capture_in_the_same_folder,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::terminal_thread_ownership_survives_a_failed_record_refresh,

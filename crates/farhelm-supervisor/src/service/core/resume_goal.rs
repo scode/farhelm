@@ -15,6 +15,9 @@ use crate::store::StoredSession;
 /// Facts from the actual launch path. A named start may borrow a capture
 /// from another row. An ordinary Restart must still own its own capture.
 pub(super) struct Resume<'a> {
+    /// Restart alone binds the inspection to a stored launch and posts a
+    /// warning there if the thread can't be read. Replace takes a named
+    /// Create's inspection, even when reopening the old agent's own thread.
     pub replacing: Option<(&'a str, &'a SessionLaunch)>,
     pub named: bool,
     pub launch: &'a SessionLaunch,
@@ -26,6 +29,13 @@ pub(super) struct Resume<'a> {
 
 fn conflict(message: impl Into<String>) -> RequestError {
     RequestError::new(ErrorKind::Conflict, message)
+}
+
+/// Inspection reserves nothing. Every mutation excludes competing owners,
+/// including when Create has no session of its own yet.
+enum Ownership<'a> {
+    Inspect,
+    Exclusive { own_session: Option<&'a str> },
 }
 
 impl Resume<'_> {
@@ -160,7 +170,7 @@ impl Supervisor {
             bulk: false,
             consent: None,
         };
-        let source = self.resume_source(&resume, false).await?;
+        let source = self.resume_source(&resume, Ownership::Inspect).await?;
         let probe_launch = if use_authorized_launch {
             // Plain Restart's capture lookup rereads the session. Refuse
             // a concurrent edit even if it kept the same thread.
@@ -218,6 +228,18 @@ impl Supervisor {
         &self,
         resume: &Resume<'_>,
     ) -> anyhow::Result<Option<KeyedGuard>> {
+        self.claim_resume_excluding(resume, resume.replacing.map(|(id, _)| id))
+            .await
+    }
+
+    /// Both Restart and Replace stop their own agent before resuming.
+    /// Exclude it from competing owners even for an inspection that
+    /// names no previous launch.
+    pub(super) async fn claim_resume_excluding(
+        &self,
+        resume: &Resume<'_>,
+        own_session: Option<&str>,
+    ) -> anyhow::Result<Option<KeyedGuard>> {
         if !resume.launch.agent_kind().requires_goal_inspection() {
             return Ok(None);
         }
@@ -225,20 +247,36 @@ impl Supervisor {
             .resume_locks
             .try_claim(resume.thread_id)
             .ok_or_else(|| conflict("Another session is already opening this conversation."))?;
-        self.verify_resume(resume).await?;
+        self.verify_resume_excluding(resume, own_session).await?;
         Ok(Some(claim))
     }
 
     /// An unknown goal is approvable. An unverified thread is not. Check
     /// the local evidence again after the probe, which can take seconds.
     pub(super) async fn verify_resume(&self, resume: &Resume<'_>) -> anyhow::Result<()> {
+        self.verify_resume_excluding(resume, resume.replacing.map(|(id, _)| id))
+            .await
+    }
+
+    /// Keep the same exclusion across the stop. The old capture may
+    /// still be the only one proving this thread belongs in this folder.
+    pub(super) async fn verify_resume_excluding(
+        &self,
+        resume: &Resume<'_>,
+        own_session: Option<&str>,
+    ) -> anyhow::Result<()> {
         let approved = resume.approved_goal()?;
-        self.resume_source(resume, true).await?;
+        self.resume_source(resume, Ownership::Exclusive { own_session })
+            .await?;
         let current = self.read_resume_goal(resume.launch, resume).await?.map_err(|_| {
+            if own_session.is_some() && resume.replacing.is_none() {
+                return conflict("Codex could not verify the saved conversation in this folder. No notification was added. Check the conversation ID before trying Replace again.");
+            }
             conflict("Codex could not verify the saved conversation in this folder. Nothing was started.")
         })?;
         resume.check_goal(approved, current)?;
-        self.resume_source(resume, true).await?;
+        self.resume_source(resume, Ownership::Exclusive { own_session })
+            .await?;
         Ok(())
     }
 
@@ -248,13 +286,13 @@ impl Supervisor {
     async fn resume_source(
         &self,
         resume: &Resume<'_>,
-        exclusive: bool,
+        ownership: Ownership<'_>,
     ) -> anyhow::Result<StoredSession> {
         let rows = self.store.load_all().await?;
-        if exclusive {
+        if let Ownership::Exclusive { own_session } = ownership {
             let entries = self.sessions.lock().await.clone();
             for row in &rows {
-                if resume.replacing.is_some_and(|(id, _)| id == row.id) {
+                if own_session == Some(row.id.as_str()) {
                     continue;
                 }
                 let entry = entries

@@ -21,7 +21,8 @@ error classification, how command text is filled and turned into one Bash line, 
   before the shell that reads it starts. On error start nothing and remove only a spec this attempt published. The spare
   builder's spec stays unsynced.
 - R-SSCZG: A launch spec holds nothing its row lacks but transient inputs (a create's prompt, a named start's or named
-  Restart with's argv, the blocked-agent instruction) and the nonsecret endpoint settings R-1N0VC names.
+  Restart with's argv, an in-place Replace's first message or named conversation argv, the blocked-agent instruction)
+  and the nonsecret endpoint settings R-1N0VC names.
 - R-K3WHQ: Removing launch specs is tidiness, not a credential boundary; the shim, create, startup sweep, settled-launch
   cleanup and Delete remove them.
 - R-39ZW1: The `.waypoint` follows the launch spec's generation cleanup and superseded-launch sweep; orphan waypoints go
@@ -104,12 +105,13 @@ A launch spec carries the agent's command line and the session credential. Apart
 holds nothing the session's own database row does not already hold, in the same private state directory, for the
 session's whole lifetime (the plaintext invocation, and the credential kept so a restart can inject the same one): a
 create's initial prompt (appended to the command line; a keyed create's reservation binds it as R-NCDCD and R-KF45V say,
-an agent's keyed create keeping only its hash), a named start's or named Restart with's transient argv carrying the
-selected conversation, and the blocked-agent instruction a start passes (R-E8CAF): on the command line, for Goose in the
-spec's own environment, or for Codex in the spec's `profile` payload (R-R2YMX), whose contents the shim writes to the
-profile file. Otherwise that payload holds only what the command line carried before it (R-46AQ9): the selection's
-settings, the hook commands, and a recipe's or host's nonsecret endpoint (R-1N0VC), which the supervisor's private
-`agent-credentials` file already holds. The row never stores that instruction (R-6K6BY).
+an agent's keyed create keeping only its hash), an in-place Replace's first message, a named start's, named Restart
+with's or named in-place Replace's transient argv carrying the selected conversation, and the blocked-agent instruction
+a start passes (R-E8CAF): on the command line, for Goose in the spec's own environment, or for Codex in the spec's
+`profile` payload (R-R2YMX), whose contents the shim writes to the profile file. Otherwise that payload holds only what
+the command line carried before it (R-46AQ9): the selection's settings, the hook commands, and a recipe's or host's
+nonsecret endpoint (R-1N0VC), which the supervisor's private `agent-credentials` file already holds. The row never
+stores that instruction (R-6K6BY).
 
 enforced_by: review
 

@@ -5,6 +5,11 @@ admission. Read before changing or removing a cited rule; nothing here is a curr
 
 ## Decisions
 
+- 2027-01-01 (R-VE4WN, R-C0AHZ, R-3J0VK, R-KA324) An in-place Replace starts a new agent in the same session. The launch
+  needs Create's checks, including the seal and any named Codex thread's goal. The session being replaced can't compete
+  with its own launch. A failed undo keeps the new agent, so reading the old host again as Restart does would show the
+  wrong conversation.
+
 - 2027-01-01 (R-E8RX5, R-8G7M0) An in-place Replace can change the saved launch. A late report from the previous agent
   can't change what the new one should open, but even an identical launch can be another attempt by now. The store
   compares the launch number.

@@ -44,7 +44,8 @@ the activity throttle and its fleet-wide flush, the work-start write, and the st
   file differs. A missing or unreadable file alone records nothing.
 - R-JZAHN: Resolve statements match the exact captured conversation and generation on the session row.
 - R-2Q321: Unresolved non-resolving and earlier-launch warnings stay as history; helm clearing deletes nothing in
-  supervisor (exception: a dropped-conversation notification withdrawn before any client sees it, in detail).
+  supervisor (exceptions before any client sees them are Restart's dropped-conversation notification and all
+  notifications of an undone in-place Replace, in detail).
 - R-RZNNN: `podman_stop_failed` records that Podman could not confirm a container stopped, on Stop, Restart, tab close,
   or a failed Delete that keeps the session outside environment destruction (never resolving on capture). A successful
   Delete returns it in its reply instead (detail).
@@ -259,7 +260,13 @@ supervisor stopped during the relaunch has already saved it. When a definitive f
 Restart deletes that row again. The session is off the map from before the notification is stored until the failure is
 known, so no client is shown it.
 
+An in-place Replace stores the notification about the old conversation with its launch. Undo deletes every notification
+of that launch. Loading a session's notifications changes nothing if one belongs to a launch later than the one
+published before the read. Otherwise a client could see a withdrawn notification or miss one the undo put back.
+
 enforced_by:
+test:crates/farhelm-supervisor/src/service/notifications.rs::a_reload_paused_across_undo_keeps_all_ten_earlier_notifications,
+test:crates/farhelm-supervisor/src/service/notifications.rs::a_reload_paused_across_rename_still_shows_the_warning,
 test:crates/farhelm-supervisor/src/store.rs::notification_resolution_guards_recurrence_without_trimming_history,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_fresh_start_that_fails_before_spawning_keeps_the_old_capture,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_client_that_disconnects_still_gets_the_dropped_conversations_notice,

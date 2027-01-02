@@ -65,6 +65,8 @@ const RESTART_LOG_TARGET: &str = module_path!();
 #[cfg(test)]
 use relaunch::RelaunchDisposition;
 use relaunch::RelaunchFailure;
+mod replace;
+mod replace_start;
 mod resume_goal;
 /// Delete's preflight (`service::session_hosts`) settles a direct agent's
 /// launch records through the same checked lookup a keyed retry uses, and
@@ -4896,12 +4898,19 @@ struct RestartWithBundle {
     snapshot: IntegrationSnapshot,
 }
 
-/// The old terminal agent and the consent checked against it. Keep liveness
+/// Both requests need the same process identities. A refusal must say
+/// which operation failed while the old agent was still untouched.
+#[derive(Clone, Copy)]
+enum TerminalRelaunch {
+    Restart,
+    Replace,
+}
+
+/// The old terminal agent and the roots of its sweep. Keep liveness
 /// separate from the sweep root. A child can outlive its host (R-KQHJK),
 /// and an agent can exit between the liveness probe and the identity check.
 struct TerminalAgentToStop<'a> {
     entry: &'a SessionEntry,
-    stop_if_running: bool,
     /// False also covers a create whose outcome is unknown. With no terminal
     /// to probe, Restart needs no consent (R-ZHVGQ) but must still sweep for
     /// a running agent. Delete counts that same agent as possibly alive.
@@ -4911,10 +4920,11 @@ struct TerminalAgentToStop<'a> {
 }
 
 impl<'a> TerminalAgentToStop<'a> {
-    /// Refuse unreadable processes and unapproved work before settling any
-    /// earlier starts (R-RZ3CE). A failed probe cannot count as an exit or
-    /// we risk launching a second agent beside the first.
-    fn inspect(entry: &'a SessionEntry, stop_if_running: bool) -> anyhow::Result<Self> {
+    /// Refuse unreadable processes before settling earlier starts
+    /// (R-RZ3CE). A failed probe cannot count as an exit or we risk
+    /// launching a second agent beside the first. Each caller checks
+    /// its own consent before settlement and again at the stop.
+    fn inspect(entry: &'a SessionEntry, action: TerminalRelaunch) -> anyhow::Result<Self> {
         let alive_pid = match entry.terminal.as_ref() {
             Some(terminal) => terminal
                 .probe()
@@ -4930,25 +4940,32 @@ impl<'a> TerminalAgentToStop<'a> {
             (_, None) => Ok(None),
         }
         .map_err(|error| {
-            RequestError::new(ErrorKind::Internal, format!("not restarting: {error:#}"))
+            let message = match action {
+                TerminalRelaunch::Restart => format!("not restarting: {error:#}"),
+                TerminalRelaunch::Replace => format!(
+                    "Nothing was replaced. Farhelm couldn't check the agent's process. Try again. {error:#}"
+                ),
+            };
+            RequestError::new(ErrorKind::Internal, message)
         })?;
         // A failed create can leave just a pin, with no terminal to probe.
         let kept_identity = entry
             .run
             .leftover_child_root()
             .map_err(|why| {
+                let verb = match action {
+                    TerminalRelaunch::Restart => "restarted",
+                    TerminalRelaunch::Replace => "replaced",
+                };
                 RequestError::new(
                     ErrorKind::Internal,
-                    format!("Nothing was restarted. Farhelm {why}. Try again."),
+                    format!("Nothing was {verb}. Farhelm {why}. Try again."),
                 )
             })?
             .map(|root| (root.pid, root.start));
-        let alive = alive_pid.is_some();
-        refuse_unconsented_stop(alive, stop_if_running, entry)?;
         Ok(Self {
             entry,
-            stop_if_running,
-            alive,
+            alive: alive_pid.is_some(),
             root,
             kept_identity,
         })
@@ -5129,14 +5146,15 @@ pub(crate) struct SessionEntry {
     /// create. A Restart with's entry carries the replacement launch's,
     /// whether it was published or republished after a failure that kept the
     /// replacement in the row; only a definitive failure's abort brings the
-    /// previous one back. The kind remains fixed; the snapshot follows the
-    /// stored launch so later capture and restart-offer work sees its
-    /// template.
+    /// previous one back. The snapshot follows the stored launch so
+    /// capture and Restart see its template. Restart keeps the kind
+    /// fixed. An in-place Replace can change it.
     pub(crate) snapshot: IntegrationSnapshot,
     /// This session's working directory with symlinks, `.`/`..`, and a
     /// trailing slash resolved away, resolved at create and immutable
     /// so a relaunch can detect a repointed symlink. `None` only for a row that
-    /// predates the column, which is necessarily non-integrated.
+    /// predates the column. An in-place Replace fills it in before the
+    /// new agent can rely on it to resume a conversation.
     pub(crate) canonical_cwd: Option<String>,
     /// Which LAUNCH of this session this entry describes
     /// (`store::StoredSession::generation`).
@@ -5165,7 +5183,7 @@ pub(crate) struct SessionEntry {
     /// Restart advances the generation but keeps this ID, even when the new
     /// launch fails and the previous host has to be reopened. The first
     /// agent of a session has no ID, including on hosts started before
-    /// the tag could carry one.
+    /// the tag could carry one. Replace gives the new agent its own ID.
     pub(crate) agent_instance: Option<String>,
     /// The cgroup scope THIS generation launched into
     /// (`store::StoredSession::launch_scope`), or `None` for a launch that
@@ -5551,6 +5569,38 @@ pub(super) fn failed_program_check(why: String) -> String {
 }
 
 impl RunCells {
+    /// Create and Replace begin with no capture, diagnostic timers or
+    /// recovery state from another agent. Activity sampling also needs
+    /// a new baseline, but Replace can have a work timestamp still to save.
+    fn new_agent(
+        direct: Option<&crate::direct_agent::DirectAgentHandle>,
+        outcome: LastOutcome,
+        activity: Arc<std::sync::Mutex<ActivitySample>>,
+        hooked: bool,
+        tracking_skip: Option<farhelm_proto::TrackingSkip>,
+    ) -> Self {
+        Self {
+            failed_before_host: false,
+            leftover_child: None,
+            previous_gone_conversation: None,
+            previous_prompts: None,
+            recovery: Default::default(),
+            launch_boot_ended: false,
+            launch_reads_settled: Default::default(),
+            launch_cleanup_done: Default::default(),
+            launch_error: Default::default(),
+            outcome: Arc::new(std::sync::Mutex::new(outcome)),
+            // Input starts only the diagnostic timer, never identity admission.
+            first_input: Default::default(),
+            handoff_seen: hook_flag(false),
+            capture: CaptureState::Unclaimed.for_run(direct),
+            hooked: hook_flag(hooked),
+            tracking_skip,
+            hook_warned: hook_flag(false),
+            activity,
+        }
+    }
+
     /// [`Self::leftover_child`] as a sweep root: the remembered process if
     /// the process table still shows that very process running, `None` when
     /// it has ended or none was remembered. `Err` when the table cannot be
@@ -5731,13 +5781,13 @@ pub(crate) fn notification_cell()
 /// say why each edge exists; this is the rule they add up to, and a new
 /// nested acquisition that fits none of it needs an entry here first.
 ///
-/// The mutation chain (delete, stop, restart, rename, tab open/close):
+/// The mutation chain (delete, stop, restart, in-place Replace, rename, tab open/close):
 ///
 /// | order | lock |
 /// |---|---|
-/// | 1 | `agent_request_locks` (asking session; delete claims it for its target) |
+/// | 1 | `agent_request_locks` (asking session; Delete and in-place Replace claim the target's) |
 /// | 2 | `admission` permit |
-/// | 3 | `working_copy_operations` (directory admission; delete and restart only) |
+/// | 3 | `working_copy_operations` (directory admission for Delete, Restart and in-place Replace) |
 /// | 4 | `lifecycle_locks` (target session) |
 /// | 5 | `attachments` |
 /// | 6 | `sessions` |
@@ -5756,12 +5806,16 @@ pub(crate) fn notification_cell()
 /// each other without a cycle. How long it is held
 /// differs by path: a create holds it until the launch settles, a delete
 /// for its whole teardown (sweep included, so the last-reference decision
-/// and the final membership removal see the same world), and a restart
-/// only through its admission checks, releasing it before any terminal work.
+/// and the final membership removal see the same world). Restart and
+/// in-place Replace normally release it before any terminal work.
+/// An in-place Replace filling in a missing real path holds it through
+/// the launch and any undo. Otherwise Delete could archive the checkout
+/// before the new membership commits, or leave it without a member if
+/// the last other session is deleted and then the launch is undone.
 ///
 /// Branches off the chains, each ordered only against what it names:
 ///
-/// - A lifecycle claim before `report_drain` (Restart and bulk Replace
+/// - A lifecycle claim before `report_drain` (Restart, in-place Replace and bulk Replace
 ///   wait for pending reports). A drain then takes `sessions`
 ///   and per-session `capture_locks`. Lifecycle work may also take a
 ///   `capture_locks` claim directly, briefly; report and capture work never
@@ -6412,11 +6466,11 @@ pub struct Supervisor {
     /// `mkdir(2)` arbitration.
     ///
     /// LOCK ORDER: taken AFTER a create's keyed intent guard and BEFORE
-    /// any lifecycle claim (R1.1), by create, delete, and restart alike.
+    /// any lifecycle claim (R1.1), by create, delete and relaunch alike.
     /// Trash retirement holds it through its checked rename, including after
     /// caller cancellation; background removal never takes it. Passive reads use
     /// the browse-worker slots without taking this admission lock.
-    /// How long create, delete, and restart hold it differs; the lock-order
+    /// How long create, delete and relaunch hold it differs. The lock-order
     /// table in this struct's docs describes those lifetimes.
     pub(crate) working_copy_operations: Arc<tokio::sync::Mutex<()>>,
     /// Applies the helm's writes and removals of the managed credential files (`agent-credentials`,
@@ -14260,40 +14314,20 @@ impl Supervisor {
             Some(direct) => direct.status().host_missing(),
             None => super::status::agent_terminal_missing(terminal.as_ref()),
         };
-        let capture = CaptureState::Unclaimed.for_run(direct.as_ref());
+        let run = RunCells::new_agent(
+            direct.as_ref(),
+            LastOutcome::Running,
+            ActivitySample::unsampled(),
+            hooked,
+            tracking_skip,
+        );
         sessions.insert(
             id,
             Arc::new(SessionEntry {
                 info: info.clone(),
                 terminal,
                 direct,
-                run: RunCells {
-                    failed_before_host: false,
-                    leftover_child: None,
-                    previous_gone_conversation: None,
-                    previous_prompts: None,
-                    recovery: Default::default(),
-                    launch_boot_ended: false,
-                    launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                    launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                    launch_error: Arc::new(std::sync::Mutex::new(None)),
-                    outcome: Arc::new(std::sync::Mutex::new(LastOutcome::Running)),
-                    // Input starts only the diagnostic timer, never identity admission.
-                    first_input: Arc::new(std::sync::Mutex::new(None)),
-                    handoff_seen: hook_flag(false),
-                    capture,
-                    // What the launch actually did to this launch's argv,
-                    // recorded on the entry that describes that launch. A
-                    // create publishes exactly once, so this is the only
-                    // moment the flag can be set for its launch generation.
-                    hooked: hook_flag(hooked),
-                    tracking_skip,
-                    hook_warned: hook_flag(false),
-                    // The agent has printed nothing this supervisor has looked
-                    // at yet; the ticker's next sample establishes the baseline
-                    // every later one is compared against.
-                    activity: ActivitySample::unsampled(),
-                },
+                run,
                 session: SessionCells {
                     unread_tabs: Default::default(),
                     // Agrees with the reply going out above and with the row
@@ -14556,7 +14590,8 @@ impl Supervisor {
                 .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?;
             ensure_named_restart_resumes(launch)?;
         }
-        let lifecycle = self.admit_restart(session_id).await?;
+        let (lifecycle, directory_admission) = self.admit_relaunch(session_id, "Restart").await?;
+        drop(directory_admission);
         // A report on disk can change the offer. Wait for any pass already
         // in flight and drain again so we don't decide on the previous target.
         self.capture_pass(true).await;
@@ -14771,13 +14806,14 @@ impl Supervisor {
             .await?
             .unwrap_or_else(|| entry.info.cwd.clone());
 
-        let agent = TerminalAgentToStop::inspect(&entry, stop_if_running)?;
+        let agent = TerminalAgentToStop::inspect(&entry, TerminalRelaunch::Restart)?;
+        refuse_unconsented_stop(agent.alive, stop_if_running, &entry)?;
         self.check_restart_version(executable_launch, &argv, &launch_cwd)
             .await?;
         self.check_restart_scope(session_id, entry.generation)
             .await?;
         let (highest, kept_later) = self
-            .settle_and_stop_terminal_agent(session_id, agent)
+            .settle_and_stop_terminal_agent(session_id, agent, stop_if_running)
             .await?;
 
         if let Some(stopped) = self.seams.faults.restart_stopped() {
@@ -14875,10 +14911,16 @@ impl Supervisor {
     ///
     /// A retried create can hold directory admission while waiting for this
     /// session's lifecycle claim. Taking the claim first here could deadlock.
-    /// Keep directory admission through checkout revalidation (R-TNJT3, R-FRD6K)
-    /// but release it before process work. Only the lifecycle claim travels
-    /// with the Restart.
-    async fn admit_restart(&self, session_id: &str) -> anyhow::Result<KeyedGuard> {
+    /// Return both guards after checkout revalidation (R-TNJT3, R-FRD6K).
+    /// The caller keeps the lifecycle claim through publication. It can
+    /// release directory admission at once unless this launch can change
+    /// checkout membership. Taking it again later would invert the order.
+    async fn admit_relaunch(
+        &self,
+        session_id: &str,
+        action: &str,
+    ) -> anyhow::Result<(KeyedGuard, tokio::sync::MutexGuard<'_, ()>)> {
+        let verb = action.to_ascii_lowercase();
         let directory_admission = self.working_copy_operations.lock().await;
         let lifecycle = self.lifecycle_locks.claim(session_id).await;
         // A sealed environment starts no new run, including of the session
@@ -14890,20 +14932,22 @@ impl Supervisor {
             .store
             .member_working_copies_all(session_id)
             .await
-            .context("reading the session's working-copy registry row for restart")?
+            .with_context(|| {
+                format!("reading the session's working-copy registry row for {verb}")
+            })?
         {
             match row.allocation_state {
                 crate::working_copies::AllocationState::ArchivePending => {
                     return Err(anyhow::anyhow!(
                         "this session's checkout has an unresolved archive in progress; \
-                         restart is refused until the archive is resolved (delete the \
+                         {verb} is refused until the archive is resolved (delete the \
                          session to finish it)"
                     ));
                 }
                 crate::working_copies::AllocationState::Planned => {
                     return Err(anyhow::anyhow!(
                         "this session's checkout was never accepted — its plan is unresolved \
-                         and retained as evidence; restart is refused. Delete the session to \
+                         and retained as evidence; {verb} is refused. Delete the session to \
                          retire the plan"
                     ));
                 }
@@ -14933,11 +14977,10 @@ impl Supervisor {
             let state = crate::launch::read_preparation_state(&state_path, &origin.id)?;
             anyhow::ensure!(
                 state.is_some_and(|record| record.state == crate::launch::PreparationState::Ready),
-                "The checkout folder {cwd} is not ready. Restart will not repeat checkout setup. Use Clone in the app to start in a new checkout."
+                "The checkout folder {cwd} is not ready. {action} will not repeat checkout setup. Use Clone in the app to start in a new checkout."
             );
             self.recover_checkout_destination(&origin, cwd)?;
         }
-        drop(directory_admission);
         if !self.may_record() {
             // A launch needs a durable generation even when the session already exists.
             return Err(RequestError::new(
@@ -14948,7 +14991,7 @@ impl Supervisor {
             )
             .into());
         }
-        Ok(lifecycle)
+        Ok((lifecycle, directory_admission))
     }
 
     /// Check the requested conversation against the durable offer without changing it.
@@ -15069,24 +15112,40 @@ impl Supervisor {
         &self,
         session_id: &str,
         agent: TerminalAgentToStop<'_>,
+        stop_if_running: bool,
     ) -> anyhow::Result<(Option<i64>, bool)> {
+        let outstanding = self.settle_outstanding_launches(agent.entry, None).await?;
+        let units = outstanding.scope_units(agent.entry);
+        refuse_unconsented_stop(agent.alive, stop_if_running, agent.entry)?;
+        let alive = agent.alive;
+        self.stop_settled_terminal_agent(session_id, agent, outstanding, units)
+            .await
+            .map_err(|failure| {
+                let message = failure.message(CleanupAction::Restart);
+                if alive {
+                    RequestError::new(ErrorKind::Internal, message).into()
+                } else {
+                    anyhow::Error::msg(message)
+                }
+            })
+    }
+
+    /// The caller just checked consent. Preserve the distinction between
+    /// failing to record the intent (no signals sent) and failing to
+    /// confirm the sweep (some processes may already have stopped).
+    async fn stop_settled_terminal_agent(
+        &self,
+        session_id: &str,
+        agent: TerminalAgentToStop<'_>,
+        outstanding: host_restart::SettledAgentLaunches,
+        units: ScopeUnits,
+    ) -> Result<(Option<i64>, bool), StopFailure> {
         let TerminalAgentToStop {
             entry,
-            stop_if_running,
             alive,
             root,
             kept_identity,
         } = agent;
-        let outstanding = self.settle_outstanding_launches(entry).await?;
-        let mut units = ScopeUnits::recorded(entry.scope.clone());
-        units.extend_derived(
-            outstanding
-                .chat_launches
-                .iter()
-                .filter_map(|(generation, _, _)| crate::scope::unit_name(session_id, *generation)),
-        );
-        units.normalize();
-        refuse_unconsented_stop(alive, stop_if_running, entry)?;
         if alive {
             let roots = root.into_iter().chain(outstanding.roots);
             if let Err(failure) =
@@ -15100,13 +15159,7 @@ impl Supervisor {
                         "could not record the stop that preceded this restart; the relaunch's \
                          own generation replaces that record regardless"
                     ),
-                    failure => {
-                        return Err(RequestError::new(
-                            ErrorKind::Internal,
-                            failure.message(CleanupAction::Restart),
-                        )
-                        .into());
-                    }
+                    failure => return Err(failure),
                 }
             }
         } else {
@@ -15124,11 +15177,9 @@ impl Supervisor {
             .await;
             self.notify_podman_cleanup(entry, Reaped::from_result(&reaped))
                 .await;
-            reaped.map_err(|error| {
-                anyhow::Error::msg(cleanup_failure(&error, CleanupAction::Restart))
-            })?;
+            reaped.map_err(StopFailure::Sweep)?;
         }
-        host_restart::retire_gone_launch_records(outstanding.gone_current_records).await;
+        host_restart::retire_gone_launch_records(outstanding.gone_records).await;
         // Keep the record on failure so Delete can find the swept host
         // (R-SC37A, R-RZ3CE).
         for (generation, path, host) in outstanding.chat_launches {
@@ -19480,6 +19531,15 @@ pub(crate) mod tests {
     mod ownership;
     mod persistent_hooks;
     mod quiet_predecessor;
+    // The replacement matrix uses the same real hosts and process
+    // observations as failed_creates.
+    #[cfg(target_os = "linux")]
+    mod replace;
+    #[cfg(target_os = "linux")]
+    mod replace_checks;
+    #[cfg(target_os = "linux")]
+    mod replace_failures;
+    mod replace_prompts;
     mod report_retry;
     // As for `failed_creates`: real hosts, and `/proc`.
     #[cfg(target_os = "linux")]

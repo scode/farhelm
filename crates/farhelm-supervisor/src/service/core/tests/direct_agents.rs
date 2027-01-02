@@ -690,7 +690,7 @@ async fn direct_fixture() -> (StateDir, Arc<Supervisor>, DirectAgentHandle, Host
 
 /// A viewer connected the way the helm is, over the supervisor's own
 /// connection handler, decoding each direct-agent channel's messages.
-struct DirectPeer {
+pub(super) struct DirectPeer {
     reader: farhelm_proto::io::FrameReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>,
     writer: farhelm_proto::io::FrameWriter<tokio::io::WriteHalf<tokio::io::DuplexStream>>,
     server: tokio::task::JoinHandle<anyhow::Result<()>>,
@@ -2577,7 +2577,7 @@ async fn a_direct_restart_resumes_no_conversation_its_kind_refuses() {
 /// The helm supplies the trust marker, but only the supervisor knows the
 /// final directory. Exercise that split below the admission check while
 /// the integration is still unavailable for new sessions.
-fn codex_direct_launch(trust: Option<bool>) -> SessionLaunch {
+pub(super) fn codex_direct_launch(trust: Option<bool>) -> SessionLaunch {
     let mut launch = direct_row("s1", 1).launch;
     let SessionLaunch::Agent {
         selection, start, ..
@@ -3613,7 +3613,7 @@ fn isolated_cli(adapter: u32) -> crate::hosts::terminal::ProcessRoot {
 }
 
 /// The runtime session `id`'s entry on `sup`'s session map holds.
-async fn published_runtime(sup: &Supervisor, id: &str) -> DirectAgentHandle {
+pub(super) async fn published_runtime(sup: &Supervisor, id: &str) -> DirectAgentHandle {
     sup.sessions.lock().await[id]
         .direct
         .clone()
@@ -5470,7 +5470,7 @@ fn agent_offering_models() -> String {
 /// Offer the model beside the permission mode in both the opening
 /// and the reply to Guarded. Each menu replaces the previous one.
 #[cfg(target_os = "linux")]
-fn with_models(agent: &str) -> String {
+pub(super) fn with_models(agent: &str) -> String {
     let script = agent.replace(
         r#"[{"id":"mode""#,
         r#"[{"id":"model","name":"Model","type":"select","category":"model","currentValue":"flash","options":[{"value":"flash","name":"Flash"},{"value":"pro","name":"Pro"}]},{"id":"mode""#,
@@ -5491,7 +5491,7 @@ async fn switch_before_restart(sup: &Supervisor, id: &str, runtime: &DirectAgent
 /// Wait for this particular answer. The agent can already be reporting
 /// "pro" when the user selects it again after a gap.
 #[cfg(target_os = "linux")]
-async fn select_pro(runtime: &DirectAgentHandle) {
+pub(super) async fn select_pro(runtime: &DirectAgentHandle) {
     let before = runtime.settled_config_overrides();
     let (_, mut events, _, _) = runtime.attach().unwrap();
     runtime
@@ -7366,7 +7366,7 @@ async fn a_restart_refused_by_one_earlier_host_leaves_those_checked_before_it_ru
 /// the test is over. For the tests of Restart's last consent check, which
 /// need an agent that starts working at a chosen moment and stays so.
 #[cfg(target_os = "linux")]
-fn holding_agent() -> String {
+pub(super) fn holding_agent() -> String {
     let script = SH_AGENT.replacen(
         "        *) say",
         "        *hold*) pending=$id ;;\n        *) say",
@@ -7385,7 +7385,7 @@ fn holding_agent() -> String {
 /// (`launch_starter_waiting` fires inside that wait) and then finds gone.
 /// Returns the record's path.
 #[cfg(target_os = "linux")]
-fn write_waiting_launch_record(
+pub(super) fn write_waiting_launch_record(
     state: &StateDir,
     id: &str,
     generation: i64,
@@ -7408,7 +7408,7 @@ fn write_waiting_launch_record(
 
 /// A viewer of session `id`'s agent, attached on channel 2 and caught up,
 /// so the test can send input on a live attachment.
-async fn attached_viewer(sup: &Arc<Supervisor>, id: &str) -> DirectPeer {
+pub(super) async fn attached_viewer(sup: &Arc<Supervisor>, id: &str) -> DirectPeer {
     let mut peer = DirectPeer::connect(sup).await;
     assert!(matches!(
         peer.attach_session(1, id, 2).await,
@@ -7425,7 +7425,7 @@ async fn attached_viewer(sup: &Arc<Supervisor>, id: &str) -> DirectPeer {
 /// channel was never detached. A viewer a Restart detached ("session
 /// restarted") gets no such notice, so this waits out [`WAIT`] and fails.
 #[cfg(target_os = "linux")]
-async fn assert_still_attached(peer: &mut DirectPeer, refusal: &str) {
+pub(super) async fn assert_still_attached(peer: &mut DirectPeer, refusal: &str) {
     peer.input(
         2,
         &DirectAgentInput::RespondPermission {
@@ -7456,7 +7456,7 @@ async fn assert_still_attached(peer: &mut DirectPeer, refusal: &str) {
 /// whose identity the record names, in a slot the test's seam ends it from,
 /// and a guard that ends it if the test fails first.
 #[cfg(target_os = "linux")]
-fn waiting_starter() -> (
+pub(super) fn waiting_starter() -> (
     crate::hosts::HostProcess,
     Arc<std::sync::Mutex<Option<std::process::Child>>>,
     super::host_terminals::EndsChildOnDrop,
@@ -11287,7 +11287,10 @@ async fn plant_earlier_live_run(
 /// on it once the agent ended: a failed-run guard the app sent while the
 /// row still showed the agent alive must keep matching this run (R-399SH).
 #[cfg(target_os = "linux")]
-async fn until_failed_run_shown(stored: &StoredDirect, runtime: &DirectAgentHandle) -> SessionInfo {
+pub(super) async fn until_failed_run_shown(
+    stored: &StoredDirect,
+    runtime: &DirectAgentHandle,
+) -> SessionInfo {
     use crate::service::status::entry_info;
     until(
         runtime,
@@ -11648,14 +11651,14 @@ async fn delete_failed_run(
 /// Keep the agent alive after it fails initialization. Otherwise the app
 /// would ask to delete an ended session and never send a failed-run guard.
 #[cfg(target_os = "linux")]
-fn incompatible_agent() -> String {
+pub(super) fn incompatible_agent() -> String {
     SH_AGENT.replace(r#""protocolVersion":1"#, r#""protocolVersion":2"#)
 }
 
 /// Wait for a failed chat that still has a running agent. A refusal for
 /// an unidentified run would tell us nothing about the tab guard.
 #[cfg(target_os = "linux")]
-async fn live_failed_run(
+pub(super) async fn live_failed_run(
     sup: &Supervisor,
     id: &str,
     runtime: &DirectAgentHandle,
@@ -16986,7 +16989,7 @@ async fn a_later_chat_of_another_agent_blocks_restart_but_not_confirmed_delete()
 /// The session's current kind says nothing about the records a restore
 /// left behind. Give each terminal launch the record its starter writes.
 #[cfg(target_os = "linux")]
-fn write_terminal_launch_record(
+pub(super) fn write_terminal_launch_record(
     state: &StateDir,
     id: &str,
     generation: i64,
@@ -17995,6 +17998,66 @@ async fn a_recovered_chat_without_work_restarts_unasked() {
         );
         next.close();
         sup.end_agent_host(next.socket(), &id).await.unwrap();
+    }
+}
+
+/// An idle chat recovered from a later launch needs its runtime back
+/// even if another launch prevents Replace. The user must be able to
+/// inspect that chat before deciding whether to stop both agents.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_refused_replace_reconnects_the_idle_chat_it_read() {
+    use super::super::{relaunch::ReplaceFailure, replace::Consent};
+    use super::replace::{Surface::Chat, request, supervisor};
+    use crate::direct_agent::runtime::tests::{agent_host_in, agent_host_info, opened_checkpoint};
+    use crate::hosts::HostProcess;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut row = direct_row(&id, 0);
+    row.launch_scoped = false;
+    row.outcome = LastOutcome::Exited {
+        exit_code: Some(0),
+        annotation: None,
+    };
+    plant_row(&state, row, None).await;
+    let sup = supervisor(&state, scopeless_seams()).await;
+
+    // Make the hosts visible only after startup, so Replace discovers
+    // the later launches while the row still describes the old exit.
+    let mut children = Vec::new();
+    let mut sockets = Vec::new();
+    for generation in [1, 2] {
+        let socket = agent_host_in(
+            state.path(),
+            &id,
+            generation,
+            SH_AGENT,
+            opened_checkpoint("s1"),
+        )
+        .await;
+        let info = agent_host_info(&socket).await;
+        assert!(info.child_exit.is_none());
+        children.push(HostProcess::current(info.child_pid).unwrap());
+        write_agent_launch_record(&state, &id, generation, &socket);
+        sockets.push(socket);
+    }
+    let mut req = request(&sup, &id, Chat).await;
+    req.consent = Consent::Idle;
+    assert_eq!(req.expected_generation, 0);
+    assert!(sup.sessions.lock().await[&id].direct.is_none());
+    let error = sup.replace_agent(req).await.unwrap_err();
+    assert!(matches!(error, ReplaceFailure::Refused(_)), "{error:?}");
+    assert!(error.to_string().contains("Another launch"), "{error}");
+    let runtime = published_runtime(&sup, &id).await;
+    assert_eq!(runtime.socket(), sockets[1]);
+    until(&runtime, "the recovered idle chat", |s| {
+        s.session_status() == SessionStatus::Idle
+    })
+    .await;
+    assert_eq!(sup.store.session(&id).await.unwrap().unwrap().generation, 2);
+    for child in children {
+        assert_eq!(HostProcess::current(child.pid), Some(child));
     }
 }
 

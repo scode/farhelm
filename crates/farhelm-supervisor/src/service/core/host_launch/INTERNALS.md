@@ -42,7 +42,8 @@ CONTRACT.
 - R-R68CG: A terminal Restart skips records of either kind at or before its held host's generation when settling. Delete
   handles earlier launches, as does startup for earlier terminals. R-5S878 covers the held host and R-BQ832 covers a
   chat's Restart.
-- R-9QPBX: Restart never settles a tab's launch record, and its sweep spares tab-marked processes.
+- R-9QPBX: Neither Restart nor an in-place Replace settles a tab's launch record. Both sweeps spare tab-marked
+  processes.
 - R-E956A: Terminal Restart encodes scrollback after stop once caught up and the exit record is processed (or at 5 s) on
   the blocking pool (R-817Q5, R-KTME5); direct agents copy their runtime's transcript before stopping with no wait, or
   read it within a time limit from the same agent's newest settled host (R-BQ832).
@@ -62,9 +63,13 @@ CONTRACT.
 - R-RZQAY: A replacement that does not start is unwound as a failed create: its host confirmed ended, the spec and
   waypoint removal tried (failures reported with the launch error), its tree swept; its host record stays until the
   sweep and scope are settled.
+- R-6T2HM: Only a definitive failure of an in-place Replace can restore the previous agent, in one transaction at a
+  launch number past the failed one (kept later hosts in detail). Otherwise the new agent stays and shows nothing of the
+  old one except undelivered messages (limits in detail).
 - R-H47Y8: Beyond R-KZ016, a definitive unwind tries to restore the previous outcome, `terminal_address` and old host as
   the session's terminal. Once an orderly stop has gathered the terminals, a placeholder goes back instead. If Restart
-  kept a host from a launch later than the row's, the row stays launching with no address (R-6EKEX).
+  or an in-place Replace kept a host from a launch later than the row's, the row stays launching with no address
+  (R-6EKEX).
 - R-ZWW0Y: Beyond R-KZ016, if the replacement's end, scope or tree cleanup cannot be confirmed, the new generation keeps
   its launching row and record; the old host stays reachable by its record.
 - R-XKDVE: A retry that finds the current generation's recorded host gone keeps the launch record until sweep and scope
@@ -279,10 +284,11 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::termina
 
 ### R-9QPBX: Restart leaves tab records and tab processes alone
 
-A tab's record (R-WBJ5C) names a host that runs a tab, which Restart leaves running. The session cells it shares hold
-the tab runtimes (R-46B1R).
+A tab's record (R-WBJ5C) names a host that runs a tab, which Restart and an in-place Replace leave running. The session
+cells they share hold the tab runtimes (R-46B1R).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::replace_keeps_the_session_and_its_running_tab,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::restarting_the_agent_leaves_a_tab_attached_running_and_unswept
 
 ### R-E956A: Reading the old host's history
@@ -372,19 +378,42 @@ replacement's process tree. Removal failures accompany the launch error.
 enforced_by:
 test:crates/farhelm/tests/e2e/host_relaunches.rs::an_unusable_replacement_host_is_ended_and_the_restart_unwound
 
+### R-6T2HM: Undoing an in-place Replace
+
+Only a definitive failure restores the previous agent. Restore its ID, launch, title, conversation, choices, outcome and
+address in one transaction. Clear what authorized only its last launch and what the failed agent wrote there (R-7YANS).
+Restore notifications displaced by the failed launch's own (R-2S0ZX). As after a Restart, leave the outcome launching
+and the address empty if a host of a launch later than the row's was kept (R-C0AHZ, R-6EKEX).
+
+Advance the launch number to one past the failed launch's so nothing it left (a late report, a failure file, its launch
+record) can count as the restored agent's. Use that number in the restored entry and any reopened runtime.
+
+If the write fails or the start is unclear, the new agent stays. Unlike Restart (R-BQ832), show nothing of the old
+agent. Undelivered messages remain available when both agents are directly integrated, until the supervisor stops or
+longer if the new host holds them. Stopping the supervisor before then loses them. A new terminal agent loses them too.
+If the row is gone, clean up each agent as its own kind's Restart does (R-9A5TQ).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/replace_failures.rs::an_undone_replacement_cannot_report_for_the_restored_agent,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_failures.rs::replacement_keeps_the_new_agent_when_recovery_cannot_restore_the_old_one,
+test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::undo_restores_a_restartable_agent_past_the_failed_launch,
+test:crates/farhelm-supervisor/src/store.rs::replacement_and_undo_account_for_every_session_column,
+test:crates/farhelm-supervisor/src/store.rs::replacement_undo_recovers_the_whole_notification_history, review
+
 ### R-H47Y8: Restoring the previous terminal
 
 Beyond R-KZ016 (a failed start Farhelm confirms has ended keeps the previous terminal): after a definitive unwind the
 supervisor tries to restore the previous outcome, the row's `terminal_address`, and the old host as the session's
-terminal. The generation stays advanced, so the row's `terminal_address` then names a host tagged with an earlier
-generation, which reload takes as the row's own. If Restart kept a host of a launch later than the row's, undo leaves
-the outcome launching and the address empty (R-6EKEX). The next start then takes that newer host instead of ending it as
-superseded (R-SC37A). The restored terminal, like a published one, goes back only before an orderly stop gathers the
-host terminals; otherwise a placeholder goes back, with its runtime stopped. A runtime the restored entry does not hold
-is stopped.
+terminal. The generation stays advanced and after an in-place Replace moves one further, so the row's `terminal_address`
+then names a host tagged with an earlier generation, which reload takes as the row's own. If Restart kept a host of a
+launch later than the row's, undo leaves the outcome launching and the address empty (R-6EKEX). The next start then
+takes that newer host instead of ending it as superseded (R-SC37A). The restored terminal, like a published one, goes
+back only before an orderly stop gathers the host terminals; otherwise a placeholder goes back, with its runtime
+stopped. A runtime the restored entry does not hold is stopped.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_refused_replacement_keeps_the_previous_host_for_this_and_the_next_supervisor,
+test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::undo_restores_a_restartable_agent_past_the_failed_launch,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::undo_after_restore_keeps_the_surviving_later_terminal,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_failed_host_restart_after_a_stop_began_restores_a_placeholder
 

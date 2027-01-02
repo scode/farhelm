@@ -2,6 +2,20 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## An in-place Replace
+
+- 2027-01-01 (R-FWBYQ, R-VYRDE, R-9QPBX, R-RZ3CE, R-9A5TQ) A terminal can replace a chat and vice versa. The old agent's
+  kind decides which hosts to settle. The new agent gets a new host. Even if the row disappears, each host keeps its own
+  cleanup rules. Tabs belong to the session throughout.
+- 2027-01-01 (R-FWBYQ, R-QQ90R) An old alias can lead into a checkout the session never joined. While replacement can
+  still undo that membership, another operation mustn't decide whether the checkout is still in use.
+- 2027-01-01 (R-RZ3CE) Even a gone host can leave work in its scope. A failed sweep needs the launch record for a retry.
+  Checking earlier records also catches one pointing at a tab or another session before a connection could displace it.
+- 2027-01-01 (R-6T2HM, R-H47Y8, R-NKQG2, R-KTME5) Restart can recover history after an ambiguous failure because both
+  hosts belong to the same agent. In-place Replace can show the old history only on a successful undo. Between chats,
+  the undelivered list lets the user recover their messages without carrying the old transcript. See the effort
+  `replace-agent-in-place`.
+
 ## Undo of an in-place Replace
 
 - 2027-01-01 (R-5P8S9) An undone Restart keeps the failed launch's number. Doing that for an in-place Replace would let

@@ -1365,6 +1365,131 @@ fn undelivered_prompts_age_out_in_order_with_a_warning() {
     }
 }
 
+/// The old host and the closed runtime can each hold the only copy of
+/// a message. A different agent gets both for recall, with their delivery
+/// evidence, but only its own launch prompt may go out on the new stream.
+#[test]
+fn a_replacement_keeps_only_undelivered_prompts() {
+    let mut core = idle_with_history();
+    assert!(core.record.get("history").unwrap().read);
+    core.on_input(identified("uncertain"), 5).unwrap();
+    all_written(&mut core);
+    assert_eq!(core.record.unread(), 1);
+    let mut run = core.carried_run();
+    assert!(!run.transcript.is_empty());
+    assert_eq!(run.conversation.as_deref(), Some("s1"));
+    run.interrupted_load = Some("earlier".into());
+    run.warnings.push(DirectAgentOutput::Notice {
+        kind: NoticeKind::Warning,
+        text: "old setup warning".into(),
+    });
+    let missing = recovery_with_prompt("unsaved", "later");
+    // The second read must count even the unsaved message only once.
+    run.include_missing(&missing);
+    run.include_missing(&missing);
+    let (_, list) = run.prompts.as_ref().unwrap();
+    assert_eq!(list.0.len(), 2);
+    assert_eq!(list.0[0].prompt_id, "uncertain");
+    assert!(list.0[0].uncertain);
+    assert_eq!(list.0[1].prompt_id, "unsaved");
+    assert!(!list.0[1].uncertain);
+    let expected = list.clone();
+
+    let fallback = run.undelivered_only();
+    assert!(fallback.unsaved.prompts.is_empty());
+    let carried = fallback.run;
+    let (record, list) = carried.prompts.as_ref().unwrap();
+    assert_ne!(record.ledger, core.record.ledger);
+    assert_eq!(record.accepted, 0);
+    assert!(record.entries.is_empty());
+    assert_eq!(list, &expected);
+    assert!(carried.transcript.is_empty());
+    assert_eq!(carried.conversation, None);
+    assert_eq!(carried.interrupted_load, None);
+    let notes = warnings(&carried.warnings);
+    assert_eq!(notes.len(), 3);
+    assert!(notes[0].contains("may not have been delivered") && notes[0].contains("go"));
+    assert!(notes[1].contains("was not delivered") && notes[1].contains("later"));
+    assert!(notes[2].contains("2 prompts"));
+
+    let initial = record.initial_id();
+    assert!(!list.contains(&initial));
+    // Use the host's actual initial checkpoint. Adoption must agree
+    // with the ledger on the ID the driver will echo.
+    let blob = initial_checkpoint(
+        AgentKind::AntigravityAcp,
+        None,
+        LaunchPlan {
+            conversation: None,
+            initial_prompt: Some("new message".into()),
+            model: None,
+            effort: None,
+            guarded: false,
+            ..fixture_plan()
+        },
+        carried,
+        crate::direct_agent::TEST_RUN_TAG,
+    )
+    .unwrap();
+    let mut next = from_checkpoint_blob(&blob, 0);
+    assert_eq!(next.undelivered, expected);
+    assert_eq!(next.record.accepted, 1);
+    assert_eq!(
+        next.record.get(&initial).unwrap().state,
+        PromptState::Waiting
+    );
+    assert_eq!(warnings(&next.transcript_events()), notes);
+    assert!(next.begin(1));
+    stdout(&mut next, OPENED, 2);
+    assert_eq!(prompts_in_record(&next), ["new message"]);
+    assert_eq!(next.record.get(&initial).unwrap().state, PromptState::Sent);
+    assert!(snapshot_queue(&next).is_empty());
+    assert_eq!(next.undelivered, expected);
+}
+
+/// An eviction during the close, journal replay or recovery of an
+/// unsaved prompt has no surviving entry to generate its warning from.
+/// Rebuilding the warnings for the new chat must still report it once.
+#[test]
+fn a_replacement_warns_when_settling_drops_older_prompts() {
+    let mut full = core();
+    let losses = (0..128)
+        .map(|i| Undelivered {
+            prompt_id: i.to_string(),
+            synthetic: false,
+            text: Some(format!("old {i}")),
+            attachments: vec![],
+            missing_files: 0,
+            uncertain: false,
+            after: After::First,
+        })
+        .collect();
+    full.recover_prompts(losses);
+    assert_eq!(full.undelivered.0.len(), 128);
+    assert!(!full.carried_run().evicted);
+    let mut recovered = full.carried_run();
+    recovered.include_missing(&recovery_with_prompt("last", "go"));
+    full.on_input(identified("last"), 1).unwrap();
+    assert_eq!(snapshot_queue(&full), ["go"]);
+    let closed = full.carried_run();
+    full.prompt_warnings = Some(LossWarnings::default());
+    full.on_exited(ChildExit::Code(1), 2, false);
+    assert!(full.undelivered.contains("last"));
+    let replayed = full.finish_host_read(None);
+    for run in [closed, recovered, replayed] {
+        let carried = run.undelivered_only().run;
+        let (_, list) = carried.prompts.unwrap();
+        assert_eq!(list.0.len(), 128);
+        assert_eq!(list.0[0].prompt_id, "1");
+        assert_eq!(list.0.last().unwrap().prompt_id, "last");
+        list.validate().unwrap();
+        let notes = warnings(&carried.warnings);
+        assert_eq!(notes.len(), 130);
+        assert!(notes[128].contains("128 prompts"));
+        assert!(notes[129].contains("dropped the oldest"));
+    }
+}
+
 /// A discard can arrive long after the checkpoint that saved the
 /// prompt. Tell viewers immediately that it was lost, then once more
 /// when the host holds its text. An exit must not add it again.

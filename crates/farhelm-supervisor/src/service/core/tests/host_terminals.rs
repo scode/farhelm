@@ -1025,7 +1025,7 @@ async fn a_host_agents_hook_anchor_is_its_child() {
 /// The ancestry a hook of the agent `root` records when the agent's host
 /// serves `socket`: the hook, the agent, and the host above it. The hook and
 /// the host are made up, since collecting real ones needs a real host.
-fn chain_below_host(root: ProcessIdentity, socket: &Path) -> Vec<ChainLink> {
+pub(super) fn chain_below_host(root: ProcessIdentity, socket: &Path) -> Vec<ChainLink> {
     const HOOK: u32 = 900_110;
     const HOST: u32 = 900_111;
     let link = |pid: u32, ppid: u32, start: u64, argv: &[&str]| ChainLink {

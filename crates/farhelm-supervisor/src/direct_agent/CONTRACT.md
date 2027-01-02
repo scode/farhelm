@@ -881,10 +881,10 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   evidence of a read (evidence and settlement in detail). Claude (Farhelm) requires the input UUID on a root reply and
   echoes the prompt before the turn starts. Preserve who supplied a Claude prompt through approval, recovery and recall.
   Return protocol refusals and expired steers by ID to the sending attachment if still present. Keep other prompts the
-  agent did not get or may not have got, with their text and file paths, in a separate list across Restart. Warn for
-  each prompt, distinguishing possible from certain loss and quoting its escaped start when available. Count its files
-  and advise adding only those missing on recall. Give totals for several prompts together (bounds and accepted gaps in
-  detail).
+  agent did not get or may not have got, with their text and file paths, in a separate list across Restart and between
+  directly integrated agents on an in-place Replace (R-BQ832). Warn for each prompt, distinguishing possible from
+  certain loss and quoting its escaped start when available. Count its files and advise adding only those missing on
+  recall. Give totals for several prompts together (bounds and accepted gaps in detail).
 
 ## Rules
 
@@ -3859,13 +3859,14 @@ Removing waiting prompts this way gives one queue update after the warnings.
 The list has room for 128 prompts and 1 MiB encoded (R-PS4ZX). Drop the oldest beyond either bound, with a warning.
 Transcript trimming and a `session/load` replay leave the list alone. A successful clear empties it (R-BWGME). Each
 checkpoint keeps it across viewer, app and supervisor restarts. Restart carries the record, its ID and acceptance count,
-and the list, including when the host is gone (`INTERNALS.md`, R-BQ832). Warnings for prompts settled by Restart open
-the new run after the separator, or alone when there is no carried transcript (`CONTRACT/sessions-restart.md`, R-TK73X).
-When the list is nonempty, carry the run's warnings below the separator so replay cannot erase a warning about a listed
-prompt. Without a transcript, rebuild only the prompt warnings from the list. After a `session/load` replay replaces
-that transcript, repeat every warning given before the replay, ahead of anything the step ending the load sends,
-including a prompt held during startup. That includes warnings from attempts that never got the agent ready in the
-conversation they were continuing, however many Restarts failed in between (R-A6JEC).
+and the list, including when the host is gone. For the list alone on an in-place Replace see `INTERNALS.md`, R-BQ832.
+Warnings for prompts settled by Restart open the new run after the separator, or alone when there is no carried
+transcript (`CONTRACT/sessions-restart.md`, R-TK73X). When the list is nonempty, carry the run's warnings below the
+separator so replay cannot erase a warning about a listed prompt. Without a transcript, rebuild only the prompt warnings
+from the list. After a `session/load` replay replaces that transcript, repeat every warning given before the replay,
+ahead of anything the step ending the load sends, including a prompt held during startup. That includes warnings from
+attempts that never got the agent ready in the conversation they were continuing, however many Restarts failed in
+between (R-A6JEC).
 
 Accepted gaps: a prompt already written under formats 1–9 counts as read. A crash before the next checkpoint can lose a
 new prompt unless its sender still holds a copy (orderly stop, R-4TAK1). A host that ends while no supervisor is
@@ -3874,6 +3875,8 @@ Restarts, including an unreachable replacement, until a new host takes over (R-K
 (R-VVYHG).
 
 enforced_by: test:codex/tests.rs::only_its_own_item_reads_an_accepted_steer,
+test:runtime/tests.rs::a_replacement_keeps_only_undelivered_prompts,
+test:runtime/tests.rs::a_replacement_warns_when_settling_drops_older_prompts,
 test:codex/tests.rs::a_turn_that_ends_during_recovery_waits_for_history,
 test:codex/tests.rs::a_late_reply_during_recovery_leaves_the_turn_to_history,
 test:runtime/tests.rs::a_changed_wait_is_told_without_a_queue_change,

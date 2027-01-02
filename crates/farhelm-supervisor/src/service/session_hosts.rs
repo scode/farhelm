@@ -575,6 +575,8 @@ pub(super) struct DeleteRecords {
 pub(super) struct LaunchFiles {
     pub(super) records: Vec<PathBuf>,
     pub(super) highest: Option<i64>,
+    /// A profile can outlive its host record if unlinking it failed.
+    pub(super) has_profile_record: bool,
 }
 
 impl Supervisor {
@@ -1102,6 +1104,7 @@ impl Supervisor {
             }
             if let crate::launch::LaunchFileOf::Launch(generation) = owner {
                 files.highest = files.highest.max(Some(generation));
+                files.has_profile_record |= crate::launch::is_profile_record_name(&name);
             }
             if name.ends_with(".host") {
                 files.records.push(entry.path());

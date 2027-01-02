@@ -1,8 +1,8 @@
 +++
-summary = "Putting a terminal in a new host (and the rules an agent host shares with it): terminal kind committed first, the launch record drawn before the first stage, child environment (TERM, no TMUX), each tab its own host, Restart never reuses a host and settles earlier records."
-depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
+summary = "Putting a terminal in a new host (and the rules an agent host shares with it): terminal kind committed first, the launch record drawn before the first stage, child environment (TERM, no TMUX), each tab its own host, Restart and in-place Replace settle earlier records and start fresh hosts."
+depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
 implements = ["terminal-core","terminal-tabs","session-creation","sessions-lifecycle","sessions-restart","process-cleanup","harness-codex","harness-grok","environments-credentials","direct-agents","durability-and-upgrades"]
-implements_rules = ["R-MSEN9","R-9BG71","R-SBZ3E","R-K3WPG","R-W1MDY","R-48MNQ","R-1DHJ0","R-C34JG","R-1QVQG","R-ZKTPS","R-NEB0H"]
+implements_rules = ["R-MSEN9","R-9BG71","R-SBZ3E","R-K3WPG","R-W1MDY","R-48MNQ","R-1DHJ0","R-C34JG","R-1QVQG","R-ZKTPS","R-NEB0H","R-TNJT3","R-FEC0R","R-6BR2C","R-GF2WF","R-QQ90R"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/core/host_launch.rs"
@@ -13,6 +13,16 @@ reason = "module file beside its directory"
 path = "crates/farhelm-supervisor/src/service/core/relaunch.rs"
 tag = "move"
 reason = "Restart from recording the launch through the reply, to service/core/host_launch/"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/core/replace.rs"
+tag = "move"
+reason = "in-place Replace shares Restart's stop, launch and recovery, to service/core/host_launch/"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/core/replace_start.rs"
+tag = "move"
+reason = "starting the new agent during in-place Replace, to service/core/host_launch/"
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/core/host_restart.rs"
@@ -67,8 +77,9 @@ rely on when a session's agent or one of its tabs is put in a new terminal host:
 starts, the launch record every host start leaves, the child's environment, what a tab host is, and what Restart does
 with hosts. The code is `crates/farhelm-supervisor/src/service/core/host_launch.rs`,
 `crates/farhelm-supervisor/src/service/core/host_restart.rs`, `crates/farhelm-supervisor/src/service/core/relaunch.rs`
-and `crates/farhelm-supervisor/src/service/core/host_tabs.rs`. How Restart's steps are ordered, how a failed or retried
-create is unwound, and how the next start converges after a crash are in this module's INTERNALS.
+and `crates/farhelm-supervisor/src/service/core/host_tabs.rs`. For how an in-place Replace differs from Restart see
+`crates/farhelm-supervisor/src/service/core/replace.rs` and R-FWBYQ. How Restart's steps are ordered, how a failed or
+retried create is unwound, and how the next start converges after a crash are in this module's INTERNALS.
 
 ## Summary
 
@@ -148,13 +159,19 @@ create is unwound, and how the next start converges after a crash are in this mo
 
 **Restart and hosts**
 
-- R-VYRDE: A Restart of an agent in a host, or of a host row whose session holds no terminal, never reuses the host: it
-  starts a new one.
-- R-RZ3CE: After checking consent and before stopping anything, Restart settles agent records of both kinds newer than
-  its held terminal (a chat settles all but its runtime's host). Without a held host settle all, even the current
-  launch. Sweep settled chat scopes before ending those hosts and retiring their records (limits in detail). A start
-  that cannot be settled, or another agent's host that answers at the row's generation or later, refuses Restart with
-  nothing stopped (how in detail).
+- R-FWBYQ: An in-place Replace (unused by the product) stops the agent as Restart does and starts another with its own
+  agent ID. It carries over only undelivered messages between directly integrated agents. The session and its tabs stay.
+  Recording a missing real path also joins any containing checkouts. Keep directory admission through launch or undo in
+  that case (detail). A running agent found in another launch needs unconditional stop consent if its work can't be
+  checked.
+- R-VYRDE: A Restart or in-place Replace of an agent in a host, or of a host row whose session holds no terminal, never
+  reuses the host: it starts a new one.
+- R-RZ3CE: After checking consent and before stopping anything, Restart or an in-place Replace settles agent records of
+  both kinds newer than its held terminal (a chat settles all but its runtime's host). Without a held host settle all,
+  even the current launch. For a terminal, an in-place Replace also checks records at and below the held launch, sweeps
+  every settled terminal scope and keeps the records through the sweep (detail). Sweep settled chat scopes before ending
+  those hosts and retiring their records (limits in detail). A start that cannot be settled, or another agent's host
+  that answers at the row's generation or later, refuses either operation with nothing stopped (how in detail).
 - R-BB0YW: Beyond R-2AHS7, Restart repeats the consent check right before the stop, after that settle (recovered chats
   without a live runtime check once before conversation verification, detail). Work found at the check without consent
   prevents Restart. For Codex (Farhelm), also recheck the target and goal before closing input and again after stopping
@@ -165,7 +182,8 @@ create is unwound, and how the next start converges after a crash are in this mo
   supervisor ran, or with no old runtime, restarts with an empty terminal. A directly integrated agent's transcript can
   also come, after an unconfirmed launch no runtime caught up with, from that agent's newest recorded host still running
   (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). Its prompt record, undelivered list and the ID
-  of any interrupted preferred load survive the loss of its host while the supervisor still holds them.
+  of any interrupted preferred load survive the loss of its host while the supervisor still holds them. An in-place
+  Replace carries only the terminal size or, between directly integrated agents, only the undelivered list.
 - R-J75PP: A viewer of the old host is detached before the relaunch ("session restarted"; a Restart refused before then
   keeps it attached) and reattaches to the new host's stream (grid, or a directly integrated agent's direct-agent
   stream); nothing streams from the old host afterwards.
@@ -177,7 +195,7 @@ create is unwound, and how the next start converges after a crash are in this mo
   process-tree sweep fails or, for a failed terminal start only, if the host or launcher could not be confirmed ended,
   even when a sweep from the pinned child succeeded. Keep any replacement launch record with the obligation (a reboot
   may clear the record first, R-CKFZJ). A directly integrated agent's Restart cleans up less for a deleted row (accepted
-  gap in detail).
+  gap in detail). For an in-place Replace apply each host's own rule.
 
 **Accepted gaps**
 
@@ -185,7 +203,8 @@ create is unwound, and how the next start converges after a crash are in this mo
   stays running until Delete, or until a later restart is confirmed and a supervisor starts.
 - R-NKQG2: After a terminal agent's Restart that failed ambiguously in a running supervisor, the next Restart from it
   starts empty while the old host, with the history, runs on until superseded or deleted; a directly integrated agent's
-  next Restart reads the old host first, unless a runtime caught up with the new one
+  next Restart reads the old host first only for the same agent and only until a runtime catches up with the new one.
+  Never read the previous agent's host after an ambiguous in-place Replace
   (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
 
 ## Rules
@@ -532,16 +551,63 @@ test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::a_second_lease_takes_over_
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_takeover_displaces_a_host_agents_grid_attachment,
 review
 
+### R-FWBYQ: An in-place Replace
+
+An in-place Replace stops a session's agent and starts another in its place. The session keeps its ID, folder, tabs,
+attachments, credential and notifications. Follow Restart's rules for the folder, checkout and environment, the order of
+the steps and which failure restores the previous launch (R-6T2HM). Settle earlier launches under R-RZ3CE. In addition
+to Restart's consent check, check any running agent found in another launch. If its work can't be checked, require
+consent to stop it whatever its state.
+
+The old conversation needn't be resumable. It needn't be readable either, except when the supervisor has to read a chat
+from a recorded host (R-BQ832). The new agent can be of another kind and type. Require the launch and agent the user
+saw, and the failed run if one was shown (R-9BG71).
+
+For a session without a recorded real path, keep directory admission until the launch or its undo is settled. Record the
+folder's real path and join every managed checkout containing it (R-QQ90R) in the launch transaction. Undo removes the
+path and only the memberships added then.
+
+Refuse where two terminals claim one launch or an agent's record names a socket held by a tab or another session.
+Neither contact nor end a tab. A tab's own problems don't block replacement.
+
+The new agent gets its own ID and nothing of the previous agent except undelivered messages when both are directly
+integrated (R-BQ832). The transaction that records the launch also stores a notification naming the previous
+conversation if its ID is known. Restoring the previous launch withdraws it and every other notification of the failed
+launch before any client sees them (R-2Q321).
+
+No product request uses this operation yet (R-FHFW5).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::replace_keeps_the_session_and_its_running_tab,
+test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::replace_refuses_a_second_terminal_at_the_held_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::replacement_matches_create_in_every_session_column,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_waits_for_a_late_report_before_naming_the_old_conversation,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_prompts.rs::a_failed_named_open_keeps_the_replacement_and_the_old_conversation_notice,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_joins_the_checkout_behind_an_old_alias,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_requires_consent_for_other_launches,
+test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::replacing_twice_then_restarting_resumes_only_the_last_agent,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_checks_the_checkout_before_stopping,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_checks_the_failed_run_at_every_consent_level,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_refuses_an_old_request_after_restart_undo,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_prompts.rs::a_clear_names_the_last_conversation_but_undo_restores_the_saved_one,
+test:crates/farhelm-supervisor/src/service/notifications.rs::replacement_names_the_old_agents_conversation_without_promising_resume,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_keeps_only_undelivered_prompts, review
+
 ### R-VYRDE: Restart never reuses a host
 
 Why: a host runs one child for its whole life. The same holds for an agent host: a directly integrated agent's Restart
-starts a new agent host (R-BQ832).
+or in-place Replace starts a new agent host (R-BQ832).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_terminals.rs::restart_of_a_host_agent_stops_its_tree_before_a_new_host_starts,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_terminal_less_host_row_restarts_in_a_new_host
 
 ### R-RZ3CE: Restart settles newer starts first
+
+An in-place Replace follows the old agent's Restart with these differences. For a terminal, check even records at or
+before the held launch. Refuse a damaged record or one naming a socket another session or a tab holds (R-FWBYQ). Check a
+competing record at the held launch too. Sweep the scopes of settled terminal launches as well as chat launches. Keep
+every settled launch's record until its sweep is confirmed, even when its host is gone.
 
 Under the session's lifecycle claim, once the consent a working agent needs has been checked (so a refusal touches
 nothing) and before anything is stopped, a terminal Restart settles the session's agent launch records after the
@@ -621,6 +687,7 @@ Accepted gap: Restart stops the host without checking it again after verificatio
 accept client input during verification, Farhelm accepts this risk and skips a second journal read before sweeping.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_rechecks_the_inspected_goal_after_settlement,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_asks_again_for_consent_after_settling_earlier_starts,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_rechecks_background_work_at_close,
@@ -644,6 +711,9 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_
 review
 
 ### R-KTME5: Only a running runtime gives a terminal seed
+
+An in-place Replace carries the terminal size without a seed. Between directly integrated agents it carries only the
+undelivered list with its warnings (R-BQ832).
 
 Beyond R-8Y3CF (a terminal that is gone starts the new one empty): a session whose host ended while the supervisor ran
 (its runtime has ended) restarts with an empty terminal, as after a supervisor restart, where a host that is gone has no
@@ -701,6 +771,9 @@ review
 
 ### R-9A5TQ: A Restart that loses its row
 
+After an in-place Replace treat each host as its own kind's Restart does. A directly integrated old agent's host may
+stay running. Its agent was already stopped. Drop the old session entry unless a newer one has taken its place.
+
 Record the session ID and replacement generation in `supervisor.db` for the startup retry (R-TTSY5). Keep any
 replacement launch record with the obligation. The record can go once the host is confirmed ended and the tree was
 swept, or when startup clears one whose name carries another boot (R-CKFZJ), before the retry, which then only sweeps.
@@ -723,6 +796,7 @@ still zero. A Restart opens a new generation before it starts anything. So no kn
 replacement can start.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_that_loses_to_delete_ends_both_hosts,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_failures.rs::replacement_does_not_publish_a_deleted_session,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_restart_that_loses_its_row_at_confirmation_ends_the_new_host,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_reboot_leaves_only_the_scope_to_retry_after_a_failed_restart,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_failed_replacement_keeps_scope_cleanup_when_its_row_is_deleted,
@@ -736,6 +810,8 @@ Its launch record names nothing, so the crash fallback (R-HQJ57) does not apply.
 enforced_by: review
 
 ### R-NKQG2: An ambiguous failure in a running supervisor
+
+After an ambiguous in-place Replace the old host belongs to another agent. Never read it.
 
 An ambiguous failure is one where the replacement host's end, scope or process-tree cleanup could not be confirmed
 (R-ZWW0Y). The session then holds no terminal. A directly integrated agent's session holds no runtime then, or one on

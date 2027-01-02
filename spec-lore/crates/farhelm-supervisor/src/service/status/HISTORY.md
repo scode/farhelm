@@ -2,6 +2,12 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## The previous agent's conversation
+
+- 2027-01-01 (R-09ZDC, R-DDMCR, R-2Q321) A replaced agent's last conversation belongs in a notification. Showing it as
+  the new agent's unsaved conversation would suggest resuming it. Even an unrelated reload could show the notification
+  before undo or hide a warning undo restored, so a reload has to respect the published launch.
+
 ## Manual compaction
 
 - 2026-12-31 (R-R1Z4Y) A manual summary is work even when the agent never opens a turn. Date the command result

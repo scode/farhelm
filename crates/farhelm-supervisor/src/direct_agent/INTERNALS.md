@@ -43,23 +43,26 @@ reclaim do with agent hosts.
 **The lifecycle side**
 
 - R-1PMHJ: Only the state-directory owner contacts or adopts an `agent_host` run (using the confirmed socket, a launch
-  record under R-HQJ57 when the launch is unconfirmed or a later one is recorded, or the host a refused Restart read
-  under R-BQ832) without repeating input. Confirm a recorded socket only for a tag matching the launch and current
-  agent. Permanent refusal cannot establish liveness for Stop, Restart, or ended-agent Delete (detail).
+  record under R-HQJ57 when the launch is unconfirmed or a later one is recorded, or the host a refused Restart or
+  in-place Replace read under R-BQ832) without repeating input. Confirm a recorded socket only for a tag matching the
+  launch and current agent. Permanent refusal cannot establish liveness for Stop, Restart, or ended-agent Delete
+  (detail).
 - R-BQ832: Restart (and Restart with) refuses unsafe runs. A Codex resume requires verified capture and a matching goal
   decision. An unnamed Restart refuses an unconfirmed Codex or Claude root or a mismatch with the conversation whose
   transcript it would carry, even for a clear no accepted checkpoint holds. It also refuses a mismatch with the last
-  conversation seen before the host went, even across attempts that have yet to open one, except for a clear lost with
-  that host. Only ACP can keep the matching pair when a clear finishes later. Refuse a Codex or Claude Restart whose
-  capture changed (R-BPTZ2). Restart settles all other recorded agent launches of either kind (and current launch when
-  no runtime). Refuse before stopping anything if another agent's host answers at the row's generation or later. Read
-  only the current agent's history and work. Without consent, refuse and reconnect if that reading shows work. Include
-  each settled terminal launch's scope in the sweep even if its host is gone. End any such host only after a confirmed
-  sweep. Restart re-checks consent and state as the old runtime closes (including confirmed background work while
-  Waiting), sweeps pinned trees, starts a fresh host carrying the prompt record and undelivered list, transcript (after
-  an unconfirmed launch no runtime caught up with, from that agent's newest settled host), evidence of an interrupted
-  preferred load (R-A6JEC), conversation and (on plain Restart) any persisted model/effort overrides, and ends the old
-  host while keeping shell tabs (Restart with clears the overrides, refusal and unwind matrix in detail).
+  conversation seen before the host went, even across starts of the same agent that have yet to open one, except for a
+  clear lost with that host. Only ACP can keep the matching pair when a clear finishes later. Refuse a Codex or Claude
+  Restart whose capture changed (R-BPTZ2). Restart settles all other recorded agent launches of either kind (and current
+  launch when no runtime). Refuse before stopping anything if another agent's host answers at the row's generation or
+  later. Read only the current agent's history and work. Without consent, refuse and reconnect if that reading shows
+  work. Include each settled terminal launch's scope in the sweep even if its host is gone. End any such host only after
+  a confirmed sweep. Restart re-checks consent and state as the old runtime closes (including confirmed background work
+  while Waiting), sweeps pinned trees, starts a fresh host carrying the prompt record and undelivered list, transcript
+  (after an unconfirmed launch no runtime caught up with, from that agent's newest settled host), evidence of an
+  interrupted preferred load (R-A6JEC), conversation and (on plain Restart) any persisted model/effort overrides, and
+  ends the old host while keeping shell tabs (Restart with clears the overrides, refusal and unwind matrix in detail).
+  An in-place Replace between directly integrated agents carries only the undelivered list with its warnings (detail,
+  R-6T2HM).
 - R-BYFGV: Stop blocks new input except queue-only stops (R-HCKBW) atomically with its liveness and work check. Release
   the block on refusal or failure before the reap completes. Once reaped, keep it until the exit is observed. Stop
   sweeps the pinned child tree and keeps the runtime and host open for the final transcript. Delete preflights all
@@ -134,9 +137,11 @@ review
 Every agent host is started with an initial checkpoint, so a fresh start and a re-adoption take the same path, and a
 host with no checkpoint is one this supervisor did not start. The host's tag must name this session's current agent
 (R-6F34G) at the row's launch generation or an earlier one. After a Restart that failed definitively, the row keeps the
-generation it claimed while its address names the previous host (R-BQ832), as terminal rows adopt such a host. When that
-undo could not be saved, the row has no address, and the running supervisor's runtime reads the previous host all the
-same (R-BQ832). The runtime does not rely on the host answering two `Info`s around a `Read`.
+generation it claimed while its address names the previous host (R-BQ832), as terminal rows adopt such a host. Undoing
+an in-place Replace takes the generation after that. When a Restart's undo could not be saved, the row has no address
+and the running supervisor's runtime reads the previous host all the same (R-BQ832). After an in-place Replace whose
+undo could not be saved, nothing reads the previous agent's host. The runtime does not rely on the host answering two
+`Info`s around a `Read`.
 
 Before the `Read`, the runtime pins the host's child: it reads the child's process between two `Info`s that both say the
 child runs, and holds that identity as the root Stop, Restart and Delete sweep from
@@ -281,7 +286,9 @@ the row to the first one still present only if verified as the current agent's a
 (R-HQJ57). The socket the record names passes the socket folder check (R-9K9QQ), and its host's tag must name the
 session, current agent and that launch generation before the socket is confirmed in the row and a runtime adopts the
 host. The adopted runtime resumes from the host's checkpoint (R-650Q4), so it retries only input the host never
-accepted. A Restart refused because it found the agent working adopts that host the same way (R-BQ832).
+accepted. A Restart or in-place Replace refused because it found the agent working adopts that host the same way
+(R-BQ832). An in-place Replace that read an idle chat also reconnects it if another launch makes the consent
+insufficient.
 
 While the launch directory cannot be listed in full, reload asks a confirmed row's socket once, under the same folder,
 tag and checkpoint checks, and starts a runtime only if the host reports its agent still running (R-6EKEX). Once the
@@ -309,6 +316,7 @@ than letting the exit satisfy its ended-agent guard (R-JGQCF).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::launch_directory_recovery_keeps_a_live_chat_and_finds_a_later_one,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_replace_reconnects_the_idle_chat_it_read,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unlisted_chat_at_the_saved_address_must_be_the_same_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_chat_of_another_agent_blocks_restart_but_not_confirmed_delete,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_cannot_adopt_another_agent_at_its_own_generation,
@@ -335,10 +343,11 @@ that work both when deciding and under the input lock at close. A wait alone or 
 require that consent. A fresh host inherits neither outstanding decisions nor live worker state from its predecessor.
 Those survive adoption of the same host (R-AE47K).
 
-Apply R-KA324 to every Codex resume, including a named Restart with. Check the current durable capture, other possible
-owners and a fresh app server's metadata before stopping the agent. Require the decision for the same thread, launches
-and goal state, including explicit consent on the owning helm for an active or unknown goal. An unchecked thread cannot
-qualify even with consent. Repeat the checks before resuming. A failed check never substitutes a fresh start.
+Apply R-KA324 to every Codex resume, including a named Restart with or a named in-place Replace. Check the current
+durable capture, other possible owners and a fresh app server's metadata before stopping the agent. Require the decision
+for the same thread, launches and goal state, including explicit consent on the owning helm for an active or unknown
+goal. An unchecked thread cannot qualify even with consent. Repeat the checks before resuming. A failed check never
+substitutes a fresh start.
 
 A pending Codex clear alone leaves Restart available on the old root. Keep a copy of prompts held for the result as
 undelivered if Restart closes the runtime while they still wait. Once the candidate passes validation the old ID cannot
@@ -372,16 +381,16 @@ nothing captured, the refusal names the unsaved ID when the capture would record
 last conversation Farhelm saw. The supervisor forgets that unsaved ID when it restarts. After that, Restart goes ahead
 from the captured one. A runtime still connecting, reconnecting or done retrying gives its own refusal instead.
 
-Keep that observation across attempts to start a replacement. Use it when an ambiguous failure leaves no runtime
+Keep that observation across attempts to restart the same agent. Use it when an ambiguous failure leaves no runtime
 (R-NKQG2). If the new run has yet to open a conversation or failed before opening one, use it while the runtime is
 connected and once its host is gone. A connecting, reconnecting, closed or permanently refused runtime doesn't use it. A
 run known to continue no conversation keeps its own refusal for that same launch and shows no unsaved ID in the listing
 (R-A6JEC, R-09ZDC). An unnamed Restart with a different launch still checks the previous observation against the kept
 capture. The ID a named Restart with asked for is no evidence that it opened (R-C7SQB). A report from the new run
 supersedes the old observation even if it matches the capture. Losing a later clear with its host does not bring the
-previous run's observation back. The previous observation can only explain or refuse an unnamed Restart (R-09ZDC). It
-never supplies a capture, chooses a conversation or transcript, restores a launch (R-C0AHZ) or changes a marked
-Replace's checks (R-M429Y).
+previous run's observation back. The previous observation can only explain or refuse an unnamed Restart (R-09ZDC) or
+name the old conversation in an in-place Replace's notification. It never supplies a capture, chooses a conversation or
+transcript, restores a launch (R-C0AHZ) or changes a marked Replace's checks (R-M429Y).
 
 A runtime whose agent named a cleared conversation that no checkpoint the host accepted holds yet when its host went
 carries no transcript and no conversation: nothing will save that switch, so the clear ended with the host
@@ -420,7 +429,11 @@ Restart settles a copy of the record and list as at the end of a run (`CONTRACT.
 holds counts as undelivered. The new run starts with an empty queue and continues the record's ID and acceptance count.
 If Restart fails, the old run still has its original queue and record. When a failed start leaves no runtime or one that
 never adopted the replacement, keep the previous prompt record and list as a fallback if no host supplies them. Never
-send those prompts to the replacement. Replace and Delete discard both the record and the list with the session.
+send those prompts to the replacement. Delete and a Replace that creates another session discard both the record and the
+list with the session.
+
+An in-place Replace reads the newest host where Restart would. When the new agent too is directly integrated, carry only
+the undelivered list with its warnings. Start a new record. Never send those prompts automatically.
 
 Before the old agent is stopped, settle the session's terminal launches too (R-RZ3CE). Fence each start, accept only a
 gone host or the recorded agent launch, and pin its running child over the verified connection. Sweep the launch's scope
@@ -534,29 +547,34 @@ may outlive that host. When the new host answered as this session's but ended be
 also looks for the session's marked processes and the cleanup stays unconfirmed (R-TMNM3, R-KQHJK), so the replacement
 is kept as launching. A new host already gone at the first look counts as no host left. Only a definitive failure, no
 new host left and the sweep confirmed (`crates/farhelm-supervisor/src/service/core/CONTRACT.md`, R-C0AHZ), restores the
-previous run, whose host goes back with a fresh runtime under the claimed generation, which the store keeps, so its
-transcript stays viewable and its writes land; that runtime, and a later supervisor's, adopts the host although its tag
-names the earlier generation (R-KMFRF). When Restart carried the host of a launch later than the row's, undo leaves the
-row launching with no address so a later supervisor's Restart still reads that host
-(`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, R-6EKEX). After an inconclusive failure the
-session stays on the new generation as launching, read through the new host when that host could not be ended, fenced or
-read (it is left running), and with no runtime when only the sweep could not be confirmed; the Restart's error names
-what could not be confirmed. If the failure is definitive but the store refuses to restore the previous run, the session
-stays on the claimed generation as launching, with the fresh runtime on the previous host all the same if the session
-had one, and the Restart's error says the undo was not saved. After a Restart with, the row keeps the replacement
-launch, so what the previous run says of its own does not count for it, in that runtime or any later one reopened on
-that host: its model and effort choices are not saved (`crates/farhelm-supervisor/src/store/CONTRACT.md`, R-ZRWZT), and
-its agent being unable to continue a conversation does not withdraw Restart (R-A6JEC). A supervisor that starts later
-has no address to follow and starts no runtime (`crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md`,
-R-HQJ57): the session then cannot be opened or stopped (it lists as unknown, or as exited if it was stopped before), and
-the next Restart settles and reads the previous host as above. A failed Restart records no pending cleanup while the
-session exists; its launch record stays for the next Restart or Delete (R-SQ6T4). The separator and the choice between
-resume and load are R-TK73X's.
+previous run, whose host goes back with a fresh runtime under the claimed generation (after an in-place Replace, the one
+after it, subject to R-6T2HM), so its transcript stays viewable and its writes land; that runtime, and a later
+supervisor's, adopts the host although its tag names the earlier generation (R-KMFRF). When Restart carried the host of
+a launch later than the row's, undo leaves the row launching with no address so a later supervisor's Restart still reads
+that host (`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, R-6EKEX). After an inconclusive
+failure the session stays on the new generation as launching, read through the new host when that host could not be
+ended, fenced or read (it is left running), and with no runtime when only the sweep could not be confirmed; the
+Restart's error names what could not be confirmed. If the failure is definitive but the store refuses to restore the
+previous run, the session stays on the claimed generation as launching, with the fresh runtime on the previous host all
+the same if the session had one, and the Restart's error says the undo was not saved. After a Restart with, the row
+keeps the replacement launch, so what the previous run says of its own does not count for it, in that runtime or any
+later one reopened on that host: its model and effort choices are not saved
+(`crates/farhelm-supervisor/src/store/CONTRACT.md`, R-ZRWZT), and its agent being unable to continue a conversation does
+not withdraw Restart (R-A6JEC). A supervisor that starts later has no address to follow and starts no runtime
+(`crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md`, R-HQJ57): the session then cannot be opened or
+stopped (it lists as unknown, or as exited if it was stopped before), and the next Restart settles and reads the
+previous host as above. A failed Restart records no pending cleanup while the session exists; its launch record stays
+for the next Restart or Delete (R-SQ6T4). The separator and the choice between resume and load are R-TK73X's.
 
 A refusal before the old runtime closes leaves its viewers attached (R-J75PP). Drop all the settled connections before
 adopting the working host (R-K6QFQ).
 
 enforced_by: test:runtime/tests.rs::a_host_read_keeps_an_interrupted_load_even_after_exit,
+test:runtime/tests.rs::a_replacement_keeps_only_undelivered_prompts,
+test:runtime/tests.rs::a_replacement_warns_when_settling_drops_older_prompts,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_prompts.rs::a_replacement_chat_keeps_only_undelivered_prompts,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_prompts.rs::a_terminal_replacing_a_chat_drops_undelivered_prompts,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_prompts.rs::a_chat_replacement_without_a_host_keeps_undelivered_prompts,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_carries_only_its_own_agents_history,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::chat_restart_checks_all_terminal_hosts_before_retiring_any,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::chat_restart_retires_earlier_terminals_and_spares_tabs,
@@ -736,9 +754,10 @@ connecting, until that core has processed the host's output through the end the 
 (`crates/agent-host/CONTRACT.md`, R-BEYC2): the stored checkpoint's conversation can be one a clear already left, so it
 is never reported, committed or served until then. Meanwhile a reconnecting runtime keeps reporting what the core it
 served before last held. When the host goes before the restored core has caught up, the last conversation it read is
-kept only for a marked Replace's check (`crates/farhelm-proto/CONTRACT.md`, R-M429Y) and to refuse an unnamed Restart
-and name the conversation to the user (R-BQ832, R-05KGH). It is never committed or resumed unasked on that evidence.
-What a published core last reported is still committed after its host goes.
+kept only for a marked Replace's check (`crates/farhelm-proto/CONTRACT.md`, R-M429Y), to refuse an unnamed Restart and
+name the conversation to the user (R-BQ832, R-05KGH), or to name it in an in-place Replace's notification. It is never
+committed or resumed unasked on that evidence. What a published core last reported is still committed after its host
+goes.
 
 The exception to keeping a catching-up core private is one whose output has to wait for room while it catches up
 (`CONTRACT.md`, R-PS4ZX): only a published runtime writes the messages it waits on, so it is published where it stopped.

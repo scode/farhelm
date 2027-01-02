@@ -1,6 +1,6 @@
-//! Session notifications: telling the user, on the session itself, that
-//! Farhelm has lost track of that session's agent conversation, or that
-//! cleaning up after it went wrong.
+//! Session notifications tell the user when Farhelm lost track of the
+//! conversation or couldn't finish cleanup. When Replace changes the
+//! session's agent they also keep the previous conversation's ID.
 //!
 //! `CONTRACT/notifications-notices.md` has the product contract and
 //! `service/status/CONTRACT.md` the storage and transport. In short: a
@@ -38,7 +38,8 @@
 //! - [`NotificationKind::CustomPinCorrected`]: the same correction for a custom-agent report.
 //! - [`NotificationKind::ConversationDropped`]: Restart, when it runs Claude's start
 //!   command and clears the previous conversation's capture; withdrawn if a failure
-//!   puts the capture back (R-NEB0H).
+//!   puts the capture back (R-NEB0H). An in-place Replace uses the same kind
+//!   for any known conversation, recorded and undone with the launch itself.
 //! - [`NotificationKind::PodmanStopFailed`]: Stop, Restart, tab close and
 //!   failed Delete when Podman cannot confirm that a container stopped.
 //!   Destroying the environment leaves nobody to read it (R-1E79V).
@@ -104,10 +105,8 @@ pub(crate) enum NotificationKind {
     AntigravityPinCorrected,
     /// A custom agent's ancestor replaced the conversation first reported by its child.
     CustomPinCorrected,
-    /// Restart ran Claude's start command, so the session gave up the
-    /// conversation it was in. Stays unresolved: the new run's conversation
-    /// doesn't bring the old one back, and this text is the only place the
-    /// user finds its ID.
+    /// Restart started Claude fresh or Replace gave up the old agent's
+    /// conversation. Keep its ID available even after a new capture.
     ConversationDropped,
     /// Podman could not confirm that a container stopped while Farhelm was
     /// ending the agent or a tab (R-1E79V). Resuming a conversation does not
@@ -211,6 +210,32 @@ pub(crate) const ANTIGRAVITY_PIN_CORRECTED_TEXT: &str = "Farhelm had been follow
 pub(crate) const CUSTOM_PIN_CORRECTED_TEXT: &str = "Farhelm had been following a conversation \
     reported by another process in this session. A Restart before now could have resumed that \
     conversation. Farhelm now follows the conversation reported by one of that process's ancestors.";
+
+/// Leave the previous conversation's ID even when the new agent was asked to
+/// open it. At the time of the claim we can't know whether that will work.
+///
+/// Pass the old launch and its stored capture, or a chat's last observed ID
+/// when that supersedes the capture. An ID doesn't necessarily open anything
+/// in Farhelm (Pi needs a file and a Codex chat needs a session owning the
+/// thread), so the notice makes no claim about how to resume.
+pub(crate) fn replacement_notice(
+    launch: &SessionLaunch,
+    conversation: Option<&str>,
+) -> Option<crate::store::ReplacementNotice> {
+    let conversation_id =
+        crate::agent_kind::replaced_conversation_id(launch.agent_kind(), conversation?)?;
+    let agent = launch
+        .custom_agent()
+        .or_else(|| launch.integration_display_name())?;
+    Some(crate::store::ReplacementNotice {
+        kind: NotificationKind::ConversationDropped.as_str(),
+        text: format!(
+            "Farhelm replaced {agent} in this session. Its last known conversation ID was “{conversation_id}”."
+        ),
+        conversation_id,
+        recorded_at: crate::store::now_unix(),
+    })
+}
 
 /// The text of a [`NotificationKind::ConversationDropped`] notification:
 /// Restart of a session running `launch` did not resume `conversation`.
@@ -720,22 +745,49 @@ impl Supervisor {
     /// Replace the published entry's notification cell with what the store
     /// holds for session `id`, returning whether the cell changed.
     ///
-    /// Called after a recording or resolution, and once for every entry the supervisor
-    /// publishes from a stored row or a create, since a create's own spawn
-    /// may have recorded before the entry existed. An entry that is not
-    /// published, or a store that cannot be read, leaves things as they are.
+    /// Reload after recording or resolving a notice and on publication from
+    /// a stored row or Create. Spawn can record before an entry exists.
+    /// Reload again when an in-place Replace publishes its outcome, including
+    /// an undo. An absent entry or unreadable store leaves the cell alone.
     pub(crate) async fn reload_notification_cell(&self, id: &str) -> bool {
+        self.read_notifications(id)
+            .await
+            .is_some_and(NotificationReload::publish)
+    }
+
+    /// Take the published launch number *before* reading. An undo between
+    /// reading and publishing advances the number past the failed launch,
+    /// which would make its withdrawn notifications look like history.
+    async fn read_notifications(&self, id: &str) -> Option<NotificationReload> {
+        let entry = self.sessions.lock().await.get(id).cloned()?;
         let stored = match self.store.session_notification_records(id).await {
             Ok(stored) => stored,
             Err(error) => {
                 warn!(session = %id, error = %format!("{error:#}"),
                     "could not read a session's notifications");
-                return false;
+                return None;
             }
         };
-        let Some(entry) = self.sessions.lock().await.get(id).cloned() else {
+        Some(NotificationReload { entry, stored })
+    }
+}
+
+/// Keep each snapshot with the entry published before the read. Rename can
+/// publish a different entry meanwhile, sharing the cell that still needs
+/// this update. The entry's generation stays fixed across both operations.
+struct NotificationReload {
+    entry: std::sync::Arc<SessionEntry>,
+    stored: Vec<StoredSessionNotification>,
+}
+
+impl NotificationReload {
+    /// Leave the whole list alone if a later launch contributed a row.
+    /// Filtering just that row could lose the oldest notice it pushed out.
+    fn publish(self) -> bool {
+        let Self { entry, stored } = self;
+        if stored.iter().any(|n| n.generation > entry.generation) {
             return false;
-        };
+        }
         let mut cell = entry
             .session
             .notifications
@@ -770,9 +822,9 @@ pub(crate) fn notification_wire(
 /// one that read first may publish last. Recording or reopening raises the
 /// newest sequence; with that sequence fixed, resolution only increases the
 /// resolved count. That second ordering prevents an older unresolved snapshot
-/// from undoing a resolution when neither reload added an entry. Withdrawing a
-/// dropped-conversation notification lowers the sequence, but only for a row
-/// that no published copy has loaded (R-2Q321).
+/// from undoing a resolution when neither reload added an entry. Undo can
+/// lower the sequence, but only by withdrawing rows that no client has
+/// seen ([`NotificationReload::publish`], R-2Q321).
 fn newer_or_equal(
     stored: &[StoredSessionNotification],
     current: &[StoredSessionNotification],
@@ -791,12 +843,227 @@ fn newer_or_equal(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::service::core::tests::{
+        StateDir, dummy_exe, entry_with, host_terminals::host_row, named_test_launch,
+    };
+    use crate::store::{LastOutcome, RelaunchDecision, Replacement, TerminalKind};
+    use std::sync::Arc;
+
+    /// A notice can be the only copy of an ID, even if it can't be opened
+    /// again. In particular a Codex runtime ID isn't the thread ID, and a
+    /// locator's evidence path is never part of the conversation ID.
+    #[farhelm_testtrace::test]
+    fn replacement_names_the_old_agents_conversation_without_promising_resume() {
+        use crate::agent_kind::{
+            LocatorVendor, SessionLocator, codex::CodexLocator, encode_locator,
+        };
+        use farhelm_proto::LaunchHarness;
+
+        let mut codex = CodexLocator::reported(
+            "runtime".into(),
+            Some(serde_json::json!("/transcript")),
+            Some(serde_json::json!("SessionStart")),
+        )
+        .unwrap();
+        let pending = codex.encode().unwrap();
+        codex.thread_id = Some("persistent".into());
+        let locator = |vendor| {
+            encode_locator(
+                vendor,
+                SessionLocator {
+                    version: 1,
+                    session_id: "known".into(),
+                    session_file: Some("/transcript".into()),
+                },
+            )
+            .unwrap()
+        };
+        let mut launch = named_test_launch();
+        assert!(replacement_notice(&launch, None).is_none());
+        for (harness, stored, expected) in [
+            (
+                LaunchHarness::Claude,
+                locator(LocatorVendor::Claude),
+                "known",
+            ),
+            (LaunchHarness::Omp, locator(LocatorVendor::Omp), "known"),
+            (LaunchHarness::Pi, locator(LocatorVendor::Pi), "known"),
+            (LaunchHarness::Codex, codex.encode().unwrap(), "persistent"),
+            (LaunchHarness::CodexDirect, "last-seen".into(), "last-seen"),
+        ] {
+            let SessionLaunch::Agent { selection, .. } = &mut launch else {
+                unreachable!()
+            };
+            selection.harness = harness;
+            let notice = replacement_notice(&launch, Some(&stored)).unwrap();
+            assert_eq!(notice.conversation_id, expected);
+            assert!(
+                notice
+                    .text
+                    .contains(launch.integration_display_name().unwrap())
+            );
+            assert!(notice.text.contains(expected));
+            assert!(notice.text.contains("replaced"));
+            assert!(!notice.text.contains("/transcript"));
+            assert!(!notice.text.contains("runtime"));
+            assert!(!notice.text.contains("Restart with"));
+            assert!(!notice.text.contains("Replace with"));
+        }
+        let SessionLaunch::Agent { selection, .. } = &mut launch else {
+            unreachable!()
+        };
+        selection.harness = LaunchHarness::Codex;
+        assert!(replacement_notice(&launch, Some(&pending)).is_none());
+    }
+
+    /// Keep a real row and a published entry without launching a process.
+    /// This lets the tests pause precisely between reading and publishing,
+    /// with no other publisher except the one each test chooses.
+    async fn notification_session(state: &StateDir) -> Arc<Supervisor> {
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        let mut entry = entry_with(None, LastOutcome::Running);
+        let mut row = host_row(&entry.info.id, &state.path().join("old.sock"));
+        row.launch = named_test_launch();
+        row.captured_conversation = Some("previous".into());
+        entry.info.title.clone_from(&row.title);
+        entry.info.launch.clone_from(&row.launch);
+        entry.info.agent_kind = row.launch.agent_kind();
+        entry.snapshot = crate::agent_kind::IntegrationSnapshot::of(&row.launch);
+        sup.store.insert_session(row, None).await.unwrap();
+        sup.sessions
+            .lock()
+            .await
+            .insert(entry.info.id.clone(), Arc::new(entry));
+        sup
+    }
+
+    /// Read what the helm could mark as seen, including the numbers it
+    /// would remember after this launch's notifications were withdrawn.
+    async fn listed_notifications(sup: &Supervisor) -> Vec<farhelm_proto::SessionNotification> {
+        let mut list = crate::service::listing::list_all(sup).await.unwrap();
+        assert_eq!(list.sessions.len(), 1);
+        list.sessions.pop().unwrap().notifications
+    }
+
+    /// Undo advances past the failed launch. Using the launch published at
+    /// the *end* of a reload would let that launch's warnings back in and
+    /// hide two older ones that undo just restored.
+    #[farhelm_testtrace::test]
+    async fn a_reload_paused_across_undo_keeps_all_ten_earlier_notifications() {
+        let state = StateDir::new();
+        let sup = notification_session(&state).await;
+        let id = "s1";
+        for number in 1..=10 {
+            assert!(
+                sup.store
+                    .record_session_notification(
+                        id,
+                        0,
+                        &format!("earlier-{number}"),
+                        "earlier",
+                        number,
+                        false,
+                    )
+                    .await
+                    .unwrap()
+            );
+        }
+        assert!(sup.reload_notification_cell(id).await);
+        let earlier = listed_notifications(&sup).await;
+        assert_eq!(earlier.len(), 10);
+
+        let old = sup.store.session(id).await.unwrap().unwrap();
+        let replacement = Replacement {
+            expected_generation: old.generation,
+            expected_agent_instance: old.agent_instance,
+            title: None,
+            canonical_cwd: old.cwd,
+            launch: named_test_launch(),
+            kind: TerminalKind::Host,
+            setup_persistent_hooks_on_create: false,
+            notification: replacement_notice(&old.launch, old.captured_conversation.as_deref()),
+        };
+        let RelaunchDecision::Claimed(claim) = sup
+            .store
+            .begin_replacement(id, replacement, false, None)
+            .await
+            .unwrap()
+        else {
+            panic!("expected to claim a replacement")
+        };
+        assert!(
+            sup.store
+                .record_session_notification(id, claim.generation, "another", "another", 12, false)
+                .await
+                .unwrap()
+        );
+        let paused = sup.read_notifications(id).await.unwrap();
+        assert_eq!(paused.stored.len(), 10);
+        assert_eq!(paused.stored[0].notification.text, "another");
+        assert_eq!(
+            paused.stored[1]
+                .notification
+                .dropped_conversation_id
+                .as_deref(),
+            Some("previous")
+        );
+        assert!(!sup.reload_notification_cell(id).await);
+        assert_eq!(listed_notifications(&sup).await, earlier);
+
+        let generation = sup
+            .store
+            .abort_relaunch_generation(id, claim.generation, &claim.prior)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(generation > claim.generation);
+        // Model publication after undo. The entry changes but the session's
+        // notification cell is shared with the one the paused reload holds.
+        let mut restored = entry_with(None, LastOutcome::Running);
+        restored.generation = generation;
+        restored.session = paused.entry.session.clone();
+        sup.sessions
+            .lock()
+            .await
+            .insert(id.into(), Arc::new(restored));
+        sup.reload_notification_cell(id).await;
+        assert_eq!(sup.store.session_notifications(id).await.unwrap(), earlier);
+        assert!(!paused.publish());
+        assert_eq!(listed_notifications(&sup).await, earlier);
+    }
+
+    /// A rename publishes a new entry without changing the launch. Dropping
+    /// a read just because the entry changed could hide the warning forever.
+    #[farhelm_testtrace::test]
+    async fn a_reload_paused_across_rename_still_shows_the_warning() {
+        let state = StateDir::new();
+        let sup = notification_session(&state).await;
+        let id = "s1";
+        assert!(
+            sup.store
+                .record_session_notification(id, 0, "warning", "new", 1, false)
+                .await
+                .unwrap()
+        );
+        let paused = sup.read_notifications(id).await.unwrap();
+        assert_eq!(paused.stored[0].notification.text, "new");
+        let permit = Arc::clone(&sup.admission).acquire_owned().await.unwrap();
+        let (renamed, _) = sup.rename_session(id, "renamed".into(), None, permit).await;
+        let renamed = renamed.unwrap();
+        assert!(!Arc::ptr_eq(&paused.entry, &renamed));
+        assert_eq!(renamed.generation, paused.entry.generation);
+        assert!(listed_notifications(&sup).await.is_empty());
+        assert!(paused.publish());
+        assert_eq!(listed_notifications(&sup).await[0].text, "new");
+    }
 
     /// All three sessions run Codex. Only an agent launch can name a
     /// conversation, and an older session needs the launcher to start over.
     #[farhelm_testtrace::test]
     fn resume_withdrawal_advice_depends_on_the_launch() {
-        use crate::service::core::tests::{declared_command, named_test_launch};
+        use crate::service::core::tests::declared_command;
         let mut agent = named_test_launch();
         let SessionLaunch::Agent { selection, .. } = &mut agent else {
             unreachable!()

@@ -192,7 +192,8 @@
 //!   for launch arguments that distinguish harnesses sharing the generic
 //!   kind (OpenCode's `--standalone`), the exhaustive
 //!   per-kind functions below (workspace trust, ownership, locators, resume verification,
-//!   report vocabularies, stored-conversation acceptance, the Restart start-or-resume check,
+//!   report vocabularies, stored-conversation acceptance, the ID to show after a Replace
+//!   ([`replaced_conversation_id`]), the Restart start-or-resume check,
 //!   executable names, [`settings_flag_conflict`] before slot expansion and
 //!   [`custom_command_hook_advice`] after a missing report), and one file per kind
 //!   (`antigravity.rs`, `claude.rs`, `codex.rs`, `goose.rs`, `grok.rs`, `muse.rs`, `omp.rs`, `pi.rs`) for
@@ -3154,6 +3155,31 @@ pub fn agent_kind_of_vendor(vendor: farhelm_proto::ReportVendor) -> AgentKind {
         farhelm_proto::ReportVendor::Antigravity => AgentKind::Antigravity,
         farhelm_proto::ReportVendor::Muse => AgentKind::Muse,
         farhelm_proto::ReportVendor::Custom => AgentKind::Custom,
+    }
+}
+
+/// The conversation ID to leave with the user when Replace gives up the old capture.
+///
+/// Knowing an ID is weaker than being able to resume. Pi and OMP can report an
+/// ID without a file, and a verified Codex thread can lose its transcript.
+/// Codex's runtime ID alone, though, doesn't identify a persistent thread.
+/// Never offer it in place of the thread ID, even on a historical bare capture.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn replaced_conversation_id(kind: AgentKind, stored: &str) -> Option<String> {
+    match kind {
+        AgentKind::Claude => claude::session_id(stored),
+        AgentKind::Codex => codex::CodexLocator::parse(stored).ok()?.thread_id,
+        AgentKind::Grok => Some(grok::GrokLocator::parse(stored).ok()?.session_id),
+        AgentKind::Pi => Some(parse_locator(LocatorVendor::Pi, stored).ok()?.session_id),
+        AgentKind::Omp => Some(parse_locator(LocatorVendor::Omp, stored).ok()?.session_id),
+        AgentKind::Goose
+        | AgentKind::Muse
+        | AgentKind::Antigravity
+        | AgentKind::ClaudeDirect
+        | AgentKind::CodexDirect
+        | AgentKind::AntigravityAcp
+        | AgentKind::Custom => accepts_stored_conversation(kind, stored).then(|| stored.to_owned()),
+        AgentKind::Generic => None,
     }
 }
 

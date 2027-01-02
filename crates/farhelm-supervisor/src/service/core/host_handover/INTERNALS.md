@@ -205,9 +205,10 @@ by the next supervisor start, even if it becomes readable earlier (accepted, R-X
 directory does move rows (R-WQRM7).
 
 Pass over another agent's later launch only once its host is gone and its starter has ended. A chat launch always
-belongs to another agent (R-VE4WN). Even at the row's generation, a chat record left by an undone start never names the
-row's host. Follow the row's address if present. Without one, judge that chat like a later launch. If gone, match the
-terminal as usual, including the earlier search when eligible (R-HQJ57). Otherwise keep the session unknown (R-6EKEX).
+belongs to another agent. Restart with cannot change the kind (R-VE4WN) and an in-place Replace assigns a new ID
+(R-6F34G). Even at the row's generation, a chat record left by an undone start never names the row's host. Follow the
+row's address if present. Without one, judge that chat like a later launch. If gone, match the terminal as usual,
+including the earlier search when eligible (R-HQJ57). Otherwise keep the session unknown (R-6EKEX).
 
 Check a later chat, or one at the row's generation with no saved address, even if the scan found a terminal claiming the
 same launch. Until the chat is known gone, adopt neither host, even if the terminal tag matches. Keep a non-retryable

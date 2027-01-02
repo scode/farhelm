@@ -9,6 +9,8 @@
 //! ran in an earlier release's tmux, which schema 42 left with no address)
 //! restarts here too, into a new, empty host. [`OldTerminal`] holds the
 //! listing while [`NewTerminal`] starts and publishes the replacement.
+//! Replace can start here even if the previous agent ran in a chat.
+//! Only the dimensions survive from a previous terminal, if any.
 //!
 //! [`Supervisor::restart_session_named`] owns the sequence up to the new
 //! launch. Its [`Supervisor::settle_and_stop_terminal_agent`] calls
@@ -61,7 +63,8 @@
 //!
 //! [`Supervisor::unwind_failed_host_relaunch`] establishes whether the
 //! host, starter and process tree are gone. A definitive failure lets the
-//! old terminal come back, subject to an orderly stop. Only a successful
+//! old terminal come back on Restart, subject to an orderly stop. When
+//! switching agents the old terminal requires a committed undo. Only a successful
 //! undo restores the previous launch settings and any cleared capture.
 //! An unconfirmed host, scope or process sweep keeps the launching row. The
 //! session then holds no terminal, the old runtime is stopped, and both
@@ -77,16 +80,17 @@ use farhelm_proto::{ErrorKind, SessionInfo, SessionLaunch, TabInfo};
 use tracing::{info, warn};
 
 use super::host_launch::{AtRecordedSocket, HostLeft, HostSpawnFailure, SpawnedInHost};
-use super::relaunch::{NewAgent, OldAgent, Opening, Started, run};
+use super::relaunch::{self, NewAgent, OldAgent, Opening, ReplaceFailure, Started};
+use super::replace::{ReplaceRequest, Stopped};
+use super::replace_start::FreshAgent;
 use super::{
     CaptureState, FarhelmArgsMode, RELAUNCH_COLS, RELAUNCH_ROWS, RelaunchFailure, RelaunchPlan,
-    Relaunched, RequestError, RunCells, SessionEntry, SessionSnapshot, ShellSource, Supervisor,
+    Relaunched, RequestError, SessionEntry, SessionSnapshot, ShellSource, Supervisor,
     launch_scope_unit, relaunched_entry, republished_terminal, truncate_for_error,
 };
 use crate::agent_kind::{IntegrationSnapshot, LaunchPhase};
 use crate::hosts::HostTerminal;
 use crate::launch::LaunchArtifacts;
-use crate::service::launch_artifacts::retire_superseded_profiles;
 use crate::service::session_hosts::{SessionRecord, read_session_record};
 use crate::service::sweep::{
     ScopeUnits, SweepTarget, reap_process_tree_with_podman_deadline, reap_recorded_scope,
@@ -124,10 +128,42 @@ pub(super) struct SettledAgentLaunches {
     /// generation will move past it.
     pub(super) kept_later: bool,
     pub(super) roots: Vec<(u32, u64)>,
-    pub(super) gone_current_records: Vec<PathBuf>,
+    /// Replace must sweep even a gone terminal's scope. Restart has
+    /// historically swept just the recorded scope and the chat launches.
+    terminal_scopes: Vec<i64>,
+    pub(super) gone_records: Vec<PathBuf>,
     /// A chat's record is the only way back to its scope and host.
     /// Keep it through the sweep even when the host has gone.
     pub(super) chat_launches: Vec<(i64, PathBuf, Option<super::direct_agents::EarlierHost>)>,
+}
+
+impl SettledAgentLaunches {
+    /// The session can have jobs in more than its recorded scope after
+    /// restoring an older database. Only derive names from agent records.
+    pub(super) fn scope_units(&self, entry: &SessionEntry) -> ScopeUnits {
+        let mut units = ScopeUnits::recorded(entry.scope.clone());
+        let chats = self
+            .chat_launches
+            .iter()
+            .map(|(generation, _, _)| generation);
+        units.extend_derived(
+            chats
+                .chain(&self.terminal_scopes)
+                .filter_map(|generation| crate::scope::unit_name(&entry.info.id, *generation)),
+        );
+        units.normalize();
+        units
+    }
+}
+
+/// A restored database can know only the previous agent. Restart's
+/// refusal points to Replace, which would be circular here.
+pub(super) fn other_agent_replace_refusal() -> anyhow::Error {
+    RequestError::new(
+        ErrorKind::Conflict,
+        "Another agent started in this session after the one shown. Farhelm couldn't replace it.",
+    )
+    .into()
 }
 
 /// Read the records Restart will settle before fencing any starter. Both
@@ -135,9 +171,10 @@ pub(super) struct SettledAgentLaunches {
 /// inspection first. Keep read errors in order so a damaged record still
 /// gives the caller's usual refusal when its turn comes.
 ///
-/// A terminal skips launches up through its held host's generation, so
+/// A terminal Restart skips launches through its held host's generation, so
 /// even a damaged record from one of those launches cannot block Restart.
-/// A chat passes no cutoff and excludes its runtime's socket by name.
+/// A chat or an in-place Replace passes no cutoff and excludes the
+/// runtime's own record after reading it.
 pub(super) async fn restart_records(
     paths: Vec<PathBuf>,
     held_generation: Option<i64>,
@@ -199,6 +236,7 @@ pub(super) async fn restart(
         None => (&entry.info.launch, &entry.snapshot),
     };
     let opening = Opening {
+        retire_profiles: true,
         basis: OfferBasis {
             captured_conversation: snapshot.captured_conversation.clone(),
             capture_ownership_version: snapshot.capture_ownership_version,
@@ -216,28 +254,13 @@ pub(super) async fn restart(
     // A late writer may still hold the old capture cell. Both recovery
     // and publication need the fresh one if the claim clears the capture.
     let prepared = if clear_capture {
-        Arc::new(SessionEntry {
-            info: entry.info.clone(),
-            terminal: entry.terminal.clone(),
-            direct: entry.direct.clone(),
-            run: RunCells {
-                capture: Arc::new(std::sync::Mutex::new(CaptureState::Unclaimed)),
-                ..entry.run.clone()
-            },
-            session: entry.session.clone(),
-            snapshot: entry.snapshot.clone(),
-            canonical_cwd: entry.canonical_cwd.clone(),
-            generation: entry.generation,
-            agent_instance: entry.agent_instance.clone(),
-            scope: entry.scope.clone(),
-        })
+        relaunch::with_capture(entry, CaptureState::Unclaimed)
     } else {
         Arc::clone(entry)
     };
     let old = OldTerminal {
         entry: &prepared,
         launch,
-        clear_capture,
         kept_later,
     };
     let new = NewTerminal {
@@ -245,23 +268,67 @@ pub(super) async fn restart(
         launch,
         integration,
         phase,
+        fresh: None,
     };
     let input = TerminalStart {
         argv,
         launch_cwd,
         seed,
+        prompt: None,
+        session_token: None,
         setup_persistent_hooks,
         extra_instructions,
     };
-    run(sup, entry, opening, old, new, input).await
+    relaunch::restart(sup, entry, opening, old, new, input).await
+}
+
+/// A new agent can use the terminal's dimensions, never its visible
+/// screen or history. The caller already checked the start command, or
+/// the transient resume command if the user named a conversation.
+pub(super) async fn replace(
+    sup: &Supervisor,
+    entry: &Arc<SessionEntry>,
+    request: &super::replace::ReplaceRequest,
+    prepared: super::replace::Prepared,
+    opening: super::relaunch::ReplaceOpening,
+    old: impl OldAgent,
+) -> Result<SessionInfo, super::relaunch::ReplaceFailure> {
+    let launch = &prepared.launch;
+    let new = NewTerminal {
+        entry,
+        launch,
+        integration: &IntegrationSnapshot::of(launch),
+        phase: if request.named_start.is_some() {
+            LaunchPhase::Resume
+        } else {
+            LaunchPhase::Start
+        },
+        fresh: Some(FreshAgent::new(entry, &opening, None)),
+    };
+    let input = TerminalStart {
+        argv: prepared.argv,
+        launch_cwd: prepared.launch_cwd,
+        seed: entry.terminal.as_ref().map(|terminal| {
+            let size = terminal.size();
+            RestartSeed {
+                blob: None,
+                cols: size.cols,
+                rows: size.rows,
+            }
+        }),
+        prompt: request.prompt.clone(),
+        session_token: Some(prepared.session_token),
+        setup_persistent_hooks: request.setup_persistent_hooks,
+        extra_instructions: request.extra_instructions.clone(),
+    };
+    super::relaunch::replace(sup, entry, opening, old, new, input).await
 }
 
 /// On a failed undo the store can keep the requested launch even
 /// though only the previous terminal is available.
-struct OldTerminal<'a> {
+pub(super) struct OldTerminal<'a> {
     entry: &'a Arc<SessionEntry>,
     launch: &'a SessionLaunch,
-    clear_capture: bool,
     kept_later: bool,
 }
 
@@ -272,6 +339,7 @@ struct NewTerminal<'a> {
     launch: &'a SessionLaunch,
     integration: &'a IntegrationSnapshot,
     phase: LaunchPhase,
+    fresh: Option<FreshAgent>,
 }
 
 /// Inputs consumed by the spawn. Use the verified directory even if a symlink
@@ -280,6 +348,10 @@ struct TerminalStart {
     argv: Vec<String>,
     launch_cwd: String,
     seed: Option<RestartSeed>,
+    prompt: Option<String>,
+    /// Replace reads this during admission. Restart still reads it
+    /// after claiming the generation so a read failure takes its usual undo.
+    session_token: Option<String>,
     setup_persistent_hooks: bool,
     extra_instructions: Option<String>,
 }
@@ -372,17 +444,21 @@ impl OldAgent for OldTerminal<'_> {
         sup: &Supervisor,
         claim: &RelaunchClaim,
         error: anyhow::Error,
-        undo: anyhow::Result<bool>,
+        undo: anyhow::Result<Option<i64>>,
     ) -> anyhow::Error {
+        let entry = if matches!(undo, Ok(Some(_))) {
+            relaunch::restored_entry(self.entry, claim)
+        } else {
+            Arc::clone(self.entry)
+        };
         recover_terminal(
             sup,
-            self.entry,
+            &entry,
             self.launch,
             claim,
             error,
             Recovery::Undo {
                 undo,
-                clear_capture: self.clear_capture,
                 kept_later: self.kept_later,
             },
         )
@@ -429,9 +505,8 @@ impl OldAgent for OldTerminal<'_> {
         sup.hint_sessions_changed();
     }
 
-    /// The old agent was stopped before this one started. Retire its profile
-    /// after dealing with the host, even if the new address couldn't be saved.
-    async fn end_old(&self, sup: &Supervisor, claim: &RelaunchClaim, interrupted: bool) {
+    /// Keep the socket held even after the new entry took over the tabs.
+    async fn end_old(&self, sup: &Supervisor, interrupted: bool) {
         let id = &self.entry.info.id;
         if let Some(old) = &self.entry.terminal {
             if interrupted {
@@ -449,9 +524,6 @@ impl OldAgent for OldTerminal<'_> {
                 .lock()
                 .expect("restarting-rows mutex poisoned")
                 .remove(id);
-        }
-        if !interrupted {
-            retire_superseded_profiles(&sup.state_dir, id, claim.generation).await;
         }
     }
 }
@@ -480,6 +552,8 @@ impl NewAgent for NewTerminal<'_> {
             argv,
             launch_cwd,
             seed,
+            prompt,
+            session_token,
             setup_persistent_hooks,
             extra_instructions,
         } = input;
@@ -495,7 +569,11 @@ impl NewAgent for NewTerminal<'_> {
         });
         // Read before anything starts: a credential read failure leaves the
         // previous terminal as it was.
-        let session_token = match sup.store.session_token(&id).await {
+        let credential = match session_token {
+            Some(token) => Ok(Some(token)),
+            None => sup.store.session_token(&id).await,
+        };
+        let session_token = match credential {
             Ok(Some(token)) => token,
             Ok(None) => {
                 return Err(RelaunchFailure::before_spawn(anyhow::anyhow!(
@@ -528,9 +606,18 @@ impl NewAgent for NewTerminal<'_> {
                 cols,
                 rows,
                 scope.as_deref(),
-                // A restart never prepares a checkout or types an initial prompt.
+                // A relaunch never prepares the checkout. Only a new
+                // agent gets a first prompt, appended after expansion.
                 None,
-                None,
+                prompt.as_deref().map(|text| {
+                    (
+                        launch
+                            .agent_selection()
+                            .expect("validated initial prompt")
+                            .harness,
+                        text,
+                    )
+                }),
                 blob,
                 setup_persistent_hooks,
                 extra_instructions.as_deref(),
@@ -546,9 +633,12 @@ impl NewAgent for NewTerminal<'_> {
         } = match spawned {
             Ok(spawned) => spawned,
             Err(HostSpawnFailure::Spec(error)) => {
-                return Err(RelaunchFailure::before_spawn(
-                    error.context("publishing this restart's launch spec"),
-                ));
+                let context = if self.fresh.is_some() {
+                    "publishing the new agent's launch spec"
+                } else {
+                    "publishing this restart's launch spec"
+                };
+                return Err(RelaunchFailure::before_spawn(error.context(context)));
             }
             // A simulated crash inside the start: return as a killed
             // supervisor would, restoring nothing durable.
@@ -593,6 +683,36 @@ impl NewAgent for NewTerminal<'_> {
         (): (),
         scope_cleanup_unconfirmed: bool,
     ) -> anyhow::Error {
+        if let Some(fresh) = &self.fresh {
+            // The launch can have set up hooks before losing its host.
+            // Only the new generation's decision can explain a missing report.
+            let id = &self.entry.info.id;
+            let mut published = fresh.entry(
+                self.entry,
+                self.launch,
+                claim,
+                None,
+                None,
+                LastOutcome::Launching,
+            );
+            match sup.store.session(id).await {
+                Ok(None) => return error,
+                Ok(Some(row)) if row.generation == claim.generation => {
+                    published.info.persistent_hook_setup = row.persistent_hook_setup;
+                    published.run.tracking_skip = row.tracking_skip;
+                    published.info.tracking_skip = crate::service::status::tracking_blocker(
+                        published.info.restart_offer,
+                        None,
+                        row.tracking_skip,
+                    );
+                }
+                // A failed lookup can't prove deletion. Leave the session reachable for cleanup.
+                _ => {}
+            }
+            sup.publish_fresh(|| published).await;
+            sup.hint_sessions_changed();
+            return error;
+        }
         recover_terminal(
             sup,
             self.entry,
@@ -664,6 +784,32 @@ impl NewAgent for NewTerminal<'_> {
             }
             info!(session = %id, socket = %terminal.socket().display(), "session restarted in a new terminal host");
         }
+        if let Some(fresh) = &self.fresh {
+            let published = sup
+                .publish_fresh(|| {
+                    let mut published = fresh.entry(
+                        self.entry,
+                        self.launch,
+                        claim,
+                        sup.publishable(Some(terminal)),
+                        None,
+                        outcome,
+                    );
+                    published.run.hooked = super::hook_flag(hooked);
+                    published.run.tracking_skip = tracking_skip;
+                    published.info.tracking_skip = crate::service::status::tracking_blocker(
+                        published.info.restart_offer,
+                        None,
+                        tracking_skip,
+                    );
+                    published.info.persistent_hook_setup = persistent_hook_setup;
+                    published.info.tabs = tabs;
+                    published
+                })
+                .await;
+            sup.hint_sessions_changed();
+            return published.info.clone();
+        }
         sup.publish_relaunched(
             self.entry,
             self.launch,
@@ -687,12 +833,11 @@ impl NewAgent for NewTerminal<'_> {
     }
 }
 
-/// Only a definitive failure can reuse the old terminal, even when
-/// the store couldn't restore the old settings.
+/// A definitive failure can reuse the old terminal after a committed
+/// undo. Restart can also use it when the settings couldn't be restored.
 enum Recovery {
     Undo {
-        undo: anyhow::Result<bool>,
-        clear_capture: bool,
+        undo: anyhow::Result<Option<i64>>,
         kept_later: bool,
     },
     Kept {
@@ -700,7 +845,7 @@ enum Recovery {
     },
 }
 
-/// Keep the previous terminal whenever the replacement is known gone.
+/// Keep the previous terminal on undo, subject to an orderly stop.
 /// Its settings and capture can come back only if the store actually restored them.
 async fn recover_terminal(
     sup: &Supervisor,
@@ -726,11 +871,18 @@ async fn recover_terminal(
             ..
         }
     );
-    // The generation stays advanced even on undo. The old scope was
-    // reaped before the claim, and a definitive failure left no new scope.
+    // The undo may take one more generation. A pending cleanup below
+    // still belongs to the failed launch, never to the restored one.
+    let generation = match &recovery {
+        Recovery::Undo {
+            undo: Ok(Some(generation)),
+            ..
+        } => *generation,
+        _ => claim.generation,
+    };
     let scope = launch_scope_unit(
         &id,
-        claim.generation,
+        generation,
         if definitive {
             claim.prior.scoped
         } else {
@@ -739,29 +891,13 @@ async fn recover_terminal(
     );
     let previous_launch_restored = match recovery {
         Recovery::Undo {
-            undo: Ok(restored),
-            clear_capture,
-            ..
+            undo: Ok(restored), ..
         } => {
-            if restored && clear_capture {
-                // Restore what the transaction read. The old cell may have
-                // changed since, even though its writers lost the generation.
-                *entry.run.capture.lock().expect("capture mutex poisoned") =
-                    match claim.prior.cleared_capture.as_ref() {
-                        Some((Some(conversation), _, ownership_version)) => {
-                            CaptureState::Reported {
-                                conversation: conversation.clone(),
-                                ownership_version: *ownership_version,
-                            }
-                        }
-                        _ => CaptureState::Unclaimed,
-                    };
-            }
             // Preserve the terminal's outcome even for a write that found
             // no row. The lookup below decides whether to republish at all.
             *entry.run.outcome.lock().expect("outcome mutex poisoned") =
                 claim.prior.outcome.clone();
-            restored
+            restored.is_some()
         }
         Recovery::Undo { undo: Err(e), .. } => {
             warn!(target: super::RESTART_LOG_TARGET,
@@ -798,7 +934,7 @@ async fn recover_terminal(
     let still_exists = match sup.store.session(&id).await {
         Ok(Some(row)) => {
             recovered_info.persistent_hook_setup = row.persistent_hook_setup;
-            if row.generation == claim.generation {
+            if row.generation == generation {
                 tracking_skip = row.tracking_skip;
             }
             true
@@ -871,7 +1007,7 @@ async fn recover_terminal(
             entry,
             recovered_info,
             terminal,
-            claim.generation,
+            generation,
             scope,
             entry
                 .run
@@ -1013,6 +1149,72 @@ impl Supervisor {
         })
     }
 
+    /// Connecting to read the tag would already displace another session's
+    /// terminal or a shell tab. Include placeholders and terminals held
+    /// off the map until the other relaunch has finished (R-K6QFQ).
+    pub(super) async fn check_unheld_terminal(&self, socket: &Path) -> anyhow::Result<()> {
+        let held = self.held_terminals().await;
+        if socket
+            .file_name()
+            .is_some_and(|name| held.sockets.contains(name))
+        {
+            anyhow::bail!("the recorded terminal is still in use");
+        }
+        Ok(())
+    }
+
+    /// Stop the old agent while keeping its terminal available for an
+    /// undo, whatever kind of agent comes next. Admission already checked
+    /// consent once. Terminal input stays open during settlement, so
+    /// check the latest work reading just before the sweep (R-BB0YW).
+    pub(super) async fn stop_terminal_for_replace<'a>(
+        &self,
+        entry: &'a Arc<SessionEntry>,
+        request: &ReplaceRequest,
+        prepared: &super::replace::Prepared,
+        _lifecycle: &super::KeyedGuard,
+    ) -> Result<Stopped<OldTerminal<'a>>, ReplaceFailure> {
+        let agent = super::TerminalAgentToStop::inspect(entry, super::TerminalRelaunch::Replace)?;
+        let outstanding = self
+            .settle_outstanding_launches(entry, Some(request))
+            .await?;
+        let units = outstanding.scope_units(entry);
+        // These pins came from a host reporting a running child. Neither
+        // the displayed terminal's exit nor its idle status covers them.
+        // A leftover child of a gone host is in `agent` and doesn't count.
+        if !outstanding.roots.is_empty() {
+            request.consent.check_unobserved()?;
+        }
+        self.recheck_replace_goal(request, prepared).await?;
+        request.check_terminal_consent(entry)?;
+        let (highest, kept_later) = self
+            .stop_settled_terminal_agent(&entry.info.id, agent, outstanding, units)
+            .await
+            .map_err(|failure| {
+                let message = failure.message(super::CleanupAction::Stop);
+                match failure {
+                    super::StopFailure::Unrecorded(_) => {
+                        ReplaceFailure::Refused(anyhow::Error::msg(message))
+                    }
+                    _ => ReplaceFailure::Stopped(anyhow::anyhow!(
+                        "The old agent may have stopped. No new agent started. {message}"
+                    )),
+                }
+            })?;
+        Ok(Stopped {
+            old: OldTerminal {
+                entry,
+                launch: &entry.info.launch,
+                kept_later,
+            },
+            highest,
+            kept_later,
+            // The final report drain can still change a terminal's ID.
+            conversation: None,
+            carry: Default::default(),
+        })
+    }
+
     /// Settle every launch of session `session_id`'s agent that its launch
     /// records say may have started a host after the host its terminal holds
     /// (`held`: those of later launch generations than its tag's, or every
@@ -1050,6 +1252,16 @@ impl Supervisor {
     ///   retry. Retrying cannot repair a damaged record, so that refusal
     ///   names the record and explains how to recover (R-M9NRD).
     ///
+    /// Replace reads even the records through the held generation. A
+    /// damaged record or one naming a held socket refuses Replace even
+    /// there, except for the held terminal's own record. At its number
+    /// a chat has its own record to settle. Two terminals would have
+    /// only one record between them, so refuse before the sweep.
+    /// Replace also refuses a foreign terminal, a tab or a different
+    /// launch at the recorded socket. It must do the held-socket check
+    /// before connecting, and defer retiring every gone record until the
+    /// sweep confirms the corresponding scope is empty.
+    ///
     /// Runs under the session's lifecycle claim, which keeps the session's
     /// own creates, Restarts, Deletes and re-adoption away from its hosts.
     /// Costs one directory listing when the session has no records beside
@@ -1057,6 +1269,7 @@ impl Supervisor {
     pub(super) async fn settle_outstanding_launches(
         &self,
         entry: &SessionEntry,
+        replace: Option<&ReplaceRequest>,
     ) -> anyhow::Result<SettledAgentLaunches> {
         let session_id = entry.info.id.as_str();
         let (held, held_generation) = match entry.terminal.as_ref() {
@@ -1074,17 +1287,39 @@ impl Supervisor {
             highest: files.highest,
             ..Default::default()
         };
-        let records = restart_records(files.records, held_generation).await;
+        let cutoff = if replace.is_some() {
+            None
+        } else {
+            held_generation
+        };
+        let records = restart_records(files.records, cutoff).await;
+        if replace.is_some()
+            && records
+                .iter()
+                .any(|(_, _, record)| matches!(record, Ok(SessionRecord::Terminal(_))))
+        {
+            crate::hosts::existing_hosts_dir(&std::path::absolute(&self.state_dir)?)?;
+        }
+        let chat_refusal = |error| match replace {
+            Some(_) => error,
+            None => super::direct_agents::chat_settlement_refusal(entry, error),
+        };
         if records
             .iter()
             .any(|(_, _, record)| matches!(record, Ok(SessionRecord::Agent(_))))
         {
-            crate::hosts::existing_agents_dir(&std::path::absolute(&self.state_dir)?).map_err(
-                |error| super::direct_agents::chat_settlement_refusal(entry, error.into()),
-            )?;
+            crate::hosts::existing_agents_dir(&std::path::absolute(&self.state_dir)?)
+                .map_err(|error| chat_refusal(error.into()))?;
         }
         for (generation, path, record) in records {
+            let already_settled = held_generation.is_some_and(|held| generation < held);
             let refused = |why: String| {
+                if replace.is_some() {
+                    return anyhow::anyhow!(
+                        "Farhelm couldn't check the terminal recorded in {}. No agent was replaced. Try again. {why}",
+                        path.display()
+                    );
+                }
                 anyhow::Error::new(RequestError::new(
                     ErrorKind::Conflict,
                     format!(
@@ -1097,6 +1332,12 @@ impl Supervisor {
             let record = match record {
                 Ok(SessionRecord::Terminal(record)) => record,
                 Ok(SessionRecord::Agent(record)) => {
+                    if already_settled {
+                        if self.held_agent_sockets().await.contains(&record.socket) {
+                            anyhow::bail!("a session is already using the recorded agent process");
+                        }
+                        continue;
+                    }
                     let (host, root) = self
                         .settle_chat_launch(
                             session_id,
@@ -1105,11 +1346,10 @@ impl Supervisor {
                             &path,
                             &record,
                             None,
+                            replace,
                         )
                         .await
-                        .map_err(|error| {
-                            super::direct_agents::chat_settlement_refusal(entry, error)
-                        })?;
+                        .map_err(chat_refusal)?;
                     settled
                         .roots
                         .extend(root.map(|root| (root.pid, root.start)));
@@ -1118,19 +1358,35 @@ impl Supervisor {
                 }
                 Err(error) => {
                     warn!(record = %path.display(), %error, "unreadable terminal launch record");
+                    let message =
+                        crate::service::session_hosts::damaged_record_message(&path, true);
+                    if replace.is_some() {
+                        anyhow::bail!(message);
+                    }
                     return Err(RequestError::new(
                         ErrorKind::Conflict,
-                        format!(
-                            "Nothing was stopped or restarted. {}",
-                            crate::service::session_hosts::damaged_record_message(&path, true)
-                        ),
+                        format!("Nothing was stopped or restarted. {message}"),
                     )
                     .into());
                 }
             };
             let socket = self.recorded_socket(&record)?;
-            if socket.file_name() == held.as_deref() {
+            if socket.file_name() == held.as_deref()
+                && (replace.is_none() || held_generation == Some(generation))
+            {
                 continue;
+            }
+            if replace.is_some() {
+                self.check_unheld_terminal(&socket).await?;
+                if held_generation == Some(generation) {
+                    anyhow::bail!(
+                        "Farhelm found two terminals for the same launch. Check the session before trying Replace again."
+                    );
+                }
+                if already_settled {
+                    continue;
+                }
+                settled.terminal_scopes.push(generation);
             }
             match self
                 .settle_launch_record(&record, &socket)
@@ -1139,8 +1395,8 @@ impl Supervisor {
             {
                 super::AtRecordedSocket::Gone => {
                     self.remove_ended_socket(&socket).await;
-                    if generation == entry.generation {
-                        settled.gone_current_records.push(path);
+                    if generation == entry.generation || replace.is_some() {
+                        settled.gone_records.push(path);
                     } else {
                         retire_gone_launch_records([path]).await;
                     }
@@ -1150,6 +1406,13 @@ impl Supervisor {
                     info,
                 } => match crate::hosts::HostTag::decode(&info.tag) {
                     Ok(tag) if tag.session_id == session_id => {
+                        if replace.is_some()
+                            && !matches!(tag.role, crate::hosts::HostRole::Agent { generation: found, .. } if found == generation)
+                        {
+                            return Err(refused(
+                                "The terminal belongs to a tab or a different launch.".into(),
+                            ));
+                        }
                         if let crate::hosts::HostRole::Agent { generation, .. } = tag.role {
                             // The agent we show may have been replaced since the
                             // backup. Only earlier agents were already stopped
@@ -1157,6 +1420,9 @@ impl Supervisor {
                             if generation >= entry.generation
                                 && !tag.role.is_agent_instance(entry.agent_instance.as_deref())
                             {
+                                if replace.is_some() {
+                                    return Err(other_agent_replace_refusal());
+                                }
                                 return Err(RequestError::new(
                                     ErrorKind::Conflict,
                                     super::other_agent_restart_refusal(info.child_exit.is_some()),
@@ -1183,6 +1449,9 @@ impl Supervisor {
                                 )));
                             }
                         }
+                    }
+                    Ok(_) if replace.is_some() => {
+                        return Err(refused("The terminal belongs to another session.".into()));
                     }
                     Ok(_) => {}
                     Err(unreadable) => return Err(refused(unreadable.to_string())),
@@ -2553,7 +2822,7 @@ mod tests {
         );
 
         let mut earlier = sup
-            .settle_earlier_agent_hosts(&id, 1, None, Some(running))
+            .settle_earlier_agent_hosts(&id, 1, None, Some(running), None)
             .await
             .expect("the failed launch's host is this session's");
         assert_eq!(

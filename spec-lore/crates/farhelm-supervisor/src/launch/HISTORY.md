@@ -2,6 +2,12 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Starting a different agent
+
+- 2027-01-01 (R-SSCZG, R-1C96D) An in-place Replace can supply a first message like Create and name a conversation like
+  Restart with. Neither input belongs to a future run. Publication supersedes earlier Codex profiles even when the
+  replacement uses no profile itself.
+
 ## Screens of dead terminals
 
 - undated (R-3K83N): older builds captured screen frames before stopping a process and stored them under

@@ -93,7 +93,8 @@ the environment a launch hands the agent, and checkout preparation in the sessio
   any observed exit status and bounded control-escaped stderr (never stdout). It ends with the probe's advice except on
   a missing program or interpreter, permission denial at start, or exit 126 or 127 (detail).
 - R-1C96D: The startup sweep keeps every profile record (`.codex-profile`); unwind once nothing of the launch runs, a
-  superseding Restart and Delete unlink the file it names (regular `farhelm-` files only) best-effort.
+  superseding Restart or in-place Replace and Delete unlink the file it names (regular `farhelm-` files only)
+  best-effort.
 
 **Checkout preparation**
 
@@ -404,23 +405,26 @@ test:crates/farhelm/tests/e2e/structured_launches.rs::a_codex_that_cannot_be_ask
 ### R-1C96D: Profile records
 
 The record holds the absolute path the shim wrote (R-R2YMX). A failed create's or relaunch's unwind, a retaken create
-and a Delete that races a relaunch unlink their own launch's file; a published Restart unlinks every earlier
-generation's; Delete unlinks every generation's. A failed create's unwind unlinks only once its terminal or agent host
-is confirmed ended and its process cleanup is confirmed (its host record needs only the first), and a failed relaunch's
-only once its process tree is confirmed swept: a launch whose end or cleanup could not be confirmed may still be running
-its agent, so the profile and its record stay for the kept session's Restart or Delete. A create that lost to Delete has
-no session left, so there they stay behind. Only a regular file whose name starts with `farhelm-` is unlinked: a symlink
-or anything else now at the path, or a record naming another file, is left alone with a warning, and its record goes. A
-file that fails to unlink keeps its record for a later attempt, except on Delete, which removes the record regardless
-because nothing comes back after it. Settling a failed launch leaves the record alone, since the session can still be
-restarted or deleted. The startup sweep keeps every record, so a supervisor crash before one of these moments only
-postpones the unlink to the session's next Restart or Delete; nothing sweeps the agent's home at startup (R-7NVTN), so a
-file whose record or session row is gone stays behind (R-T7RS3).
+and a Delete that races a relaunch unlink their own launch's file; a published Restart or in-place Replace unlinks every
+earlier generation's; Delete unlinks every generation's. A failed create's unwind unlinks only once its terminal or
+agent host is confirmed ended and its process cleanup is confirmed (its host record needs only the first), and a failed
+relaunch's only once its process tree is confirmed swept: a launch whose end or cleanup could not be confirmed may still
+be running its agent, so the profile and its record stay for the kept session's Restart, in-place Replace or Delete. A
+create that lost to Delete has no session left, so there they stay behind. Only a regular file whose name starts with
+`farhelm-` is unlinked: a symlink or anything else now at the path, or a record naming another file, is left alone with
+a warning, and its record goes. A file that fails to unlink keeps its record for a later attempt, except on Delete,
+which removes the record regardless because nothing comes back after it. Settling a failed launch leaves the record
+alone, since the session can still be restarted or deleted. The startup sweep keeps every record, so a supervisor crash
+before one of these moments only postpones the unlink to the session's next Restart, in-place Replace or Delete; nothing
+sweeps the agent's home at startup (R-7NVTN), so a file whose record or session row is gone stays behind (R-T7RS3).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_confirmation_with_an_unconfirmed_scope_keeps_its_session_until_its_delete,
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_create_lost_to_a_delete_names_the_scope_it_could_not_confirm,
 test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::profile_records_survive_the_sweep_and_go_with_their_file,
+test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::replace_keeps_the_session_and_its_running_tab,
+test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::undo_restores_a_restartable_agent_past_the_failed_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_failures.rs::replacement_survives_a_supervisor_crash,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::failed_relaunch_keeps_its_record_when_its_scope_cannot_be_confirmed,
 test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::launch_file_names_round_trip_through_the_parser,
 test:crates/farhelm-supervisor/src/launch.rs::removing_a_recorded_profile_touches_only_a_regular_file,

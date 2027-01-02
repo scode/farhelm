@@ -1,0 +1,410 @@
+//! Replace keeps the session and its tabs, but gives the new agent a
+//! launch of its own. Check the settings as for Create. Unlike Restart,
+//! we need neither a usable conversation nor a way to resume the old
+//! agent. Even identical settings start fresh unless the caller names a
+//! conversation. For now only the app's single-session form is accepted,
+//! and only for an agent the supervisor can account for.
+//!
+//! The old agent decides how to stop. The new one decides how to start.
+//! Both go through the same relaunch and undo as Restart, with a different
+//! claim. Only a successful undo may bring the old agent's history back.
+
+use std::sync::Arc;
+
+use anyhow::{Context, ensure};
+use farhelm_proto::{
+    CreateFields, FailedRun, NamedConversationStart, ResumeGoalConsent, SessionInfo, SessionLaunch,
+};
+
+pub(super) use super::replace_start::Stopped;
+use super::{
+    SessionEntry, Supervisor, canonical_cwd_text, check_failed_run, ensure_cwd_identity,
+    ensure_cwd_usable, ensure_title_printable, relaunch::ReplaceFailure, require_active_launch,
+    require_supported_launch, resume_goal::Resume, runs_direct, truncate_for_error,
+    validate_launch_start,
+};
+use crate::recipe_credentials::RecipeCredentials;
+use crate::service::status;
+use crate::store::LastOutcome;
+
+/// Who requested the replacement determines which preconditions apply.
+/// Only the app's single-session request can name a conversation.
+#[allow(
+    dead_code,
+    reason = "Milestone 6 connects the callers of in-place Replace"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    App,
+    Bulk,
+    Agent,
+}
+
+/// Permission to stop the old agent. Even Always is subject to the
+/// caller's launch and failed-run checks.
+#[allow(
+    dead_code,
+    reason = "Milestone 6 connects the callers of in-place Replace"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Consent {
+    Ended,
+    Idle,
+    Always,
+}
+
+impl Consent {
+    /// A host found during settlement can prove its child is running
+    /// without saying what it's doing. Neither an exit nor an idle
+    /// reading on the listed run covers that other launch.
+    pub(super) fn check_unobserved(self) -> anyhow::Result<()> {
+        ensure!(
+            self == Self::Always,
+            "Another launch of this session is still running. Farhelm can't tell whether it is working."
+        );
+        Ok(())
+    }
+
+    /// Apply to each running agent found in settlement as well as the
+    /// one listed. A leftover background process alone isn't an agent.
+    pub(super) fn check(self, running: bool, working: bool) -> anyhow::Result<()> {
+        ensure!(
+            !running || self != Self::Ended,
+            "This session's agent is still running. Check the session before trying Replace again."
+        );
+        ensure!(
+            !running || !working || self != Self::Idle,
+            "This session's agent is working. Confirm that you want to stop it before trying Replace again."
+        );
+        Ok(())
+    }
+}
+
+/// The expected values come from the session the caller saw. A restored
+/// backup can reuse a launch number for another agent, and a restart
+/// can reuse the same settings and agent ID at a new number.
+#[derive(Clone)]
+pub(crate) struct ReplaceRequest {
+    pub(crate) session_id: String,
+    pub(crate) expected_generation: i64,
+    pub(crate) expected_agent_instance: Option<String>,
+    pub(crate) expected_launch: SessionLaunch,
+    /// None reuses the saved settings, subject to Create's checks.
+    pub(crate) launch: Option<SessionLaunch>,
+    pub(crate) named_start: Option<NamedConversationStart>,
+    pub(crate) goal_consent: Option<ResumeGoalConsent>,
+    pub(crate) prompt: Option<String>,
+    pub(crate) synthetic_prompt: bool,
+    pub(crate) title: Option<String>,
+    pub(crate) extra_instructions: Option<String>,
+    pub(crate) setup_persistent_hooks: bool,
+    pub(crate) consent: Consent,
+    pub(crate) failed_run: Option<FailedRun>,
+    /// The real path the caller approved, even for a session that
+    /// predates recording the real path.
+    pub(crate) approved_cwd: Option<String>,
+    pub(crate) source: Source,
+}
+
+/// Only this launch may use the resolved command, credential snapshot
+/// and adapter installation. Save the ordinary launch for future starts.
+pub(crate) struct Prepared {
+    pub(crate) launch: SessionLaunch,
+    pub(crate) launch_cwd: String,
+    pub(crate) argv: Vec<String>,
+    pub(crate) session_token: String,
+    pub(crate) credentials: Option<RecipeCredentials>,
+    pub(crate) installation: Option<crate::direct_agent::claude::probe::Installation>,
+}
+
+impl ReplaceRequest {
+    /// Decide what to run before taking any lock. Reusing `expected_launch`
+    /// is safe only because `check_source` compares it under the lifecycle lock.
+    fn validate(&self, sup: &Supervisor) -> anyhow::Result<Vec<String>> {
+        ensure!(
+            self.source == Source::App,
+            "Only a single session's agent can be replaced from the app here."
+        );
+        let launch = self.launch.as_ref().unwrap_or(&self.expected_launch);
+        ensure!(
+            !matches!(launch, SessionLaunch::Legacy { .. }),
+            "This older session has no saved launch settings. Choose Replace with… in the app."
+        );
+        require_supported_launch(launch)?;
+        let argv = validate_launch_start(
+            launch,
+            self.prompt.as_deref(),
+            self.named_start.as_ref(),
+            false,
+        )?;
+        sup.validate_start_program(launch, &argv)?;
+        ensure!(
+            !self.synthetic_prompt
+                || (self.prompt.is_some()
+                    && launch
+                        .agent_selection()
+                        .is_some_and(|selection| selection.harness.requires_claude_consent())),
+            "Agent attribution requires an initial Claude (Farhelm) prompt."
+        );
+        if let Some(title) = &self.title {
+            ensure_title_printable(title)?;
+        }
+        Ok(argv)
+    }
+
+    /// A failed chat can keep running and can exit before the user
+    /// answers. Compare the raw identity even after that exit.
+    pub(super) fn check_consent(
+        &self,
+        entry: &SessionEntry,
+        running: bool,
+        working: bool,
+    ) -> anyhow::Result<()> {
+        if let Some(expected) = self.failed_run {
+            check_failed_run(entry, expected).map_err(anyhow::Error::msg)?;
+        }
+        self.consent.check(running, working)
+    }
+
+    /// Refuse stale requests before settling anything. Live input can
+    /// change the answer about work while we prepare the new launch, so
+    /// both stop paths repeat that part just before stopping.
+    fn check_source(&self, entry: &SessionEntry) -> anyhow::Result<()> {
+        require_active_launch(&entry.info.launch)?;
+        ensure!(
+            entry.generation == self.expected_generation
+                && entry.agent_instance == self.expected_agent_instance
+                && entry.info.launch == self.expected_launch,
+            "This session's launch changed. Check the session before trying Replace again."
+        );
+        CreateFields {
+            cwd: &entry.info.cwd,
+            launch: self.launch.as_ref().unwrap_or(&entry.info.launch),
+            named_start: self.named_start.as_ref(),
+            prompt: self.prompt.as_deref(),
+            checkout_bytes: 0,
+            title: self.title.as_deref(),
+        }
+        .check()
+        .map_err(anyhow::Error::msg)?;
+
+        const UNKNOWN: &str = "Farhelm can't tell whether the agent is still running. Check the session and try again.";
+        ensure!(
+            !entry.run.recovery.unreadable()
+                && !matches!(
+                    *entry.run.outcome.lock().expect("outcome mutex poisoned"),
+                    LastOutcome::Launching
+                ),
+            UNKNOWN
+        );
+        if let Some(old) = &entry.direct {
+            let reading = old.status();
+            let running = reading.agent_running().context(UNKNOWN)?;
+            self.check_consent(
+                entry,
+                running,
+                reading
+                    .session_status()
+                    .reports_work(reading.has_background_work()),
+            )
+        } else if runs_direct(entry.snapshot.kind) {
+            // A chat without a runtime may still have a host. Settlement
+            // checks its agent before it can be swept.
+            self.check_consent(entry, false, false)
+        } else {
+            self.check_terminal_consent(entry)
+        }
+    }
+
+    /// Use the terminal's process for liveness and the latest screen
+    /// reading for work. A failed probe can't establish an exit, even
+    /// when the previous check saw no work.
+    pub(super) fn check_terminal_consent(&self, entry: &SessionEntry) -> anyhow::Result<()> {
+        let running = match entry.terminal.as_ref() {
+            Some(terminal) => terminal.probe()?.live_pid().is_some(),
+            None => false,
+        };
+        self.check_consent(
+            entry,
+            running,
+            status::live_status(entry).reports_work(false),
+        )
+    }
+
+    /// Use the named Create inspection. Restart's inspection would bind
+    /// the old launch and refuse a change of agent type.
+    fn resume<'a>(&'a self, prepared: &'a Prepared) -> Option<Resume<'a>> {
+        let named = self.named_start.as_ref()?;
+        prepared
+            .launch
+            .agent_kind()
+            .requires_goal_inspection()
+            .then_some(Resume {
+                replacing: None,
+                named: true,
+                launch: &prepared.launch,
+                thread_id: &named.conversation,
+                cwd: &prepared.launch_cwd,
+                bulk: false,
+                consent: self.goal_consent.as_ref(),
+            })
+    }
+}
+
+impl Supervisor {
+    /// Finish even if the caller disconnects while waiting for the old
+    /// agent. This task owns admission. A future handler must take no
+    /// second slot. Before dispatching a user request, arrange the approval
+    /// exclusion in R-2K7GT and end any environment launch wait per R-XMMNT.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "Milestone 6 connects the callers of in-place Replace"
+        )
+    )]
+    pub(crate) async fn replace_agent(
+        self: &Arc<Self>,
+        request: ReplaceRequest,
+    ) -> Result<SessionInfo, ReplaceFailure> {
+        let sup = Arc::clone(self);
+        tokio::spawn(async move {
+            let argv = request.validate(&sup)?;
+            let id = &request.session_id;
+            let _fence = sup.agent_request_locks.claim(id).await;
+            let _permit = sup
+                .admission
+                .acquire()
+                .await
+                .expect("admission semaphore is never closed");
+            let (lifecycle, directory_admission) = sup.admit_relaunch(id, "Replace").await?;
+            let entry = sup
+                .sessions
+                .lock()
+                .await
+                .get(id)
+                .cloned()
+                .with_context(|| format!("no such session: {}", truncate_for_error(id)))?;
+            // An older session's alias may now lead into a managed
+            // checkout it never joined. Keep admission until we know
+            // whether the claim's new memberships survive the launch.
+            if entry.canonical_cwd.is_some() {
+                drop(directory_admission);
+            }
+            sup.capture_pass(true).await;
+            request.check_source(&entry)?;
+
+            // Undo restores the database's accepted choices. The host's
+            // last observation alone can name a conversation for the
+            // notification but can't authorize a later Restart.
+            sup.commit_direct_conversation(&entry).await;
+            sup.commit_direct_config_overrides(&entry, Some(&lifecycle))
+                .await
+                .context("Farhelm couldn't save the model and effort. Nothing was replaced.")?;
+
+            let prepared = sup.prepare_replace(&entry, &request, argv).await?;
+            // Another session must not take the thread between the first
+            // check and publication, even while the old agent stops.
+            let _claim = if let Some(resume) = request.resume(&prepared) {
+                sup.claim_resume_excluding(&resume, Some(id)).await?
+            } else {
+                None
+            };
+            sup.stop_and_replace(&entry, &request, prepared, &lifecycle)
+                .await
+        })
+        .await
+        // A panic can precede even the first check. Keep the join
+        // failure separate from an unclear start after a known stop.
+        .map_err(ReplaceFailure::TaskFailed)?
+    }
+
+    /// Check the launch while the old agent can still be left alone.
+    /// Use the resolved folder throughout, including for substitutions
+    /// and probes. Only the listed folder keeps the original spelling.
+    async fn prepare_replace(
+        &self,
+        entry: &SessionEntry,
+        request: &ReplaceRequest,
+        mut argv: Vec<String>,
+    ) -> anyhow::Result<Prepared> {
+        let id = &entry.info.id;
+        let cwd = &entry.info.cwd;
+        ensure_cwd_usable(cwd).await?;
+        let launch_cwd = match ensure_cwd_identity(cwd, entry.canonical_cwd.as_deref()).await? {
+            Some(path) => path,
+            None => canonical_cwd_text(
+                cwd,
+                tokio::fs::canonicalize(cwd)
+                    .await
+                    .with_context(|| format!("Could not resolve the working folder {cwd}"))?,
+            )?,
+        };
+        ensure!(
+            request
+                .approved_cwd
+                .as_ref()
+                .is_none_or(|approved| *approved == launch_cwd),
+            "The working folder {cwd} no longer matches the approved folder. Check the folder and try again."
+        );
+        if entry.canonical_cwd.is_none() {
+            // Under directory admission, apply Create's fence to the
+            // exact path the claim will record. The session's existing
+            // memberships can't tell us about a move pending there.
+            self.refuse_pending_archive(cwd, Some(&launch_cwd)).await?;
+        }
+        self.check_scope_now(
+            crate::scope::unit_name(id, entry.generation).as_deref(),
+            "nothing was stopped or replaced",
+        )
+        .await?;
+        let launch = request.launch.as_ref().unwrap_or(&entry.info.launch);
+        self.check_restart_version(launch, &argv, &launch_cwd)
+            .await?;
+        let session_token = self
+            .store
+            .session_token(id)
+            .await
+            .context("reading this session's spawn credential for a replacement")?
+            .context("the session vanished before its spawn credential could be read")?;
+        let kind = launch.agent_kind();
+        let credentials = if runs_direct(kind) {
+            Some(self.direct_credentials(kind).await?)
+        } else {
+            None
+        };
+        let installation = if crate::direct_agent::needs_claude_adapter(kind) {
+            Some(
+                self.prepare_new_claude(launch, &launch_cwd, &mut argv)
+                    .await
+                    .map_err(anyhow::Error::msg)?,
+            )
+        } else {
+            None
+        };
+        Ok(Prepared {
+            launch: launch.clone(),
+            launch_cwd,
+            argv,
+            session_token,
+            credentials,
+            installation,
+        })
+    }
+
+    /// Keep the original thread claim through both checks. An edit
+    /// during settlement can still spare the old agent, so probe before
+    /// the final work check and close. An edit during the stop can only
+    /// prevent the new start. Check again while the old capture remains.
+    pub(super) async fn recheck_replace_goal(
+        &self,
+        request: &ReplaceRequest,
+        prepared: &Prepared,
+    ) -> anyhow::Result<()> {
+        if let Some(resume) = request.resume(prepared) {
+            self.verify_resume_excluding(&resume, Some(&request.session_id))
+                .await?;
+        }
+        Ok(())
+    }
+}

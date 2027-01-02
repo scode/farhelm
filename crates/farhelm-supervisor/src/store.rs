@@ -957,9 +957,9 @@ pub(crate) struct Replacement {
     pub expected_generation: i64,
     pub expected_agent_instance: Option<String>,
     pub title: Option<String>,
-    /// For a session without a recorded real path, the caller must protect
-    /// any managed ancestors under directory admission. Filling in the
-    /// path here alone wouldn't keep Delete from archiving the checkout.
+    /// For a session without a recorded real path, hold directory admission
+    /// through the claim and any undo. Otherwise another member could leave
+    /// the checkout to this session and undo could remove its last reference.
     pub canonical_cwd: String,
     pub launch: farhelm_proto::SessionLaunch,
     pub kind: TerminalKind,
@@ -996,6 +996,7 @@ struct PriorAgent {
     agent_instance: Option<String>,
     title: String,
     canonical_cwd: Option<String>,
+    added_memberships: Vec<String>,
     setup_persistent_hooks_on_create: bool,
     notifications: Vec<PriorNotification>,
 }
@@ -1059,18 +1060,37 @@ impl Replacement {
 }
 
 impl PriorAgent {
-    /// Save history before the first insert can push an old ID out of the
-    /// list. Even a claim without a notice can produce warnings at spawn.
-    fn read(
+    /// Protect a newly resolved directory and save what undo needs before
+    /// the claim can displace any history. Even a claim without a notice
+    /// can produce warnings at spawn.
+    fn prepare(
         tx: &rusqlite::Transaction<'_>,
         id: &str,
         agent_instance: Option<String>,
-    ) -> rusqlite::Result<Self> {
+        replacement: &Replacement,
+    ) -> anyhow::Result<Self> {
         let (title, canonical_cwd, setup_persistent_hooks_on_create) = tx.query_row(
             "SELECT title, canonical_cwd, setup_persistent_hooks_on_create FROM sessions WHERE id = ?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get::<_, Option<String>>(1)?, r.get(2)?)),
         )?;
+        // A legacy session's listed folder can be a symlink into a
+        // checkout. Commit the reference with the path as Create does.
+        // Allocation may already have attached the session by its listed
+        // folder, so only the difference belongs to this claim.
+        let added_memberships = if canonical_cwd.is_none() {
+            let memberships = || crate::working_copies::member_working_copies(tx, id);
+            let before: HashSet<_> = memberships()?.into_iter().map(|row| row.id).collect();
+            crate::working_copies::attach_existing_ancestors(tx, id, &replacement.canonical_cwd)
+                .context("protecting the new agent's working directory")?;
+            memberships()?
+                .into_iter()
+                .map(|row| row.id)
+                .filter(|id| !before.contains(id))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let notifications = tx.prepare(
             "SELECT seq, generation, kind, recorded_at, text, resolved_at, dropped_conversation_id, \
              podman_container_ids FROM session_notifications WHERE session_id = ?1",
@@ -1088,6 +1108,7 @@ impl PriorAgent {
             agent_instance,
             title,
             canonical_cwd,
+            added_memberships,
             setup_persistent_hooks_on_create,
             notifications,
         })
@@ -1113,6 +1134,10 @@ impl PriorAgent {
                               self.setup_persistent_hooks_on_create],
         )?;
         anyhow::ensure!(restored == 1, "could not restore the previous agent");
+        for checkout in &self.added_memberships {
+            crate::working_copies::remove_member(tx, id, checkout)
+                .context("undoing checkout membership for the failed replacement")?;
+        }
         tx.execute(
             "DELETE FROM session_notifications WHERE session_id = ?1 AND generation = ?2",
             rusqlite::params![id, failed],
@@ -5597,13 +5622,6 @@ impl SessionStore {
     /// Undo can withdraw notifications and reuse their numbers. Pair this
     /// claim with the publication check in R-2Q321 so a client's read mark
     /// can't hide an unrelated warning.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the next change connects in-place Replace to its store claim"
-        )
-    )]
     pub(crate) async fn begin_replacement(
         &self,
         id: &str,
@@ -5708,8 +5726,8 @@ impl SessionStore {
                             (Some(new.kind), true, Some(launch), Some(new))
                         }
                     };
-                    let replaced_agent = if replacement.is_some() {
-                        Some(PriorAgent::read(&tx, &id, agent_instance.clone())?)
+                    let replaced_agent = if let Some(new) = &replacement {
+                        Some(PriorAgent::prepare(&tx, &id, agent_instance.clone(), new)?)
                     } else {
                         None
                     };
@@ -17409,6 +17427,156 @@ mod tests {
             1
         );
         allocated.canonical_path.to_str().unwrap().to_owned()
+    }
+
+    /// A legacy alias can resolve inside a checkout for the first time on
+    /// Replace. Undo must put back exactly the earlier references, even
+    /// when the session already held the checkout by its listed path.
+    #[farhelm_testtrace::test]
+    async fn replacement_undo_removes_only_new_checkout_memberships() {
+        for already_attached in [false, true] {
+            let (dir, store) = fresh_store().await;
+            let checkout = allocated_membership_fixture(&store, dir.path()).await;
+            let folder = Path::new(&checkout).join("subdir");
+            std::fs::create_dir(&folder).unwrap();
+            let id = "legacy";
+            let mut row = launching_row(id);
+            row.cwd = if already_attached {
+                folder.to_str().unwrap().into()
+            } else {
+                let alias = dir.path().join("alias");
+                std::os::unix::fs::symlink(&folder, &alias).unwrap();
+                alias.to_str().unwrap().into()
+            };
+            let resolved = Path::new(&row.cwd).canonicalize().unwrap();
+            assert_eq!(resolved, folder);
+            store.insert_session(row, None).await.unwrap();
+            if already_attached {
+                crate::working_copies::add_member(&store.conn.lock(), id, "checkout").unwrap();
+            }
+            let memberships = || {
+                raw_rows(
+                    &store,
+                    "SELECT working_copy_id FROM working_copy_members WHERE session_id = ?1",
+                    id,
+                )
+            };
+            let before = memberships();
+            assert_eq!(before.len(), usize::from(already_attached));
+            assert_eq!(
+                store.session(id).await.unwrap().unwrap().canonical_cwd,
+                None
+            );
+            let new = Replacement {
+                canonical_cwd: resolved.to_str().unwrap().into(),
+                ..replacement()
+            };
+            let claim = claimed(store.begin_replacement(id, new, false, None).await.unwrap());
+            let opened = store.session(id).await.unwrap().unwrap();
+            assert_eq!(opened.canonical_cwd.as_deref(), resolved.to_str());
+            let members = store.member_working_copies_all(id).await.unwrap();
+            assert_eq!(members.len(), 1);
+            assert_eq!(members[0].id, "checkout");
+            assert_eq!(
+                store.working_copy_member_count("checkout").await.unwrap(),
+                2
+            );
+            assert_eq!(
+                store
+                    .abort_relaunch_generation(id, claim.generation, &claim.prior)
+                    .await
+                    .unwrap(),
+                Some(2)
+            );
+            assert_eq!(
+                store.session(id).await.unwrap().unwrap().canonical_cwd,
+                None
+            );
+            assert_eq!(memberships(), before);
+        }
+    }
+
+    /// A failed claim or undo must leave the membership and real path on
+    /// the same side of the transaction. Fail after attaching and again
+    /// after detaching, so both assertions exercise rollback.
+    #[farhelm_testtrace::test]
+    async fn replacement_commits_checkout_membership_with_the_real_path() {
+        let (dir, store) = fresh_store().await;
+        let checkout = allocated_membership_fixture(&store, dir.path()).await;
+        let id = "legacy";
+        let row = StoredSession {
+            cwd: checkout.clone(),
+            ..launching_row(id)
+        };
+        store.insert_session(row, None).await.unwrap();
+        let new = || Replacement {
+            canonical_cwd: checkout.clone(),
+            ..replacement()
+        };
+        let before = replacement_row(&store, id);
+        assert_eq!(before["canonical_cwd"], rusqlite::types::Value::Null);
+        assert_eq!(
+            store.working_copy_member_count("checkout").await.unwrap(),
+            1
+        );
+        store
+            .conn
+            .lock()
+            .execute_batch(
+                "CREATE TRIGGER reject_claim BEFORE INSERT ON session_notifications
+                 WHEN EXISTS (SELECT 1 FROM working_copy_members WHERE session_id = NEW.session_id)
+                 BEGIN SELECT RAISE(ABORT, 'failed after attachment'); END;",
+            )
+            .unwrap();
+        let error = store
+            .begin_replacement(id, new(), false, None)
+            .await
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("failed after attachment"));
+        assert_eq!(replacement_row(&store, id), before);
+        assert_eq!(
+            store.working_copy_member_count("checkout").await.unwrap(),
+            1
+        );
+        store
+            .conn
+            .lock()
+            .execute_batch("DROP TRIGGER reject_claim")
+            .unwrap();
+        let claim = claimed(
+            store
+                .begin_replacement(id, new(), false, None)
+                .await
+                .unwrap(),
+        );
+        let opened = replacement_row(&store, id);
+        assert_eq!(
+            opened["canonical_cwd"],
+            rusqlite::types::Value::Text(checkout)
+        );
+        assert_eq!(
+            store.working_copy_member_count("checkout").await.unwrap(),
+            2
+        );
+        store
+            .conn
+            .lock()
+            .execute_batch(
+                "CREATE TRIGGER reject_undo BEFORE DELETE ON session_notifications
+                 WHEN NOT EXISTS (SELECT 1 FROM working_copy_members WHERE session_id = OLD.session_id)
+                 BEGIN SELECT RAISE(ABORT, 'failed after detachment'); END;",
+            )
+            .unwrap();
+        let error = store
+            .abort_relaunch_generation(id, claim.generation, &claim.prior)
+            .await
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("failed after detachment"));
+        assert_eq!(replacement_row(&store, id), opened);
+        assert_eq!(
+            store.working_copy_member_count("checkout").await.unwrap(),
+            2
+        );
     }
 
     /// Delete may leave the checkout registry alive for a borrower after its

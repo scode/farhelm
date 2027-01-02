@@ -231,7 +231,7 @@ impl PromptRecord {
         list: &mut UndeliveredList,
         mut missing: Vec<Undelivered>,
         seq: u64,
-    ) -> Vec<DirectAgentOutput> {
+    ) -> ListUpdate {
         missing.retain(|p| self.get(&p.prompt_id).is_none() && !list.contains(&p.prompt_id));
         for prompt in &mut missing {
             prompt.uncertain = false;
@@ -391,7 +391,7 @@ fn warning(text: String) -> DirectAgentOutput {
     }
 }
 
-/// One Restart can discover losses in several steps of the host read.
+/// Restart and Replace can discover losses in several steps of the host read.
 /// Count them as they happen. By the end some may have fallen off the
 /// list, and the list can also contain losses from a previous run.
 #[derive(Default, Debug)]
@@ -399,6 +399,8 @@ pub(crate) struct LossWarnings {
     notices: Vec<DirectAgentOutput>,
     prompts: usize,
     files: usize,
+    /// Preserve evidence of overflow even when replay trims the warning.
+    pub(crate) evicted: bool,
 }
 
 impl LossWarnings {
@@ -420,6 +422,7 @@ impl LossWarnings {
 
     /// List eviction is worth reporting but never counts as a lost prompt.
     pub(crate) fn eviction(&mut self, notice: Option<DirectAgentOutput>) {
+        self.evicted |= notice.is_some();
         self.notices.extend(notice);
     }
 
@@ -439,6 +442,14 @@ impl LossWarnings {
     }
 }
 
+/// Replace rebuilds warnings from the surviving list. An eviction is
+/// the one warning that can't be reconstructed from what's left.
+#[derive(Default)]
+pub(crate) struct ListUpdate {
+    pub(crate) warnings: Vec<DirectAgentOutput>,
+    pub(crate) evicted: bool,
+}
+
 /// Kept separately from the transcript so output alone cannot evict the
 /// only copy of a message.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -454,13 +465,15 @@ impl UndeliveredList {
         &mut self,
         losses: &[Undelivered],
         queued: &[(wire::QueuedPrompt, String)],
-    ) -> Vec<DirectAgentOutput> {
+    ) -> ListUpdate {
         if losses.is_empty() {
-            return Vec::new();
+            return ListUpdate::default();
         }
         let mut warnings = Self::warnings(losses, queued);
-        warnings.extend(self.append(losses));
-        warnings
+        let eviction = self.append(losses);
+        let evicted = eviction.is_some();
+        warnings.extend(eviction);
+        ListUpdate { warnings, evicted }
     }
 
     /// A retired host leaves no transcript. Rebuild just the prompt warnings from the list,
@@ -474,7 +487,7 @@ impl UndeliveredList {
         warnings.finish()
     }
 
-    /// Joining two lists on Restart can evict entries even if neither list filled up on its own.
+    /// Joining two lists at close can evict entries even if neither list filled up on its own.
     /// Only that eviction needs a new warning. Measure each entry once, including commas and
     /// brackets, since a migration can settle thousands at once.
     pub(crate) fn append(&mut self, losses: &[Undelivered]) -> Option<DirectAgentOutput> {
@@ -491,12 +504,16 @@ impl UndeliveredList {
         }
         if self.0.len() > keep {
             self.0.drain(..self.0.len() - keep);
-            return Some(warning(
-                "Farhelm ran out of room for undelivered prompts and dropped the oldest ones."
-                    .into(),
-            ));
+            return Some(Self::eviction_warning());
         }
         None
+    }
+
+    /// Shared by the original append and the warning rebuilt on Replace.
+    pub(crate) fn eviction_warning() -> DirectAgentOutput {
+        warning(
+            "Farhelm ran out of room for undelivered prompts and dropped the oldest ones.".into(),
+        )
     }
 
     /// Measure escaped text and paths as stored. Restore must impose

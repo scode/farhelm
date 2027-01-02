@@ -1,4 +1,4 @@
-//! Restart from the first durable change to the launch through the reply.
+//! Restart and in-place Replace from the first durable change through the reply.
 //!
 //! 1. Record the launch before starting anything. Prepare the listing and
 //!    any notice, then detach the viewer. A refusal before the claim can
@@ -12,7 +12,11 @@
 //!    can need the same lock exclusively (R-JNRMR). Keep the old host's
 //!    history until publication, even when the write failed (R-5S878).
 //! 5. Report the failed write or describe the published session. Neither
-//!    error can undo the restart (R-C0AHZ).
+//!    error can undo the launch (R-C0AHZ).
+//!
+//! A Restart can still read the same agent's host when saving the undo
+//! failed. An in-place Replace must stay with the new agent everywhere
+//! unless the undo committed. Neither host has to know the other's kind.
 //!
 //! The two starts supply evidence, not a common recipe for shutdown.
 //! A terminal can fail before it starts anything, or stop cleanup before
@@ -27,14 +31,61 @@ use super::{
     SessionLaunch, SimulatedCrash, Supervisor, launch_scope_unit,
 };
 use crate::store::{
-    LastOutcome, OfferBasis, RelaunchClaim, RelaunchDecision, TerminalKind, Transition,
+    LastOutcome, OfferBasis, RelaunchClaim, RelaunchDecision, Replacement, TerminalKind, Transition,
 };
 use tokio::sync::OwnedRwLockReadGuard;
+
+/// Isolate the capture from late writes to the old run's cell. Everything
+/// else here still describes that run, including its host and history.
+pub(super) fn with_capture(
+    entry: &SessionEntry,
+    capture: super::CaptureState,
+) -> Arc<SessionEntry> {
+    Arc::new(SessionEntry {
+        info: entry.info.clone(),
+        terminal: entry.terminal.clone(),
+        direct: entry.direct.clone(),
+        run: super::RunCells {
+            capture: Arc::new(std::sync::Mutex::new(capture)),
+            ..entry.run.clone()
+        },
+        session: entry.session.clone(),
+        snapshot: entry.snapshot.clone(),
+        canonical_cwd: entry.canonical_cwd.clone(),
+        generation: entry.generation,
+        agent_instance: entry.agent_instance.clone(),
+        scope: entry.scope.clone(),
+    })
+}
+
+/// Restore exactly what the claim withdrew. A chat's last conversation
+/// can be newer than the one it was safe to record, or the claim can
+/// have found the capture withdrawn while a clear was in progress.
+pub(super) fn restored_entry(
+    entry: &Arc<SessionEntry>,
+    claim: &RelaunchClaim,
+) -> Arc<SessionEntry> {
+    let Some((conversation, _, ownership_version)) = claim.prior.cleared_capture.as_ref() else {
+        return Arc::clone(entry);
+    };
+    let capture = match conversation {
+        Some(id) => super::CaptureState::Reported {
+            conversation: id.clone(),
+            ownership_version: *ownership_version,
+        },
+        None => super::CaptureState::Unclaimed,
+    };
+    with_capture(entry, capture)
+}
 
 /// What the caller checked before stopping, and the launch records it found.
 /// A later host can survive a restored backup. Even an undo must leave that
 /// host discoverable rather than restoring a stale address (R-H47Y8).
 pub(super) struct Opening<'a> {
+    /// A chat Restart can skip the post-publication profile cleanup
+    /// only when it found neither a profile record nor a terminal launch.
+    /// Terminal Restart and changing agents always run it.
+    pub(super) retire_profiles: bool,
     pub(super) basis: OfferBasis,
     pub(super) scoped: bool,
     pub(super) clear_capture: bool,
@@ -45,6 +96,69 @@ pub(super) struct Opening<'a> {
     /// Restart may clear a Claude conversation when starting fresh. The
     /// transaction determines which conversation the notice should name.
     pub(super) fresh_start: Option<&'a SessionLaunch>,
+}
+
+/// A new agent has no Restart offer to compare. The transaction checks
+/// the launch number and agent ID the caller saw instead.
+pub(super) struct ReplaceOpening {
+    /// Covers the notice's conversation lookup and the claim that
+    /// clears it. Release before reconnecting or starting either host.
+    pub(super) capture: super::KeyedGuard,
+    pub(super) replacement: Replacement,
+    pub(super) scoped: bool,
+    pub(super) highest: Option<i64>,
+    pub(super) kept_later: bool,
+}
+
+/// How far Replace got. A failed reply alone says nothing about whether
+/// retrying would stop an agent that just started.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ReplaceFailure {
+    #[error("{0:#}")]
+    Refused(#[from] anyhow::Error),
+    /// The stop may itself have failed. The cause says how far it got.
+    #[error("{0:#}")]
+    Stopped(anyhow::Error),
+    #[error(
+        "The old agent was stopped. Farhelm restored its record because the new agent failed to start. {0:#}"
+    )]
+    Restored(anyhow::Error),
+    #[error(
+        "The old agent was stopped. Farhelm couldn't restore its record after the new agent failed to start. {0:#}"
+    )]
+    NotRestored(anyhow::Error),
+    #[error(
+        "The old agent was stopped. Farhelm couldn't confirm whether the new agent started. {0:#}"
+    )]
+    Unclear(anyhow::Error),
+    #[error(
+        "The old agent was stopped. The new agent started but Farhelm couldn't save that it started. {0:#}"
+    )]
+    RunningUnsaved(anyhow::Error),
+    #[error("The old agent was stopped and the new agent started. {0:#}")]
+    Published(anyhow::Error),
+    /// A panic or cancellation can precede even the first consent check.
+    #[error(
+        "Farhelm couldn't tell whether the old agent stopped or the new one started. Check the session before trying again."
+    )]
+    TaskFailed(#[from] tokio::task::JoinError),
+}
+
+impl ReplaceFailure {
+    /// Preserve Restart's original error chain, including typed refusals
+    /// inspected by the handler and simulated crashes inspected by tests.
+    fn into_cause(self) -> anyhow::Error {
+        match self {
+            Self::Refused(e)
+            | Self::Stopped(e)
+            | Self::Restored(e)
+            | Self::NotRestored(e)
+            | Self::Unclear(e)
+            | Self::RunningUnsaved(e)
+            | Self::Published(e) => e,
+            Self::TaskFailed(error) => error.into(),
+        }
+    }
 }
 
 /// Proof from the failed start, before any attempt to restore the previous run.
@@ -125,14 +239,14 @@ pub(super) trait OldAgent {
     /// Keep the session visible while the new agent starts.
     async fn prepare(&self, _sup: &Supervisor, _original: &SessionEntry) {}
 
-    /// An undo can fail or find no row. Only the old agent knows what
-    /// can still be read in each case.
+    /// Use the generation returned by the undo for every restored writer.
+    /// Only a Restart may reuse the old host when the undo didn't stick.
     async fn restore(
         &self,
         sup: &Supervisor,
         claim: &RelaunchClaim,
         error: anyhow::Error,
-        undo: anyhow::Result<bool>,
+        undo: anyhow::Result<Option<i64>>,
     ) -> anyhow::Error;
 
     /// A deleted session can leave an old terminal host to end. A chat
@@ -148,7 +262,7 @@ pub(super) trait OldAgent {
 
     /// Publication makes it safe to retire the old host. At an injected
     /// crash leave the host for reload and release only local state.
-    async fn end_old(&self, sup: &Supervisor, claim: &RelaunchClaim, interrupted: bool);
+    async fn end_old(&self, sup: &Supervisor, interrupted: bool);
 }
 
 /// A new agent supplies its own evidence about what survived a failed
@@ -223,9 +337,9 @@ pub(super) trait NewAgent {
     fn reply(&self, published: Self::Published) -> SessionInfo;
 }
 
-/// Own the only rollback point. An error from confirmation, old-host
-/// cleanup or describing the checkout cannot reach the failed-start arm.
-pub(super) async fn run<N: NewAgent>(
+/// A change of settings can still continue the same agent. That is
+/// what makes its old host usable even when the undo couldn't be saved.
+pub(super) async fn restart<N: NewAgent>(
     sup: &Supervisor,
     entry: &SessionEntry,
     opening: Opening<'_>,
@@ -263,10 +377,123 @@ pub(super) async fn run<N: NewAgent>(
     if opening.kept_later {
         claim.prior.keep_later_host();
     }
+    let policy = Policy {
+        same_agent: true,
+        retire_profiles: opening.retire_profiles,
+        fresh_start: opening.fresh_start,
+    };
+    run(sup, entry, claim, policy, old, new, input)
+        .await
+        .map_err(ReplaceFailure::into_cause)
+}
+
+/// The old agent is already stopped. A failed claim can still reconnect
+/// its host. After a claim only a successful undo permits that.
+pub(super) async fn replace<N: NewAgent>(
+    sup: &Supervisor,
+    entry: &SessionEntry,
+    opening: ReplaceOpening,
+    old: impl OldAgent,
+    new: N,
+    input: N::Input,
+) -> Result<SessionInfo, ReplaceFailure> {
+    let id = &entry.info.id;
+    let decision = sup
+        .store
+        .begin_replacement(id, opening.replacement, opening.scoped, opening.highest)
+        .await;
+    drop(opening.capture);
+    let mut claim = match decision {
+        Ok(RelaunchDecision::Claimed(claim)) => claim,
+        Ok(RelaunchDecision::Gone) => {
+            let error = remove_deleted(sup, entry, &old, anyhow::anyhow!(
+                "The old agent was stopped, but the session was deleted before the new agent could start."
+            )).await;
+            return Err(ReplaceFailure::Stopped(error));
+        }
+        Ok(RelaunchDecision::OfferChanged) => {
+            old.refused(sup).await;
+            return Err(ReplaceFailure::Stopped(anyhow::anyhow!(
+                "The old agent was stopped, but the session's launch changed before the new agent could start."
+            )));
+        }
+        Err(error) => {
+            old.refused(sup).await;
+            return Err(ReplaceFailure::Stopped(error.context(
+                "The old agent was stopped, but Farhelm couldn't record the new launch.",
+            )));
+        }
+    };
+    if opening.kept_later {
+        claim.prior.keep_later_host();
+    }
+    let policy = Policy {
+        same_agent: false,
+        retire_profiles: true,
+        fresh_start: None,
+    };
+    run(sup, entry, claim, policy, old, new, input).await
+}
+
+/// What is still valid across the claim, independently of either host's
+/// kind. Only restarting the same agent can drop a Claude conversation.
+struct Policy<'a> {
+    same_agent: bool,
+    retire_profiles: bool,
+    fresh_start: Option<&'a SessionLaunch>,
+}
+
+/// A terminal was taken off the map. A chat stayed there while the new
+/// agent started. Never remove an entry someone else has since installed.
+async fn remove_old_entry(sup: &Supervisor, entry: &SessionEntry) {
+    let mut sessions = sup.sessions.lock().await;
+    let id = &entry.info.id;
+    if sessions
+        .get(id)
+        .is_some_and(|current| std::ptr::eq(current.as_ref(), entry))
+    {
+        sessions.remove(id);
+        sup.hint_sessions_changed();
+    }
+}
+
+/// A deleted row has no use for the previous history even when the
+/// replacement never started. Keep the socket protected through teardown.
+async fn remove_deleted(
+    sup: &Supervisor,
+    entry: &SessionEntry,
+    old: &impl OldAgent,
+    mut error: anyhow::Error,
+) -> anyhow::Error {
+    let mut teardown = Vec::new();
+    old.tear_down(sup, &mut teardown).await;
+    old.abandon();
+    remove_old_entry(sup, entry).await;
+    if !teardown.is_empty() {
+        error = error.context(format!(
+            "Farhelm couldn't finish cleanup of {}",
+            teardown.join(", ")
+        ));
+    }
+    error
+}
+
+/// Own the only rollback point. An error from confirmation, old-host
+/// cleanup or describing the checkout cannot reach the failed-start arm.
+async fn run<N: NewAgent>(
+    sup: &Supervisor,
+    entry: &SessionEntry,
+    claim: RelaunchClaim,
+    policy: Policy<'_>,
+    old: impl OldAgent,
+    new: N,
+    input: N::Input,
+) -> Result<SessionInfo, ReplaceFailure> {
+    let id = &entry.info.id;
     old.prepare(sup, entry).await;
     // Only the transaction can say which conversation it actually cleared.
     // Record the notice before the start, since an orderly stop needn't wait for publication.
-    let dropped = opening.fresh_start.and_then(|launch| {
+    let dropped = policy.fresh_start.and_then(|launch| {
         let (conversation, ..) = claim.prior.cleared_capture.as_ref()?;
         Some((
             launch,
@@ -286,11 +513,13 @@ pub(super) async fn run<N: NewAgent>(
     let generation = claim.generation;
     let scope = launch_scope_unit(id, generation, claim.scoped);
     let finish_failure = async |restored: bool| {
-        if dropped.is_some() {
-            if restored {
+        if dropped.is_some() || !policy.same_agent {
+            if restored && dropped.is_some() {
                 sup.withdraw_conversation_dropped(id, generation).await;
             }
-            sup.reload_notification_cell(id).await;
+            if sup.reload_notification_cell(id).await && !policy.same_agent {
+                sup.hint_sessions_changed();
+            }
         }
         old.finish_failure(sup).await;
     };
@@ -320,31 +549,8 @@ pub(super) async fn run<N: NewAgent>(
             {
                 failure = RelaunchFailure::uncertain(crash, Default::default());
             }
-            let (error, restored) = match failure.disposition {
-                RelaunchDisposition::BeforeSpawn | RelaunchDisposition::Definitive => {
-                    let undo = sup.store.abort_relaunch(id, generation, &claim.prior).await;
-                    let restored = matches!(undo, Ok(true));
-                    (
-                        old.restore(sup, &claim, failure.error, undo).await,
-                        restored,
-                    )
-                }
-                RelaunchDisposition::Ambiguous(evidence) => {
-                    old.abandon();
-                    (
-                        new.ambiguous(
-                            sup,
-                            &claim,
-                            failure.error,
-                            evidence,
-                            failure.scope_cleanup_unconfirmed,
-                        )
-                        .await,
-                        false,
-                    )
-                }
-            };
-            finish_failure(restored).await;
+            let error = recover(sup, entry, &claim, &policy, &old, &new, failure).await;
+            finish_failure(matches!(error, ReplaceFailure::Restored(_))).await;
             return Err(error);
         }
     };
@@ -367,8 +573,11 @@ pub(super) async fn run<N: NewAgent>(
             old.tear_down(sup, &mut teardown).await;
             old.abandon();
             let error = new.deleted(sup, &claim, host, teardown).await;
+            if !policy.same_agent {
+                remove_old_entry(sup, entry).await;
+            }
             finish_failure(false).await;
-            return Err(error);
+            return Err(ReplaceFailure::Unclear(error));
         }
         Err(error) => {
             new.unconfirmed(&error);
@@ -381,20 +590,110 @@ pub(super) async fn run<N: NewAgent>(
     // Ending either host can need this lock exclusively.
     drop(spawning);
     new.published(sup, &published);
+    // The claim's notification can no longer be withdrawn. A list may
+    // already have consumed the publication hint before this read.
+    if !policy.same_agent && sup.reload_notification_cell(id).await {
+        sup.hint_sessions_changed();
+    }
     let result = if unsaved.is_none() {
         sup.host_restart_fault(HostRestartStage::BeforeOldHostEnded)
     } else {
         Ok(())
     };
-    old.end_old(sup, &claim, result.is_err()).await;
-    result?;
+    old.end_old(sup, result.is_err()).await;
+    result.map_err(ReplaceFailure::Published)?;
+    if policy.retire_profiles {
+        crate::service::launch_artifacts::retire_superseded_profiles(
+            &sup.state_dir,
+            id,
+            generation,
+        )
+        .await;
+    }
     if let Some(error) = unsaved {
-        return Err(error.context(
+        return Err(ReplaceFailure::RunningUnsaved(error.context(
             "confirming the relaunch in the database; the agent is running and the \
              session lists as unknown until the next observation",
-        ));
+        )));
     }
-    sup.restart_reply(new.reply(published)).await
+    let mut info = new.reply(published);
+    if !policy.same_agent {
+        info.notifications = crate::service::notifications::notification_wire(
+            &entry
+                .session
+                .notifications
+                .lock()
+                .expect("notification cell poisoned"),
+        );
+    }
+    sup.restart_reply(info)
+        .await
+        .map_err(ReplaceFailure::Published)
+}
+
+/// Proof that the new agent is gone permits an undo. For a change of
+/// agent it takes a second proof, a committed undo, to show the old host.
+/// Keep the failed generation for any cleanup owed to that launch.
+async fn recover<N: NewAgent>(
+    sup: &Supervisor,
+    entry: &SessionEntry,
+    claim: &RelaunchClaim,
+    policy: &Policy<'_>,
+    old: &impl OldAgent,
+    new: &N,
+    failure: RelaunchFailure<N::Evidence>,
+) -> ReplaceFailure {
+    let id = &entry.info.id;
+    let generation = claim.generation;
+    let mut error = failure.error;
+    let (evidence, outcome): (_, fn(anyhow::Error) -> ReplaceFailure) = match failure.disposition {
+        RelaunchDisposition::BeforeSpawn | RelaunchDisposition::Definitive => {
+            let undo = sup
+                .store
+                .abort_relaunch_generation(id, generation, &claim.prior)
+                .await;
+            match undo {
+                Ok(Some(_)) => {
+                    return ReplaceFailure::Restored(old.restore(sup, claim, error, undo).await);
+                }
+                _ if policy.same_agent => {
+                    return ReplaceFailure::NotRestored(old.restore(sup, claim, error, undo).await);
+                }
+                Ok(None) => error = error.context("The session no longer holds this launch."),
+                Err(why) => {
+                    error = error.context(format!("Saving the previous launch failed. {why:#}"))
+                }
+            }
+            // Nothing survived the start. Publish the new settings with
+            // no host and, for a chat, only its carried undelivered list.
+            (N::Evidence::default(), ReplaceFailure::NotRestored)
+        }
+        RelaunchDisposition::Ambiguous(evidence) => (evidence, ReplaceFailure::Unclear),
+    };
+
+    // A missed update compares the generation too. Only a successful
+    // lookup finding no row proves deletion (R-9A5TQ).
+    if !policy.same_agent && matches!(sup.store.session(id).await, Ok(None)) {
+        if failure.scope_cleanup_unconfirmed
+            && let Err(why) = sup.store.record_pending_scope_cleanup(id, generation).await
+        {
+            error = error.context(format!("Saving cleanup for the next start failed. {why:#}"));
+        }
+        return outcome(
+            remove_deleted(sup, entry, old, error.context("The session was deleted.")).await,
+        );
+    }
+    old.abandon();
+    outcome(
+        new.ambiguous(
+            sup,
+            claim,
+            error,
+            evidence,
+            failure.scope_cleanup_unconfirmed,
+        )
+        .await,
+    )
 }
 
 impl Supervisor {

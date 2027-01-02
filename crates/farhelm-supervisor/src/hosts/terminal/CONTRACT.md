@@ -92,13 +92,14 @@ socket directories, client tags, discovery and `stop-terminal-hosts` live in the
   reads size, completed resize request and size change count together. Both counters start over on re-adoption. The
   host's size at adoption is available before replay finishes. The shared notifier wakes the reap pass so exits are
   recorded promptly.
-- R-KQHJK: Stop, tab Close, Restart, Delete and the rollback of a create or a Restart whose host started take their kill
-  root from the host's child (a terminal host's, or a directly integrated agent's agent host's) as pinned at adoption or
-  over a recorded host's verified connection, re-checked against the process table, also when only that child still
-  runs. A host never read to pin it gives no root (R-JTD92). For a chat host settled by either Restart or a terminal
-  host settled by chat Restart, keep that connection through the sweep for shutdown afterwards. Drop a transcript
-  reader's connection after the read, keeping the pin. See the detail on an unread child for when a failed create
-  signals a verified agent host and when a failed Restart leaves it running or cannot confirm cleanup.
+- R-KQHJK: Stop, tab Close, Restart, in-place Replace, Delete and the rollback of a create, Restart or in-place Replace
+  whose host started take their kill root from the host's child (a terminal host's, or a directly integrated agent's
+  agent host's) as pinned at adoption or over a recorded host's verified connection, re-checked against the process
+  table, also when only that child still runs. A host never read to pin it gives no root (R-JTD92). For a chat host
+  settled by either Restart or a terminal host settled by chat Restart, keep that connection through the sweep for
+  shutdown afterwards. Drop a transcript reader's connection after the read, keeping the pin. See the detail on an
+  unread child for when a failed create signals a verified agent host and when a failed Restart leaves it running or
+  cannot confirm cleanup.
 - R-EXVER: The host carries no session marker and is outside the launch's scope, so Stop leaves the host running and
   showing the final screen.
 - R-2SM19: A launch that never started is classified, and quoted from the emulator's screen (a directly integrated
@@ -369,6 +370,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::the_tic
 review
 
 ### R-KQHJK: Kill roots for Stop, tab Close, Restart and Delete
+
+An in-place Replace follows the same rules as Restart, including on rollback.
 
 Stop, Restart and Delete take the root of their process sweep from the host's child as pinned at adoption (pid plus
 start identity), re-checked against the process table, also when they find no live agent but that pinned child still

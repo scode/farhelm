@@ -29,6 +29,19 @@ where a later entry describes one of those decisions at more length, it repeats 
   A scan of the 40 release tags up to v0.49.0-rc.8 found no case among the protocol's types where it had been missed.
   The accepted cost is that going back a version is blocked somewhat more often.
 
+## Replacing the agent in place
+
+- 2026-12-31 (R-FWBYQ, R-6T2HM) The maintainer chose to keep the session and its tabs, clear the old transcript or
+  scrollback and give the user the old conversation ID when known. Stop the agent first so two agents can't edit the
+  same folder. A definitive failure restores the old session record but leaves the old agent stopped. A confirmed start
+  counts even if the agent then fails.
+- 2027-01-01 (R-FWBYQ, R-KTME5) The maintainer chose Restart's checks on a managed checkout. Starting a new session in
+  the same folder could miss a changed checkout. A switch from chat to a terminal agent loses even undelivered messages,
+  since there is no prompt box there. Source for both decisions is the effort `replace-agent-in-place`.
+- 2027-01-01 (R-6T2HM) The maintainer accepted that replacing one chat with another can lose undelivered messages if the
+  supervisor stops after recording the launch and before a new host holds them, even if the old host saved them. See the
+  effort `replace-agent-in-place`, "While planning milestone 5".
+
 ## Restoring a session whose agent changed
 
 - 2026-12-31 (R-6BT3F) The maintainer limited the 2026-12-24 decision to later launches of the same agent. If the

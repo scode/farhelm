@@ -83,9 +83,9 @@ maps them onto replies.
 **Unsaved conversation**
 
 - R-09ZDC: `unsaved_conversation` is an additive wire string, omitted when absent. With nothing saved, it names the
-  recordable conversation last seen before a direct agent's host went, even across pending or failed starts (detail). It
-  is for display only and never authorizes a resume. An unconfirmed Codex (Farhelm) or Claude (Farhelm) root hides both
-  its ID and any earlier one. The app omits Claude (Farhelm) IDs from Restart help.
+  recordable conversation last seen before a direct agent's host went, even across pending or failed starts of the same
+  agent (detail). It is for display only and never authorizes a resume. An unconfirmed Codex (Farhelm) or Claude
+  (Farhelm) root hides both its ID and any earlier one. The app omits Claude (Farhelm) IDs from Restart help.
 
 **Last activity**
 
@@ -143,8 +143,8 @@ maps them onto replies.
 **Notifications**
 
 - R-DDMCR: The listing carries a session's last 10 notifications as sequence, time, text, an additive `resolved` bool
-  and additive optional IDs to copy (a dropped Claude conversation's, unconfirmed Podman containers'). Kind and launch
-  generation never go on the wire.
+  and additive optional IDs to copy (a dropped Claude conversation's, a replaced agent's conversation's, unconfirmed
+  Podman containers'). Kind and launch generation never go on the wire.
 - R-XWYAY: A Podman cleanup failure that reports different containers updates its launch's warning with a new sequence.
 - R-8CRM9: Terminal Codex, Grok, Pi and OMP warn only on withdrawal for missing evidence. Codex (Farhelm) warns when
   Codex refuses to read the session's own saved thread on Restart, even when the user enters that ID in **Restart
@@ -381,12 +381,12 @@ test:crates/farhelm-proto/src/lib.rs::workspace_trust_hint_defaults_off_and_roun
 Set `SessionInfo.unsaved_conversation` only while Restart is `not_captured` with no saved conversation and the capture
 would record the ID. An unconfirmed Codex (Farhelm) or Claude (Farhelm) root supersedes earlier observations without
 supplying an ID of its own (R-W5NN8). Use the last conversation seen before the runtime's host went. Keep using it
-across later starts until a new run reports a conversation (R-BQ832). That includes a failed start that left no runtime,
-and a pending or failed opening while the new runtime is connected or once its host is gone. A runtime still connecting,
-reconnecting, closed or done retrying never sets the field (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`,
-R-K32D7), nor does a cleared conversation no accepted checkpoint holds (R-BWGME) or a run that can continue none
-(R-A6JEC). Changes to the field owe a listing hint (R-MQYER), including when the host goes or a later save clears the
-field.
+across later starts of the same agent until a new run reports a conversation (R-BQ832). That includes a failed start
+that left no runtime, and a pending or failed opening while the new runtime is connected or once its host is gone. A
+runtime still connecting, reconnecting, closed or done retrying never sets the field
+(`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-K32D7), nor does a cleared conversation no accepted
+checkpoint holds (R-BWGME) or a run that can continue none (R-A6JEC). Changes to the field owe a listing hint (R-MQYER),
+including when the host goes or a later save clears the field.
 
 The supervisor does not store the field, so restarting it clears the field. Older senders and rows the helm cached
 before the field existed read as absent. Helm cache merges take the incoming value. The supervisor decides whether to
@@ -727,15 +727,17 @@ enforced_by: review
 
 The listing carries the last 10 on `SessionInfo::notifications` as sequence number, time, text, a `resolved` bool (false
 is omitted and is the decode default), and the IDs its text names for the client to offer to copy.
-`dropped_conversation_id` and `podman_container_ids` are omitted when absent and decode by default to no ID and an empty
-list respectively. Kind and generation stay private to the store and the supervisor's in-memory notification snapshot.
-The collection and these extensions are additive with decode defaults. A peer predating notifications sees or sends
-none. One predating only the IDs still sees or sends the text, with no protocol bump.
+`dropped_conversation_id` names a dropped Claude conversation or the conversation of an agent replaced in place. It and
+`podman_container_ids` are omitted when absent and decode by default to no ID and an empty list respectively. Kind and
+generation stay private to the store and the supervisor's in-memory notification snapshot. The collection and these
+extensions are additive with decode defaults. A peer predating notifications sees or sends none. One predating only the
+IDs still sees or sends the text, with no protocol bump.
 
 Why: an enum on `SessionInfo` that a newer supervisor extended would make the whole record fail to decode in an older
 helm, which drops a session it cannot decode.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::notification_resolution_is_an_additive_wire_flag,
+test:crates/farhelm-supervisor/src/service/notifications.rs::replacement_names_the_old_agents_conversation_without_promising_resume,
 test:crates/farhelm-proto/src/lib.rs::notification_ids_are_optional_on_the_wire,
 test:crates/farhelm-supervisor/src/store.rs::session_notifications_cap_once_per_launch_and_follow_the_session, review
 

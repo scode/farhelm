@@ -5,6 +5,12 @@ cited rule; nothing here is a current rule.
 
 ## Recovering a chat
 
+- 2027-01-01 (R-1PMHJ, R-KMFRF, R-BQ832, R-K32D7, R-ACCKR) An in-place Replace can discover work just as Restart can.
+  Refusal for lack of consent reconnects the chat it read, even an idle one when another launch caused the refusal. Once
+  replaced, its last conversation can identify what the user lost, but can't count for the new agent. Only undelivered
+  messages carry over between chats. A successful undo gets a fresh launch number to exclude late writes from the
+  replacement. See plan `replace-agent-in-supervisor`.
+
 - 2027-01-01 (R-BQ832) A chat Restart used to treat a terminal launch record as damage. It can be a replaced agent's.
   Restart requires an answer from a surviving host and an exact launch match, since Delete's checks alone would allow
   ending a silent host or a tab. Source is plan `tell-agents-apart`.
