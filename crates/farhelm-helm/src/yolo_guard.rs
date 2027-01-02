@@ -778,6 +778,36 @@ mod tests {
         }
     }
 
+    /// An update must not take agent-driven Clone and Replace away from a
+    /// Guarded Grok Build session nobody changed. On a host that asks before
+    /// YOLO, the copy is allowed only while the saved commands still equal
+    /// what Farhelm composes, so both are spelled out here as earlier releases
+    /// stored them.
+    #[farhelm_testtrace::test]
+    async fn a_guarded_grok_build_session_from_an_earlier_release_can_be_copied() {
+        let harness = crate::rest_harness::idle_helm().await;
+        let host = crate::rest_harness::local_id(&harness.store).await;
+        harness
+            .store
+            .set_yolo_without_asking(host, false)
+            .await
+            .unwrap();
+        let stored: farhelm_proto::SessionLaunch = serde_json::from_value(serde_json::json!({
+            "kind": "agent",
+            "selection": {
+                "harness": "grok-build", "model": null, "effort": null, "permissions": "guarded"
+            },
+            "start": ["grok", "--no-leader", "--permission-mode", "auto", "{farhelm_args}"],
+            "resume": ["grok", "--no-leader", "--permission-mode", "auto",
+                       "--resume", "{conversation}", "{farhelm_args}"]
+        }))
+        .expect("a stored launch decodes");
+        assert_eq!(
+            check_agent(&harness.state, host, &stored).await.unwrap(),
+            AgentVerdict::Vouched
+        );
+    }
+
     /// A matching command proves what Farhelm composed, but only request
     /// provenance says whether the agent chose its wrapper. The approval
     /// exception covers that one choice without admitting a YOLO launch.

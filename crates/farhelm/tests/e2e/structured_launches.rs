@@ -2067,7 +2067,7 @@ async fn grok_build_retries_use_the_hook_consent_accepted_before_the_crash() {
         .await;
         let launch = declared_command(
             &format!(
-                "{} --no-leader {{farhelm_args}}",
+                "{} {{farhelm_args}}",
                 shell_words::quote(fixture.grok_program().to_str().unwrap())
             ),
             LaunchHarness::GrokBuild,

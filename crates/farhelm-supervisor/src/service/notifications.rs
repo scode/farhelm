@@ -280,7 +280,9 @@ fn conversation_dropped_text(launch: &SessionLaunch, conversation: &str) -> Stri
 /// The caller has checked that this launch has a resume command and its hook should report by the first
 /// prompt, so both name and timing exist. For reporters passed as launch arguments, custom-command advice names the supported
 /// hook placeholder even for legacy sessions whose command predates it. Persistent configuration uses feedback
-/// guidance because changing the launch arguments cannot repair those hooks.
+/// guidance because changing the launch arguments cannot repair those hooks. Grok Build is both: its hooks are in a
+/// file, but Farhelm accepts their reports only from a private backend (R-ZWC3B), and `{farhelm_args}` is the usual
+/// way a command gets one. So a command gets that advice too, and the feedback request for when it isn't the cause.
 pub(crate) fn hook_silent_text(
     kind: AgentKind,
     launch_kind: LaunchKind,
@@ -306,9 +308,15 @@ pub(crate) fn hook_silent_text(
         }
         // A first turn can still be running when the timer fires. Only the
         // startup ID is overdue, even for a conversation with no records yet.
+        let next = match launch_kind {
+            LaunchKind::Command => {
+                "Check that your custom command passes on {farhelm_args}. If it already does, please"
+            }
+            LaunchKind::Agent | LaunchKind::Legacy => "Please",
+        };
         return format!(
             "Restart normally becomes available {timing}. Farhelm hasn’t received that ID. \
-             Until it does, Restart cannot resume this conversation.{reopen} Please send feedback from the help (?) menu."
+             Until it does, Restart cannot resume this conversation.{reopen} {next} send feedback from the help (?) menu."
         );
     }
     let (missed, please) = if readiness.comes_with_first_prompt()
@@ -1210,6 +1218,15 @@ mod tests {
         );
         assert!(
             !hook_silent_text(AgentKind::Codex, LaunchKind::Command, false).contains("--settings")
+        );
+        // A composed Grok launch carries its backend option itself. Only a
+        // command can lose Farhelm's on the way, and someone whose command
+        // doesn't still needs a next step.
+        assert!(
+            hook_silent_text(AgentKind::Grok, LaunchKind::Command, true).ends_with(
+                "Restart cannot resume this conversation. Check that your custom command passes on {farhelm_args}. \
+                 If it already does, please send feedback from the help (?) menu."
+            )
         );
         let old = hook_silent_text(AgentKind::Grok, LaunchKind::Agent, false);
         assert!(

@@ -33,8 +33,9 @@ Antigravity) is in the agent-integration part; the cross-harness Restart promise
 - R-1HHAJ: Grok runs the official unified Grok Build 2.x `grok` CLI. Guarded explicitly enables a check that can refuse
   an action or ask for approval even if the user's default is unrestricted. YOLO explicitly disables approval checks.
 - R-DGSFQ: Farhelm offers no Grok model picker and no effort picker, and refuses model and effort choices for Grok.
-- R-SJG9F: Every generated Grok command, fresh and resume, keeps the backend inside the session's tracked process tree,
-  passing the private backend option when required.
+- R-SJG9F: Every generated Grok command, fresh and resume, keeps the backend inside the session's tracked process tree.
+  A declared command gets the option through `{farhelm_args}` unless it seems to pick a backend or has the placeholder
+  after Grok's `--`.
 - R-VCH5M: A generated Grok resume keeps the permission flags before the unified CLI's exact conversation selector.
   Resume requires a verified capture and passes only its UUID as one literal selector value.
 - R-R817Q: Grok Build 2.x reads Waiting from recognized trust questions, approvals, questions and plan approvals, with
@@ -121,8 +122,40 @@ enforced_by: test:crates/farhelm-helm/src/launches.rs::grok_rejects_unverified_m
 
 A backend shared across sessions can issue callbacks from outside the session's tracked process tree.
 
+The option is `--no-leader`. Farhelm composes it into its own Grok Build commands, whose stored form stays what earlier
+releases stored: a retried create and an agent's copy of a Guarded session are both compared with it. A command that
+declares Grok Build gets the option through `{farhelm_args}` each time the session starts or restarts, whatever the hook
+and instruction settings.
+
+A custom command must put `{farhelm_args}` where Grok reads options. With the placeholder after Grok's bare `--` the
+command still runs, on start and Restart, but without Farhelm's option, which Grok would read as prompt text. A wrapper
+that accepts the placeholder's arguments but discards them also runs Grok without it. Unless such a command brings a
+private backend of its own, Farhelm can't verify a new conversation for Restart. Only one verified before can be
+restarted.
+
+Farhelm adds nothing when the command already gives Grok a literal `--no-leader` or its opposite, `--leader`. Grok
+refuses to start with both, and a command that asks for the shared backend keeps it on the same terms. Farhelm reads
+only the simple Bash command that holds `{farhelm_args}`, after each word before the placeholder that names `grok`, up
+to a bare `--`. It can't always tell Grok from a wrapper's value (`wrap --label grok --leader grok …`), so a wrapper's
+own `--leader` after such a word counts as Grok's and costs Restart. One before it, or elsewhere in the script, changes
+nothing.
+
+Farhelm takes a `grok` for the program when it is the first word, when a leading `env` runs it and has only options
+Farhelm knows, or, unless a leading `env` has an option Farhelm doesn't know, when it comes right after a `--`. What
+follows that Grok's own `--` is prompt text, even the word `grok`. In the first two cases the words before it don't
+count either.
+
+Farhelm can't see an option that a script, alias, variable or quoted command (`sh -c`, `env -S`) adds, or that follows a
+program with another name. There Grok gets `--no-leader` twice, which it accepts, or refuses to start because of a
+hidden `--leader`.
+
 enforced_by: test:crates/farhelm-helm/src/launches.rs::grok_compiles_native_launch_and_resume_template,
-test:crates/farhelm-supervisor/src/procs.rs::grok_build_requires_both_option_sets_on_their_own_processes
+test:crates/farhelm-helm/src/launches.rs::grok_build_composes_what_earlier_releases_stored,
+test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting,
+test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::a_declared_grok_command_gets_a_private_backend_unless_it_picks_one,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_private_backend_option_stays_out_of_a_declared_grok_commands_prompt,
+test:crates/farhelm-supervisor/src/procs.rs::grok_build_requires_both_option_sets_on_their_own_processes,
+test:crates/farhelm/tests/e2e/real_agent_capture/drift/declared_command.rs::drift_grok, review
 
 ### R-VCH5M: Resume keeps the flags, and waits for a verified conversation
 
@@ -171,8 +204,9 @@ review
 Pin the process that ran the hook after skipping hook trampolines. For Grok Build 2.x require the emitter's own verified
 private backend options and a `--listen` socket bound by the verified CLI layout to the process ID of the Grok
 invocation that started it through its verified launcher. That invocation must itself carry `--no-leader`. Require each
-option as a standalone argument before any `--` on its own process. A wrapper's option or a more distant ancestor's
-option never counts. Never accept a shared backend.
+option as a standalone argument before any `--` on its own process. `--no-leader` takes no value, so repeating it
+changes nothing (R-SJG9F); any other spelling of it, or `--leader` beside it, refuses the report. A wrapper's option or
+a more distant ancestor's option never counts. Never accept a shared backend.
 
 enforced_by: test:crates/farhelm-supervisor/src/procs.rs::grok_requires_no_leader_before_the_option_boundary,
 test:crates/farhelm-supervisor/src/procs.rs::grok_requires_the_emitters_own_backend_evidence,

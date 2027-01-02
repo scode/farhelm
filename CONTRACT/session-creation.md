@@ -580,8 +580,9 @@ enforced_by: review
 ### R-4Y697: {farhelm_args}
 
 `{farhelm_args}` marks where Farhelm places the declared agent type's own launch integration arguments (including the
-conversation-reporting hook, the instructions pointer and Codex's `--no-daemon`). For an agent type that takes no such
-arguments it is replaced by nothing, so the requirement never depends on which agent type was declared.
+conversation-reporting hook, the instructions pointer, Codex's `--no-daemon` and, for a declared command, Grok Build's
+`--no-leader`). For an agent type that takes no such arguments it is replaced by nothing, so the requirement never
+depends on which agent type was declared.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting,

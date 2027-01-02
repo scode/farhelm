@@ -14,9 +14,10 @@ until the harness crate exists.
 - R-K84W7: A legacy session goes through the previous release's injection (`AgentIntegration::inject_hooks`, with its
   shape checks and `env` prefix).
 - R-7PZ55: Outside legacy injection only OMP attribution, Codex's home probe (R-3E2NR, program word to run), Claude
-  (Farhelm)'s exact adapter command check (R-9GVWJ) and terminal Claude's `{farhelm_args}` read the command. Terminal
-  Claude skips hooks for literal `--settings` or `--settings=…` before `--` (past any agent wrapper, R-ESR6G). None
-  infers YOLO, agent type or resume.
+  (Farhelm)'s exact adapter command check (R-9GVWJ) and the `{farhelm_args}` of terminal Claude and Grok read the
+  command. Terminal Claude skips hooks for literal `--settings` or `--settings=…` before `--` (past any agent wrapper,
+  R-ESR6G). A declared Grok command gets `--no-leader` unless its Grok has a literal backend option or has the
+  placeholder after its bare `--` (R-SJG9F). None infers YOLO, agent type or resume.
 - R-89EZQ: Codex's `--no-daemon` precedes the hook flags in its `{farhelm_args}` and is absent from `hook_argv` and the
   frozen legacy injection (known gap in detail).
 - R-Z5CJW: Launch composition sees only the Codex endpoint descriptor or an instruction to restore Claude Code's
@@ -214,7 +215,11 @@ host's slot (R-CDEEH).
 
 On start and resume, terminal Claude's `{farhelm_args}` expansion checks literal words in a declared command or stored
 agent launch. It skips the hook for `--settings` or `--settings=…` before the first bare `--` (R-ESR6G). On agent
-launches the scan starts after `wrapper_prefix_words` (R-85Y2P). No reader infers YOLO, agent type or resume.
+launches the scan starts after `wrapper_prefix_words` (R-85Y2P). Grok's check (`grok_command_needs_a_backend`) reads
+only declared commands. It takes the words of the simple command that holds the placeholder from the Bash grammar
+(`farhelm_proto::command_shell::command_holding`), and looks after every word before the placeholder that names `grok`,
+each time up to a bare `--`. Once `grok_program` finds the program, that Grok's own `--` ends the search (R-SJG9F). It
+proves nothing about the backend that actually runs (R-ZWC3B). No reader infers YOLO, agent type or resume.
 
 enforced_by: review
 

@@ -98,6 +98,7 @@ mod tests {
             extra_instructions: None,
             generation: 1,
             overrides: &crate::agent_kind::ConfigOverrides::NONE,
+            declared_command: None,
         }
     }
 
