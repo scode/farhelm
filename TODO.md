@@ -94,6 +94,12 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   when a record names a terminal that a tab or another session holds. `replace-agent-in-supervisor` builds that check
   for the new Replace but leaves Restart alone, so use it here if it has landed. From plan `tell-agents-apart`.
 
+- **Set up Claude (Farhelm) from the app.** Remove the need to install Node.js and the Claude Agent SDK by hand on each
+  host. When the user clicks Set up, Farhelm downloads its own pinned, verified copies into its own folder on that host,
+  keeps them current with Farhelm updates, and uses no others. Nothing else uses them. Running sessions keep the
+  versions they started with until Restart or Replace. Effort: `efforts/direct-agent-experience.md`. Plan:
+  `plans/queue/claude-automatic-setup.md`.
+
 ## Plan follow-ups
 
 ## Near term
