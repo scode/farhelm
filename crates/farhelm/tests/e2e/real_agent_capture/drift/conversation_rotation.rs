@@ -25,8 +25,7 @@
 //! command matched, how to drive a command's picker, and the checks between the command and the next prompt. Those
 //! checks are limited to what the standalone audits this category replaced pinned (Claude's report on `/clear` itself,
 //! Codex's `/new` lag until the next prompt, and the `source` each of those reports carries) plus what the harness
-//! rules state (R-PBPAY, R-EFH4B, R-XW9NN). Grok Build's `/new` reports its ID immediately and defers Restart
-//! until the saved records arrive.
+//! rules state (R-PBPAY, R-EFH4B, R-XW9NN, R-YA6QK's Grok `/new` lag until the next prompt).
 //! For every other rotation the contract is only that the next prompt's turn commits the new conversation and Restart
 //! resumes it.
 //!
@@ -42,8 +41,8 @@ const COMMAND_LIMIT: Duration = Duration::from_secs(60);
 /// How long an unanswered keystroke waits before it is sent again. Keystroke bursts were seen to vanish on a loaded
 /// machine, while a retry sent before the vendor rendered the first one would leave `/new/new` in the composer.
 const KEY_RETRY: Duration = Duration::from_secs(2);
-/// The negative observation after Codex's `/new`: long enough for a report that came at the wrong moment to land,
-/// short enough not to stretch a case that already spends several turns.
+/// The negative observation after Codex's or Grok Build's `/new`: long enough for a report that came at the wrong
+/// moment to land, short enough not to stretch a case that already spends several turns.
 const BEFORE_PROMPT: Duration = Duration::from_secs(5);
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -142,10 +141,15 @@ enum BeforePrompt {
     /// Claude fires `SessionStart` on `/clear` itself, with no model turn: a new resumable capture appears before any
     /// prompt on the cleared chat.
     NewCapture,
-    /// Grok Build reports a new ID before input. Offering Restart on the old one would lose the switch.
-    NewPending,
-    /// Codex fires nothing on `/new` until the next prompt, so the old conversation stays the Restart target until
-    /// then. This is the lag a user sees too.
+    /// The agent fires nothing on `/new` until the next prompt, so the old conversation stays the Restart target until
+    /// then. This is the lag a user sees too, in Codex and in Grok Build.
+    ///
+    /// For Grok Build this is a gap the maintainer accepted, not behavior Farhelm wants (R-YA6QK). Grok 2.0.15 sent
+    /// its `SessionStart` on `/new` itself, and Farhelm withdrew Restart at once. 2.0.31 sends it with the next prompt,
+    /// and no other event says that the conversation was left. This check fails only when the Restart target changes
+    /// before the prompt is sent, as it would if the `SessionStart` came early again. Then require a pending new
+    /// conversation here instead, and remove the gap from R-YA6QK. It can't see a signal that Farhelm doesn't
+    /// subscribe to, such as a `SessionEnd` with a reason of its own.
     OldCaptureStays,
 }
 
@@ -191,7 +195,7 @@ const fn switch(command: &'static str, menu: &'static str, operation: Operation)
 /// Each harness that tracks conversations decides its rotation coverage here, so a new one is a compile error until
 /// it does. The menu lines were read from the installed CLIs at a 115-column terminal on 2026-11-27: Claude Code
 /// 2.1.332, Codex 0.172.0, Muse Code 1.4.25, Pi 1.6.1, OMP 19.2.1 and Antigravity CLI 1.5.18. Pi's and OMP's
-/// picker text was read the same day with `scripts/agent-tui.py`. Grok Build's menu was checked on 2.0.15.
+/// picker text was read the same day with `scripts/agent-tui.py`. Grok Build's menu was checked on 2.0.31.
 #[warn(clippy::wildcard_enum_match_arm)]
 fn rotation_spec(harness: LaunchHarness) -> Option<RotationSpec> {
     use BeforePrompt::*;
@@ -329,7 +333,7 @@ fn rotation_spec(harness: LaunchHarness) -> Option<RotationSpec> {
         GrokBuild => plain(
             const {
                 &[Rotation {
-                    before_prompt: NewPending,
+                    before_prompt: OldCaptureStays,
                     ..fresh("/new", "start a new session")
                 }]
             },
@@ -564,7 +568,7 @@ impl<'a> Capture<'a> {
 
     /// Whether the row still offers to resume the conversation whose hook runtime ID is `runtime`.
     ///
-    /// Only Codex's [`BeforePrompt::OldCaptureStays`] calls it.
+    /// Only [`BeforePrompt::OldCaptureStays`] calls it.
     fn holds(&self, runtime: &str) -> bool {
         self.offer == RestartOffer::Resume
             && self
@@ -725,7 +729,38 @@ async fn wait_for_capture(
     }
 }
 
+/// Fail if Restart's target is no longer the conversation `held` names. Reports the hooks have dropped are applied first,
+/// so one that came at the wrong moment can't hide in the supervisor's queue.
+async fn check_held(
+    term: &mut Terminal<'_>,
+    env: &DriftEnv<'_>,
+    id: &str,
+    log: &Path,
+    held: &Held,
+) -> DriftResult {
+    // An agent that died after the command would leave the old capture in place, so check it is alive before trusting
+    // the row.
+    term.check(&term.host.screen_tail(SCREEN_BYTES).to_lowercase(), true)
+        .await?;
+    env.sup.reconcile_for_test().await;
+    let snapshot = sample(env, id).await?;
+    if Capture::of(&snapshot).holds(&held.runtime) {
+        return Ok(());
+    }
+    Err(anyhow::anyhow!(
+        "the capture moved after {} before the next prompt (offer {:?})\nhook log tail:\n{}",
+        held.command,
+        snapshot.restart_offer,
+        log_tail(log)
+    )
+    .into())
+}
+
 /// Submit one seed turn and wait for its capture. A reply already on screen would let the wait pass on old text.
+///
+/// With `held`, Restart must still target that conversation once the prompt is typed, right before Enter. Otherwise a
+/// vendor that reports the switch when the user starts to type would pass, since the wait after the turn accepts the
+/// same capture either way. A report whose hook is still running at that moment is missed.
 #[allow(clippy::too_many_arguments)]
 async fn seed(
     term: &mut Terminal<'_>,
@@ -735,6 +770,7 @@ async fn seed(
     code_word: &str,
     hook_witness: HookWitness,
     previous: Option<&str>,
+    held: Option<&Held>,
     turned: bool,
 ) -> Result<SessionSnapshot, DriftError> {
     if reply_on_screen(&term.host.screen_tail(SCREEN_BYTES), code_word) {
@@ -742,6 +778,13 @@ async fn seed(
     }
     let acked_before = acknowledged_reports(&read_log(log)).count();
     term.type_text(&seed_prompt(code_word), turned).await?;
+    if let Some(held) = held {
+        check_held(term, env, id, log, held).await?;
+        println!(
+            "{}: the previous conversation was still the Restart target when the next prompt was sent",
+            held.command
+        );
+    }
     term.client.send_keys(term.channel, b"\r".to_vec()).await;
     let expected = TurnExpectation {
         reply: code_word,
@@ -1051,8 +1094,14 @@ struct Chain {
     latest_prompt: String,
 }
 
-/// Run the command, its picker or fork notice, and its pre-prompt check. Return any pending ID that the next
-/// turn must make resumable.
+/// The conversation that has to stay Restart's target until the prompt after `command` is sent, by its hook runtime ID.
+struct Held {
+    command: &'static str,
+    runtime: String,
+}
+
+/// Run the command, its picker or fork notice, and its pre-prompt check. Returns what the next prompt has to check again
+/// just before it is sent, where the old conversation must stay the Restart target until then.
 async fn rotate(
     term: &mut Terminal<'_>,
     env: &DriftEnv<'_>,
@@ -1061,7 +1110,7 @@ async fn rotate(
     spec: &RotationSpec,
     rotation: &Rotation,
     chain: &Chain,
-) -> Result<Option<String>, DriftError> {
+) -> Result<Option<Held>, DriftError> {
     let command = rotation.command;
     let before = Capture::of(&chain.current);
     let (Some(conversation), Some(previous)) = (before.conversation, before.selector) else {
@@ -1106,11 +1155,6 @@ async fn rotate(
         // echo fails `type_text`, and a prompt that lands in the old conversation leaves the resume target unchanged,
         // which `wait_for_capture` reports. Either failure after a rotation command can be this race rather than drift.
         BeforePrompt::Unspecified => Ok(None),
-        BeforePrompt::NewPending => {
-            wait_for_grok_start(env, term, id, log, GrokStart::NewAfter(&previous_runtime))
-                .await
-                .map(Some)
-        }
         BeforePrompt::NewCapture => {
             let deadline = tokio::time::Instant::now() + START_LIMIT;
             loop {
@@ -1138,30 +1182,16 @@ async fn rotate(
             }
         }
         BeforePrompt::OldCaptureStays => {
+            let held = Held {
+                command,
+                runtime: previous_runtime,
+            };
             let deadline = tokio::time::Instant::now() + BEFORE_PROMPT;
             while tokio::time::Instant::now() < deadline {
-                // An agent that died after the command would still leave the old capture in place, so the window
-                // would pass on a dead peer; check it is alive before trusting the row.
-                term.check(&term.host.screen_tail(SCREEN_BYTES).to_lowercase(), true)
-                    .await?;
-                // Apply any report the hooks have dropped, so a report that came at the wrong moment cannot hide in
-                // the supervisor's queue for the length of this window.
-                env.sup.reconcile_for_test().await;
-                let snapshot = sample(env, id).await?;
-                if !Capture::of(&snapshot).holds(&previous_runtime) {
-                    return Err(anyhow::anyhow!(
-                        "the capture moved after {command} before the next prompt (offer {:?})\nhook log tail:\n{}",
-                        snapshot.restart_offer,
-                        log_tail(log)
-                    )
-                    .into());
-                }
+                check_held(term, env, id, log, &held).await?;
                 pace().await;
             }
-            println!(
-                "{command}: the previous conversation stayed the Restart target until the next prompt"
-            );
-            Ok(None)
+            Ok(Some(held))
         }
     }
 }
@@ -1286,6 +1316,7 @@ async fn rotate_session<'a>(
         &first_word,
         hook_witness,
         None,
+        None,
         false,
     )
     .await?;
@@ -1302,7 +1333,7 @@ async fn rotate_session<'a>(
     };
     for rotation in spec.rotations {
         let command = rotation.command;
-        let pending = rotate(&mut term, env, id, &log, spec, rotation, &chain).await?;
+        let held = rotate(&mut term, env, id, &log, spec, rotation, &chain).await?;
         let previous = Capture::of(&chain.current).selector;
         let (rotated, word) = match rotation.operation {
             Operation::Fresh | Operation::Fork(_) => {
@@ -1315,18 +1346,10 @@ async fn rotate_session<'a>(
                     &word,
                     hook_witness,
                     previous,
+                    held.as_ref(),
                     true,
                 )
                 .await?;
-                if pending
-                    .as_deref()
-                    .is_some_and(|id| Capture::of(&rotated).selector != Some(id))
-                {
-                    return Err(anyhow::anyhow!(
-                        "{command} selected a different ID from the next turn"
-                    )
-                    .into());
-                }
                 println!("{command}: the next turn committed a different conversation");
                 (rotated, word)
             }
@@ -1437,8 +1460,9 @@ mod tests {
 
     /// Pre-prompt timing checks rest on when the vendor reports. A check set where the product's own declared timing
     /// contradicts it would fail live, or pass for the wrong reason. Specified: a startup source and a new capture on
-    /// the command itself only where capture precedes input. Grok Build must report a pending ID. The old capture
-    /// stays only where the report waits for the first prompt. The menu description never contains the command, and
+    /// the command itself only where capture precedes input. The old capture stays only where the report waits for the
+    /// first prompt, or on Grok Build, which reports its first conversation at startup but a `/new` only with the
+    /// next prompt (R-YA6QK). The menu description never contains the command, and
     /// with a realistic menu row (the command beside its description) on screen, a composer holding only a prefix
     /// waits while one holding the whole command matches, so the echo and the menu stay independent evidence.
     #[farhelm_testtrace::test]
@@ -1477,12 +1501,11 @@ mod tests {
                 match rotation.before_prompt {
                     BeforePrompt::Unspecified => {}
                     BeforePrompt::NewCapture => assert!(at_start, "{harness:?}"),
-                    BeforePrompt::NewPending => {
-                        assert_eq!(readiness, Some(RestartReadiness::GrokBuild), "{harness:?}")
-                    }
-                    BeforePrompt::OldCaptureStays => assert_eq!(
-                        readiness,
-                        Some(RestartReadiness::FirstPrompt),
+                    BeforePrompt::OldCaptureStays => assert!(
+                        matches!(
+                            readiness,
+                            Some(RestartReadiness::FirstPrompt | RestartReadiness::GrokBuild)
+                        ),
                         "{harness:?}"
                     ),
                 }

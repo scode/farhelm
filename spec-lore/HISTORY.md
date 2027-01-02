@@ -40,6 +40,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   A scan of the 40 release tags up to v0.49.0-rc.8 found no case among the protocol's types where it had been missed.
   The accepted cost is that going back a version is blocked somewhat more often.
 
+## `/new` and `/resume` inside Grok
+
+- 2027-01-02 (R-YA6QK, R-J5WYD) The maintainer accepted that Restart doesn't follow `/new` or `/resume` typed inside
+  Grok properly. They had first asked for `/resume` to be fixed. The fix let a prompt choose the conversation, and a
+  five-second wait kept out prompts that Grok queued and sent by itself. The maintainer rejected the timing guess. A
+  rule without a timer was offered: prompts in a conversation that was still working when the user left it never count.
+  They chose to keep Grok in its own terminal simple, and may fix this in a Grok that Farhelm draws itself instead.
+
 ## Replacing the agent in place
 
 - 2026-12-31 (R-FWBYQ, R-6T2HM) The maintainer chose to keep the session and its tabs, clear the old transcript or
@@ -3634,6 +3642,10 @@ retired: R-M5WZD
   after the clock was set back is ignored. The old root spec said that competing selections fail closed without "a
   general event log or clock-recovery protocol" (until commit `b14f3355c`), and the rule had lost it; source: triage
   outcome `grok-clock-step-back-keeps-old-conversation.md`.
+- 2027-01-01 (R-YA6QK, R-75ND8, R-3XDE5, R-Q6EV7): Grok Build 2.0.31 stopped reporting `/new` when it happens, so
+  Restart keeps offering the conversation the user left until Grok reports another. The maintainer accepted that
+  ("Accept it for now", "this is fine"). Asked separately, they also accepted that an empty conversation Grok reports as
+  it quits makes Restart unavailable ("Yes, that's fine too").
 
 - 2026-12-26 (R-BPTZ2, R-C34JG, R-1DHJ0): the TODO entry "Refuse plain chat Restart and ended-launch mismatches with
   both conversation IDs for \"Restart with…\"" changes two decisions. Naming only the saved conversation (2026-12-24,

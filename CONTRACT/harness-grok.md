@@ -68,8 +68,9 @@ Antigravity) is in the agent-integration part; the cross-harness Restart promise
   companion records in R-BJG3D may be located relative to the exact reported path, solely to verify the reported UUID.
 - R-X7AK4: If Grok Build 2.x visibly fails to resume a verified UUID and opens a new conversation itself, Farhelm
   follows accepted reports (never retrying with a fresh command or another target; old Grok excluded; detail).
-- R-YA6QK: A Grok `/new` stays pending until a later event supplies its path; if Grok exits first, the previous UUID can
-  remain the last known selection (accepted).
+- R-YA6QK: Grok Build doesn't report a `/new` at once, nor a `/resume` back to a conversation it has loaded. Until
+  Farhelm admits a new selection, Restart offers the previous conversation, even after exit. An empty conversation
+  reported on exit makes Restart unavailable (all accepted, detail).
 
 ## Rules
 
@@ -233,10 +234,31 @@ exception does not apply to old Grok.
 
 enforced_by: review
 
-### R-YA6QK: A `/new` delivery race
+### R-YA6QK: When Grok reports a `/new` or `/resume`
 
-A fresh `/new` normally stays pending until a later subscribed event supplies its path. If Grok exits or crashes before
-the replacement `SessionStart` callback arrives, the previous UUID can remain Farhelm's last known selection. This
-accepted delivery race does not weaken validation of callbacks that do arrive.
+Grok Build 2.0.31 runs no hook on `/new` or `/clear`. It may send the new conversation's `SessionStart` with the next
+prompt, when the user types `/resume` or another `/new` before one, or on exit. The left conversation's `SessionEnd`
+arrives only at exit, with the same reason as an ordinary quit, so it can't tell Farhelm to withdraw the offer. Until
+Farhelm admits a new selection, Restart resumes the conversation the user left. That conversation is still saved.
+
+If Grok exits first, the left conversation stays the Restart target only if Farhelm admits no replacement. Grok
+sometimes reports an empty conversation with a `SessionStart` as it quits after `/new`. That one has no records to
+verify, so Restart is then unavailable, although the user never sent a prompt in it.
+
+An admitted `SessionStart` withdraws the previous offer at once, before the new path is known, and the new UUID stays
+pending until its records verify. This gap does not weaken validation of callbacks that do arrive.
+
+Known defect, accepted for now: Grok Build 2.0.31 sends no `SessionStart` when `/resume` returns to a conversation its
+process has already loaded, and a prompt there doesn't select it (R-J5WYD). So Restart keeps offering the conversation
+the user left, however long they work in the other one, until Grok sends a `SessionStart` for another selection. Both
+conversations are saved, and `/resume` reaches either. A `/resume` of a conversation the process hasn't loaded does send
+one.
+
+Letting a prompt select would fix the usual case, but Grok also sends a prompt by itself: one that was queued behind a
+running turn when the user left with `/new`. Nothing in the event tells the two apart. A fix that guessed from how soon
+the prompt came was built and dropped.
+
+Why: no event Farhelm receives says that the conversation was left, and the `SessionStart` of an empty conversation on
+exit looks like any other. If Grok starts to report the `/new` itself, this gap should go.
 
 enforced_by: review

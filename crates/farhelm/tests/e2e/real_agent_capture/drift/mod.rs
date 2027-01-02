@@ -1283,12 +1283,11 @@ fn committed_report(log: &str, runtime: &str, source: Option<&str>) -> bool {
 /// supplies the evidence needed for Restart. Check both boundaries before any input could trigger another report.
 enum GrokStart<'a> {
     Fresh,
-    NewAfter(&'a str),
     Load(&'a str),
 }
 
 /// Wait for Grok's own selection. The caller compares its UUID to the one available for Restart after the turn.
-/// Fresh and named launches each have a new session log. After `/new` the previous ID cannot count as evidence.
+/// Fresh and named launches each have a new session log. Grok doesn't report a `/new` before input (R-YA6QK).
 async fn wait_for_grok_start(
     env: &DriftEnv<'_>,
     term: &mut Terminal<'_>,
@@ -1298,7 +1297,7 @@ async fn wait_for_grok_start(
 ) -> Result<String, DriftError> {
     let deadline = tokio::time::Instant::now() + START_LIMIT;
     let (source, offer) = match start {
-        GrokStart::Fresh | GrokStart::NewAfter(_) => ("new", RestartOffer::NotCaptured),
+        GrokStart::Fresh => ("new", RestartOffer::NotCaptured),
         GrokStart::Load(_) => ("load", RestartOffer::Resume),
     };
     loop {
@@ -1317,7 +1316,6 @@ async fn wait_for_grok_start(
             let uuid = reported_runtime_identity(locator);
             let selected = match start {
                 GrokStart::Fresh => true,
-                GrokStart::NewAfter(previous) => previous != uuid,
                 GrokStart::Load(target) => target == uuid,
             };
             if selected && committed_report(&reports, &uuid, Some(source)) {
