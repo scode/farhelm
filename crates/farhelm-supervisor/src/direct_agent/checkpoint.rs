@@ -139,6 +139,13 @@
 //! If one no longer reads, the adopter keeps the old conversation and
 //! drops the clear once it finishes replaying the journal (R-AE47K).
 //!
+//! Format 21 lets one message to the agent carry several prompts, since
+//! everything that waited for a turn goes out as that turn. The
+//! write-ahead record, the open turn and a driver's unanswered
+//! submissions each name the later prompts in a list of their own,
+//! `joined`. It is absent for a message with a single prompt, and no
+//! writer ever leaves it empty ([`super::prompts::joined`]).
+//!
 //! ## Restored blobs are untrusted
 //!
 //! The blob comes back from a process on the same machine that the
@@ -234,6 +241,9 @@ pub(crate) const FORMAT_V19: u16 = 19;
 /// First format that can resume ACP setup before switching conversations.
 pub(crate) const FORMAT_V20: u16 = 20;
 
+/// First format in which one message can carry several prompts.
+pub(crate) const FORMAT_V21: u16 = 21;
+
 /// The most a checkpoint this build writes may hold. Well under the agent
 /// host's `MAX_CHECKPOINT` (16 MiB): the budgets below keep a checkpoint
 /// far smaller in practice. An encoder that exceeds it sheds context,
@@ -266,12 +276,12 @@ pub(crate) const MAX_INTENT_BYTES: usize = 2 * 1024 * 1024;
 /// The most stderr lines kept for an error excerpt.
 pub(crate) const MAX_STDERR_TAIL: usize = 5;
 
-// ---- Formats 1 to 20 --------------------------------------------------------------
+// ---- Formats 1 to 21 --------------------------------------------------------------
 //
 // Frozen: R-AE47K. Fields are never renamed, retyped or removed, and none
 // is added without a new format. The outer body keeps format 1's shape.
 
-/// The common body, as this build writes it (in format 20).
+/// The common body, as this build writes it (in format 21).
 #[derive(Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckpointV1Out {
@@ -409,6 +419,14 @@ pub(crate) struct IntentV1 {
         deserialize_with = "present"
     )]
     pub(crate) client_user_message_id: Option<String>,
+    /// Format 21. The prompts after `prompt_id` in the same message.
+    /// They were written, and can be lost, together.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "super::prompts::joined"
+    )]
+    pub(crate) joined: Vec<String>,
 }
 
 /// How the agent's process ended, as the host reported it.
@@ -461,6 +479,7 @@ pub(crate) struct Restored {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RestoredIntent {
     pub(crate) prompt_id: Option<String>,
+    pub(crate) joined: Vec<String>,
     pub(crate) client_user_message_id: Option<String>,
     pub(crate) start: Option<u64>,
     pub(crate) bytes: Vec<u8>,
@@ -493,12 +512,12 @@ impl Unreadable {
     /// newer build that writes a format this one knows keeps its frozen
     /// fields as they were (R-AE47K), so this build still reads it.
     pub(crate) fn is_newer_format(&self) -> bool {
-        matches!(self, Self::Format(format) if *format > FORMAT_V20)
+        matches!(self, Self::Format(format) if *format > FORMAT_V21)
     }
 }
 
 /// Encode a body as a checkpoint of the format this build writes,
-/// [`FORMAT_V20`]. Over [`CHECKPOINT_BUDGET`], omit the optional context
+/// [`FORMAT_V21`]. Over [`CHECKPOINT_BUDGET`], omit the optional context
 /// reading, then the set-aside transcript of an interrupted history load,
 /// then the oldest transcript events, marking the drop.
 ///
@@ -507,7 +526,7 @@ pub(crate) fn encode(mut body: CheckpointV1Out) -> Vec<u8> {
     loop {
         let mut blob = Vec::with_capacity(64 * 1024);
         blob.extend_from_slice(&MAGIC);
-        blob.extend_from_slice(&FORMAT_V20.to_be_bytes());
+        blob.extend_from_slice(&FORMAT_V21.to_be_bytes());
         serde_json::to_writer(&mut blob, &body).expect("a checkpoint body always encodes");
         if blob.len() <= CHECKPOINT_BUDGET {
             return blob;
@@ -562,7 +581,7 @@ pub(crate) fn decode(blob: &[u8]) -> Result<Restored, Unreadable> {
             .and_then(only_format_one)
             .and_then(|restored| intents_fit(FORMAT_V1, restored))
             .and_then(|restored| driver_fits(FORMAT_V1, restored)),
-        FORMAT_V2..=FORMAT_V20 => decode_body(version, &blob[6..])
+        FORMAT_V2..=FORMAT_V21 => decode_body(version, &blob[6..])
             .and_then(|restored| intents_fit(version, restored))
             .and_then(|restored| driver_fits(version, restored)),
         other => Err(Unreadable::Format(other)),
@@ -606,6 +625,11 @@ fn only_format_one(restored: Restored) -> Result<Restored, Unreadable> {
 /// Format 1's own limits are [`only_format_one`]'s. The driver tracks
 /// one compact, so a second write could never be matched to a request.
 fn intents_fit(format: u16, restored: Restored) -> Result<Restored, Unreadable> {
+    if format < FORMAT_V21 && restored.intents.iter().any(|i| !i.joined.is_empty()) {
+        return Err(Unreadable::Body(format!(
+            "a format {format} checkpoint holds a message with several prompts, which requires format 21"
+        )));
+    }
     if format < FORMAT_V17
         && restored
             .intents
@@ -811,6 +835,7 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
             || intent.client_user_message_id.as_ref().is_some_and(|id| {
                 !fits_stream_id(id)
                     || Some(id) == intent.prompt_id.as_ref()
+                    || intent.joined.contains(id)
                     || !client_ids.insert(id.clone())
             })
         {
@@ -820,10 +845,13 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
         }
         if intent.prompt_id.is_some()
             != (format >= FORMAT_V10 && intent.kind == OutboundKind::Prompt)
+            || intent.prompt_id.is_none() && !intent.joined.is_empty()
+            || intent.joined.len() > super::prompts::MAX_JOINED
             || intent
                 .prompt_id
-                .as_ref()
-                .is_some_and(|id| !fits_stream_id(id) || !ids.insert(id.clone()))
+                .iter()
+                .chain(&intent.joined)
+                .any(|id| !fits_stream_id(id) || !ids.insert(id.clone()))
         {
             return Err(Unreadable::Body(
                 "invalid prompt ID in write-ahead record".into(),
@@ -838,6 +866,7 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
         intent_bytes += bytes.len();
         intents.push(RestoredIntent {
             prompt_id: intent.prompt_id,
+            joined: intent.joined,
             client_user_message_id: intent.client_user_message_id,
             start: intent.start,
             bytes,

@@ -3,12 +3,15 @@
 //! pickup, independently of the open turn and of transcript trimming.
 
 use super::super::driver::{Effects, OutboundKind};
-use super::super::prompts::{MAX_UNREAD, PromptRecord, PromptState, QueuedPrompt};
+use super::super::prompts::{
+    MAX_JOINED, MAX_OPEN, MAX_UNREAD, PromptRecord, PromptState, QueuedPrompt, joined,
+};
 use super::super::transcript::fits_stream_id;
 use super::wire::Command;
 use farhelm_proto::direct_agent::DirectAgentOutput;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 use uuid::Uuid;
 
 const INVALID: &str =
@@ -22,6 +25,20 @@ const LOST: &str = "Claude's results arrived out of sequence. Some output may be
 struct Dispatch {
     prompt: String,
     sdk: String,
+    /// Format 21. The prompts after `prompt` in the same SDK message, which
+    /// Claude can only read together.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "joined"
+    )]
+    joined: Vec<String>,
+}
+
+impl Dispatch {
+    fn prompts(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.prompt).chain(&self.joined)
+    }
 }
 
 /// The result counter belongs to the process. A conversation reset
@@ -45,24 +62,44 @@ impl Inputs {
     pub(super) fn matches(&self, prompt: &str, sdk: &str) -> bool {
         self.unread
             .iter()
-            .any(|d| d.prompt == prompt && d.sdk == sdk)
+            .any(|d| d.sdk == sdk && d.prompts().any(|p| p == prompt))
+    }
+
+    /// Every prompt without evidence of a read, across all messages.
+    fn prompts(&self) -> impl Iterator<Item = &String> {
+        self.unread.iter().flat_map(Dispatch::prompts)
+    }
+
+    /// Whether a saved message carries several prompts, which only format
+    /// 21 and later can hold.
+    pub(super) fn has_joined(&self) -> bool {
+        self.unread.iter().any(|link| !link.joined.is_empty())
     }
 
     /// Check the saved association in both directions before replay.
     /// The runtime's record also covers waiting prompts, which have no
     /// SDK identity yet. Only sent, unread entries participate here.
     pub(super) fn validate(&self, record: &PromptRecord) -> Result<(), &'static str> {
-        if self.unread.len() > MAX_UNREAD || self.unread.len() != record.unread() {
+        // The last message below the admission limit may have carried a
+        // whole queue, so the limit here is the record's own.
+        let count = self.prompts().count();
+        if count > MAX_OPEN || count != record.unread() {
             return Err(INVALID);
         }
-        for (index, link) in self.unread.iter().enumerate() {
-            if !super::setup::valid_uuid(&link.sdk)
+        let mut seen = HashSet::new();
+        if self.unread.iter().any(|link| {
+            !super::setup::valid_uuid(&link.sdk)
+                || !seen.insert(&link.sdk)
+                || link.joined.len() > MAX_JOINED
+        }) {
+            return Err(INVALID);
+        }
+        let mut seen = HashSet::new();
+        for prompt in self.prompts() {
+            if !seen.insert(prompt)
                 || !record
-                    .get(&link.prompt)
+                    .get(prompt)
                     .is_some_and(|entry| !entry.read && entry.state == PromptState::Sent)
-                || self.unread[..index]
-                    .iter()
-                    .any(|old| old.prompt == link.prompt || old.sdk == link.sdk)
             {
                 return Err(INVALID);
             }
@@ -72,62 +109,70 @@ impl Inputs {
 
     /// Called only for a new turn. A refused dispatch must leave no
     /// echo, turn or write for the runtime to reconcile.
+    ///
+    /// All of `prompts` become one SDK message. Given several messages
+    /// while it is idle, Claude opens a turn with the first alone and
+    /// keeps the rest for the next turn (observed in Claude Code 2.1.354).
+    /// The caller passes prompts from a single kind of sender, since the
+    /// message as a whole says whether a person wrote it.
     pub(super) fn send(
         &mut self,
         version: u8,
         session: &str,
-        prompt: &QueuedPrompt,
+        prompts: &[QueuedPrompt],
         turn: u64,
         now_ms: u64,
         out: &mut Effects,
     ) -> Result<String, &'static str> {
-        let id = prompt.prompt_id.as_deref().ok_or(INVALID)?;
-        if !fits_stream_id(id) || self.unread.iter().any(|link| link.prompt == id) {
-            return Err(INVALID);
+        let synthetic = prompts.first().ok_or(INVALID)?.synthetic;
+        let mut ids = Vec::with_capacity(prompts.len());
+        for prompt in prompts {
+            let id = prompt.prompt_id.as_deref().ok_or(INVALID)?;
+            if !fits_stream_id(id)
+                || ids.contains(&id)
+                || self.prompts().any(|sent| sent == id)
+                || prompt.synthetic != synthetic
+            {
+                return Err(INVALID);
+            }
+            if !prompt.recordings.is_empty() || prompt.steer_turn.is_some() {
+                return Err(
+                    "Claude (Farhelm) doesn't support voice recordings or sending prompts mid-turn.",
+                );
+            }
+            ids.push(id);
         }
-        if self.unread.len() >= MAX_UNREAD {
+        if self.prompts().count() >= MAX_UNREAD {
             return Err("Claude hasn't confirmed reading earlier prompts.");
         }
-        if !prompt.recordings.is_empty() || prompt.steer_turn.is_some() {
-            return Err(
-                "Claude (Farhelm) doesn't support voice recordings or sending prompts mid-turn.",
-            );
-        }
 
-        // Even a bare /compact here is a prompt. Every adapter version
-        // sets client_composed to keep it literal. Quote paths separately
-        // so a filename with spaces or quotes still has a clear boundary.
-        let mut text = prompt.text.clone();
-        for path in &prompt.attachments {
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str("Attached file path: ");
-            text.push_str(&serde_json::to_string(path).expect("a string always encodes"));
-        }
+        let text = prompts.iter().map(compose).collect::<Vec<_>>().join("\n\n");
         let sdk = Uuid::new_v4().to_string();
         Command::Send {
             session,
             id: &sdk,
             text: &text,
-            synthetic: prompt.synthetic,
+            synthetic,
         }
         .send(version, out, OutboundKind::Prompt)
         .map_err(|_| "The prompt is too large for Claude.")?;
         let message = out.outbound.last_mut().expect("just sent");
-        message.prompt_id = Some(id.to_owned());
+        message.carries(ids.iter().copied());
         message.client_user_message_id = Some(sdk.clone());
         self.unread.push(Dispatch {
-            prompt: id.to_owned(),
+            prompt: ids[0].to_owned(),
             sdk: sdk.clone(),
+            joined: ids[1..].iter().map(|id| (*id).to_owned()).collect(),
         });
-        out.event(DirectAgentOutput::UserPrompt {
-            synthetic: prompt.synthetic,
-            text: prompt.text.clone(),
-            attachments: prompt.attachments.clone(),
-            recordings: vec![],
-            prompt_id: prompt.prompt_id.clone(),
-        });
+        for prompt in prompts {
+            out.event(DirectAgentOutput::UserPrompt {
+                synthetic,
+                text: prompt.text.clone(),
+                attachments: prompt.attachments.clone(),
+                recordings: vec![],
+                prompt_id: prompt.prompt_id.clone(),
+            });
+        }
         out.event(DirectAgentOutput::TurnStarted {
             turn,
             started_at_ms: now_ms,
@@ -138,8 +183,9 @@ impl Inputs {
     /// An unwritten prompt loses its association even if another prompt
     /// with the same text is about to leave the queue. The runtime
     /// separately reports a lost write so Turns can retire its clock.
+    /// A write is lost whole, so this drops everything sent with it.
     pub(super) fn forget(&mut self, id: &str) {
-        self.unread.retain(|link| link.prompt != id);
+        self.unread.retain(|link| link.prompts().all(|p| p != id));
     }
 
     /// Check before attributing the result. Even a child or retired
@@ -203,11 +249,27 @@ impl Inputs {
             if !ids.contains(&link.sdk.as_str()) {
                 return true;
             }
-            out.read_prompts.push(link.prompt.clone());
+            out.read_prompts.extend(link.prompts().cloned());
             false
         });
         Ok(active.is_some_and(|id| ids.contains(&id)))
     }
+}
+
+/// One prompt as Claude reads it. Even a bare /compact here is a prompt.
+/// Every adapter version sets client_composed to keep it literal. Quote
+/// paths separately so a filename with spaces or quotes still has a clear
+/// boundary, and keep them right after the text that refers to them.
+fn compose(prompt: &QueuedPrompt) -> String {
+    let mut text = prompt.text.clone();
+    for path in &prompt.attachments {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str("Attached file path: ");
+        text.push_str(&serde_json::to_string(path).expect("a string always encodes"));
+    }
+    text
 }
 
 #[cfg(test)]
@@ -246,7 +308,7 @@ mod tests {
             let mut submission = prompt(id);
             submission.synthetic = turn == 1;
             let sdk = inputs
-                .send(1, SESSION, &submission, turn, 42, &mut out)
+                .send(1, SESSION, &[submission.clone()], turn, 42, &mut out)
                 .unwrap();
             let msg = out.outbound.pop().unwrap();
             assert_eq!(msg.kind, OutboundKind::Prompt);
@@ -300,7 +362,7 @@ mod tests {
         let mut inputs = Inputs::default();
         let mut out = Effects::default();
         let sdk = inputs
-            .send(1, SESSION, &prompt("first"), 1, 42, &mut out)
+            .send(1, SESSION, &[prompt("first")], 1, 42, &mut out)
             .unwrap();
         let active = Some(sdk.as_str());
         for e in [
@@ -331,7 +393,7 @@ mod tests {
         let mut inputs = Inputs::default();
         let mut out = Effects::default();
         let sdk = inputs
-            .send(1, SESSION, &prompt("first"), 1, 42, &mut out)
+            .send(1, SESSION, &[prompt("first")], 1, 42, &mut out)
             .unwrap();
         for list in [
             json!([sdk, 4]),

@@ -241,16 +241,18 @@ test:tests.rs::a_save_that_ends_in_a_parked_chat_reports_in_a_notice, review
 
 ### R-A70GF: A prompt is never resent
 
-Beyond R-PXT0D, a prompt goes out once, stamped for the live attachment. Several can be on their way at once. The outbox
-keeps each by ID (R-QEZRK), with its text, attachments, chip names and recordings. An echo, queue listing or entry in
-the undelivered list changes how it is drawn (R-F20D9). None proves that the host saved it. A saved notice for that ID
-lets the app drop its outbox copy unless it asked for the prompt back, awaits acceptance or needs to supply missing text
-(below). With `Steer`, a saved start or steer can still be refused after the write. Keep it until its echo, a listing
-that says the agent accepted it, its refusal, a confirmed take-back or a listing as undelivered or uncertain. An
-accepted steer can't be refused any more. Drop its copy once it is saved. It no longer counts as unfinished input
-(R-WP6AH). For a refused steer say that the message couldn't join the turn. Keep the last observed waiting messages
-separately in desktop memory for recovery after a host reboot (R-F20D9). A refusal naming a prompt gives it back at
-once. No answer to a later prompt settles an earlier one. A full refusal backlog ends the attachment (R-1RGP7).
+Beyond R-PXT0D, a prompt goes out once, stamped for the live attachment. Several can be on their way at once. Those held
+for a clear go out as one group, so that the agent gets them in one turn (R-ACCKR), in more than one if they don't fit
+the host's queue together. The outbox keeps each by ID (R-QEZRK), with its text, attachments, chip names and recordings.
+An echo, queue listing or entry in the undelivered list changes how it is drawn (R-F20D9). None proves that the host
+saved it. A saved notice for that ID lets the app drop its outbox copy unless it asked for the prompt back, awaits
+acceptance or needs to supply missing text (below). With `Steer`, a saved start or steer can still be refused after the
+write. Keep it until its echo, a listing that says the agent accepted it, its refusal, a confirmed take-back or a
+listing as undelivered or uncertain. An accepted steer can't be refused any more. Drop its copy once it is saved. It no
+longer counts as unfinished input (R-WP6AH). For a refused steer say that the message couldn't join the turn. Keep the
+last observed waiting messages separately in desktop memory for recovery after a host reboot (R-F20D9). A refusal naming
+a prompt gives it back at once. No answer to a later prompt settles an earlier one. A full refusal backlog ends the
+attachment (R-1RGP7).
 
 A take-back keeps its own copy until confirmed, even if the original send was saved. Use the queue listing if the outbox
 no longer has the prompt. A queue update confirming the take-back gives it back only to a viewer that asked. An echo
@@ -418,6 +420,7 @@ test:tests/clear_hold.rs::a_clear_without_a_new_conversation_on_this_run_returns
 test:tests/clear_hold.rs::a_refused_or_failed_clear_returns_the_message_and_allows_another_send,
 test:tests/clear_hold.rs::giving_up_or_losing_the_clear_returns_even_a_late_message,
 test:tests/clear_hold.rs::messages_held_for_clear_use_only_the_room_left_in_the_new_queue,
+test:tests/clear_hold.rs::messages_held_for_clear_go_in_groups_the_host_can_queue,
 test:tests.rs::a_cut_off_recording_survives_handback_and_remount,
 test:tests.rs::retracted_recording_follows_the_escaped_command_name,
 test:tests.rs::a_replacement_run_keeps_unconfirmed_prompts_beside_a_draft,
@@ -882,8 +885,9 @@ its way shows `sending…` while the outbox holds it for a clear or still awaits
 settlement on reattach (R-A70GF). The prompt strip counts the queued ones.
 
 Say under a message what it waits for, on a second dim line aligned with its text, including on reattach. A queued one
-says `Waiting for the turn to end · 12s` from 3 seconds after the host took it. One the agent accepted for its current
-step keeps the `◌` row at the end without `queued`, isn't counted on the strip and offers no take-back, and says
+says `Waiting for the turn to end · 12s` from 3 seconds after the host took it. When an agent that reports reads got
+several prompts together, put the line under the last one only. One the agent accepted for its current step keeps the
+`◌` row at the end without `queued`, isn't counted on the strip and offers no take-back, and says
 `Waiting for the current step · 12s` from 3 seconds. A sent prompt without a sign of a read has the line under its own
 row, outside the tint: `Not picked up yet · 1m 20s` from 10 seconds after its turn started if the agent reports reads,
 else `Sent, can't confirm pickup` from 3 seconds without a time. Leave out an unknown time and then show the words at
@@ -1092,6 +1096,7 @@ sent and what was skipped, and for a form nobody answered only its message.
 enforced_by: test:tests/waits.rs::a_listed_message_says_what_it_waits_for_after_three_seconds,
 test:tests/waits.rs::a_prompt_claude_has_not_read_says_so_until_it_does,
 test:tests/waits.rs::each_unconfirmed_message_has_its_own_line,
+test:tests/waits.rs::messages_handed_over_together_share_one_line,
 test:tests/waits.rs::a_permission_request_takes_the_lines_place_while_it_waits,
 test:tests/waits.rs::waiting_for_the_agent_gives_way_to_all_that_says_more,
 test:tests/waits.rs::no_line_shows_while_something_else_holds_everything,
@@ -1128,6 +1133,7 @@ test:tests.rs::a_partial_call_counts_only_the_output_it_kept,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_turn_that_does_not_stop_says_so_and_names_the_way_out,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_withdrawn_form_does_not_repeat_the_announcement,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_stop_before_the_turn_starts_counts_from_the_press,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_stop_of_any_prompt_in_a_group_follows_their_turn,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::an_undated_turns_line_changes_by_itself,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_reconnect_forgets_a_stop,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_queued_message_keeps_its_reason_across_reconnect_but_not_its_stop_clock,

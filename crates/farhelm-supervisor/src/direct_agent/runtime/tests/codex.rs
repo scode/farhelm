@@ -862,6 +862,33 @@ fn restart_during_a_candidate_keeps_a_copy_of_the_waiting_prompt() {
     }
 }
 
+/// Why: Codex opens the files a message names. They were checked when each
+/// prompt arrived, but a prompt can wait for hours and a file can be
+/// replaced meanwhile, so they are checked again right before the write.
+/// Checking only the first prompt of a shared message would let the others'
+/// files through.
+///
+/// Specified: of a message that carries three prompts, the first without
+/// files and the others with one each, all files are asked about, and one
+/// bad file of any prompt holds the message back.
+#[test]
+fn every_prompt_of_a_message_has_its_files_rechecked() {
+    let core = crate::direct_agent::checkpoint::tests::codex_prompts_together();
+    let intent = core
+        .intents
+        .iter()
+        .find(|i| !i.joined.is_empty())
+        .expect("premise: the prompts share a message");
+    let check = |bad: &str| {
+        files_stand(intent, core.driver.as_ref(), |files| {
+            files.iter().all(|file| file != bad)
+        })
+    };
+    assert!(check("/uploads/elsewhere"));
+    assert!(!check("/uploads/one"));
+    assert!(!check("/uploads/two"));
+}
+
 /// Reproduce the part of adoption between replay and publication.
 /// A checkpoint cannot tell us whether withdrawal committed. Use
 /// the runtime's real gate with no store, as in the peer fixture.

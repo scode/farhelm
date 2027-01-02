@@ -77,13 +77,14 @@ impl Query {
                     steer_turn: None,
                 };
                 if self.available() && self.queue.is_empty() {
-                    self.dispatch(&prompt, now, out)?;
+                    self.dispatch(&[prompt], now, out)?;
                 } else {
                     self.queue.enqueue(prompt)?;
                     self.changed(None, out);
                 }
                 Ok(())
             }
+            Input::HoldPrompt { .. } => Err(super::super::driver::UNGROUPED.into()),
             Input::RespondPermission {
                 request_id,
                 option_id,
@@ -122,9 +123,9 @@ impl Query {
         result
     }
 
-    /// The launch prompt predates everything sent during setup. If
-    /// Claude started work on its own, try adding it at the front
-    /// without evicting any already accepted prompt on overflow.
+    /// The launch prompt predates everything sent during setup and goes
+    /// out with it. If Claude started work on its own, try adding it at
+    /// the front without evicting any already accepted prompt on overflow.
     pub(super) fn release(&mut self, plan: &LaunchPlan, now: u64, out: &mut Effects) {
         if let Some(id) = self.initial_id.take() {
             let prompt = QueuedPrompt {
@@ -137,10 +138,7 @@ impl Query {
                 steer_turn: None,
             };
             if self.available() {
-                if let Err(reason) = self.dispatch(&prompt, now, out) {
-                    out.dropped_prompts
-                        .push((prompt.listing(&id), reason.into()));
-                }
+                self.release_with(vec![prompt], now, out);
             } else {
                 let mut queued = PromptQueue::default();
                 let result = queued.enqueue(prompt.clone()).and_then(|()| {
@@ -160,19 +158,34 @@ impl Query {
         self.release_waiters(now, out);
     }
 
-    /// A local handoff failure can free a turn outside an admitted
-    /// step. The runtime's next deadline then drains the same queue.
+    /// Send everything that waited as one turn. A local handoff failure can
+    /// free a turn outside an admitted step. The runtime's next deadline
+    /// then drains the same queue.
     pub(super) fn release_waiters(&mut self, now: u64, out: &mut Effects) {
-        while self.available() {
-            let Some(prompt) = self.queue.dequeue() else {
-                break;
-            };
+        while self.available() && !self.queue.is_empty() {
+            self.release_with(vec![], now, out);
+        }
+    }
+
+    /// `first` holds a prompt that comes ahead of the queue, or nothing.
+    /// The queue joins it as far as one message can carry. Claude learns
+    /// who wrote a message from a flag on the whole of it, so a prompt an
+    /// agent sent never shares one with the user's. The other sender's
+    /// prompts wait for the next turn rather than arrive under the wrong
+    /// name (R-ACCKR).
+    fn release_with(&mut self, first: Vec<QueuedPrompt>, now: u64, out: &mut Effects) {
+        let ahead = first.len();
+        let batch = self
+            .queue
+            .dequeue_together(first, |first, next| first.synthetic == next.synthetic);
+        if batch.len() > ahead {
             self.changed(None, out);
-            if let Err(reason) = self.dispatch(&prompt, now, out) {
+        }
+        if let Err(reason) = self.dispatch(&batch, now, out) {
+            out.dropped_prompts.extend(batch.iter().map(|prompt| {
                 let id = prompt.prompt_id.as_deref().expect("queue binds IDs");
-                out.dropped_prompts
-                    .push((prompt.listing(id), reason.into()));
-            }
+                (prompt.listing(id), reason.into())
+            }));
         }
     }
 

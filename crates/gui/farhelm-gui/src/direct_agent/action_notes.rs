@@ -357,7 +357,9 @@ impl Actions {
     }
 
     /// Capture facts the transcript won't retain, before it consumes the event.
-    pub(super) fn before(&mut self, event: &Event, starting: Option<&str>) {
+    ///
+    /// `starting` are the prompts echoed just ahead of this event, which one turn can answer together.
+    pub(super) fn before<'a>(&mut self, event: &Event, starting: impl Iterator<Item = &'a str>) {
         match event {
             Event::ClearRefused { text } => {
                 self.items
@@ -398,7 +400,7 @@ impl Actions {
                 turn,
                 started_at_ms,
             } => {
-                if let Some(id) = starting {
+                for id in starting {
                     self.joined(
                         id,
                         TurnKey {

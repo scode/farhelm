@@ -453,10 +453,10 @@ use farhelm_proto::approvals::PendingApproval;
 use farhelm_proto::direct_agent::{
     ClearObstacle, ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS,
     DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentError,
-    DirectAgentInput, DirectAgentOutput, DirectAgentPhase, IfWaiting, MidTurnBehavior, NoticeKind,
-    PendingChange, PendingKind, PermissionOption, PermissionOptionKind, PermissionRequest,
-    PromptIntent, PromptRecording, QueuedPrompt, StopReason, StopTarget, UnreadPrompt,
-    clear_refused, diff_common_lines, queued_prompt_bytes_with_intent,
+    DirectAgentInput, DirectAgentOutput, DirectAgentPhase, HeldPrompt, IfWaiting, MidTurnBehavior,
+    NoticeKind, PendingChange, PendingKind, PermissionOption, PermissionOptionKind,
+    PermissionRequest, PromptIntent, PromptRecording, QueuedPrompt, StopReason, StopTarget,
+    UnreadPrompt, clear_refused, diff_common_lines, queued_prompt_bytes_with_intent,
 };
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
@@ -2366,20 +2366,41 @@ impl RowCache {
     }
 }
 
+/// The messages that hand `prompts` to the supervisor as one group. It starts nothing before the last, which is an
+/// ordinary send.
+fn one_group(mut prompts: Vec<HeldPrompt>) -> impl Iterator<Item = DirectAgentInput> {
+    let last = prompts.pop();
+    prompts
+        .into_iter()
+        .map(|prompt| DirectAgentInput::HoldPrompt { prompt })
+        .chain(last.map(Into::into))
+}
+
 /// The last row of each prompt in `unread`, which is keyed by the prompt's occurrence, with what it waits for. Lines of
 /// the prompt's text, its files and an open recording all carry that occurrence, so the wait goes under all of them.
+/// Prompts that went to the agent together are read together, so only the last of them says so. An agent that doesn't
+/// report reads can still show one read and not another, so there each keeps its line.
 fn wait_rows(rows: &[Row], unread: &HashMap<u64, &UnreadPrompt>) -> BTreeMap<usize, Wait> {
     let mut waits = BTreeMap::new();
     let mut seen = HashSet::new();
+    // The wait of the prompt right below, with nothing else between.
+    let mut below = None;
     for (index, row) in rows.iter().enumerate().rev() {
         if seen.len() == unread.len() {
             break;
         }
-        if let Some((occurrence, _)) = row.source
-            && let Some(prompt) = unread.get(&occurrence)
-            && seen.insert(occurrence)
-        {
-            waits.insert(index, Wait::unread(prompt));
+        let Some((occurrence, _)) = row.source else {
+            continue;
+        };
+        let Some(prompt) = unread.get(&occurrence) else {
+            below = None;
+            continue;
+        };
+        if seen.insert(occurrence) {
+            let wait = Wait::unread(prompt);
+            if below.replace(wait) != Some(wait) || !prompt.reports_reads {
+                waits.insert(index, wait);
+            }
         }
     }
     waits
@@ -4522,7 +4543,7 @@ impl DirectAgentView {
         }
         self.actions
             .borrow_mut()
-            .before(&output, self.transcript.starting());
+            .before(&output, self.transcript.starting_all());
         // The stop already went out by prompt ID. Its clock needs the turn number.
         let stopped = match (&output, &self.stopped_prompt) {
             (
@@ -4542,7 +4563,7 @@ impl DirectAgentView {
                 self.busy_steer().map(|turn| (turn, *at))
             }
             (DirectAgentOutput::TurnStarted { turn, .. }, Some((id, at)))
-                if self.transcript.starting() == Some(id.as_str()) =>
+                if self.transcript.starting_all().any(|p| p == id) =>
             {
                 Some((*turn, *at))
             }
@@ -4933,7 +4954,7 @@ impl DirectAgentView {
         let outbox = self.outbox.borrow();
         self.stopped_prompt.take_if(|(id, _)| {
             !outbox.entries.iter().any(|e| e.sending() && e.id == *id)
-                && self.transcript.starting() != Some(id.as_str())
+                && !self.transcript.starting_all().any(|p| p == id)
         });
     }
 
@@ -5122,6 +5143,10 @@ impl DirectAgentView {
     /// Replay can end under the veil, or the veil can lift during replay. Whichever comes
     /// last releases the prompts for this conversation. Recheck capacity against the queue
     /// as it stands now, counting earlier sends in the batch.
+    ///
+    /// The prompts go as one group, or the first would start a turn and leave the others to
+    /// wait for its end (R-ACCKR). A group has to fit the supervisor's queue. What doesn't
+    /// goes in another one behind it.
     fn dispatch_held(&mut self) {
         if !self.is_live() || self.inert {
             return;
@@ -5130,8 +5155,11 @@ impl DirectAgentView {
             return;
         };
         let ids = self.outbox.borrow_mut().release();
+        let mut inputs = Vec::new();
+        let mut group = Vec::new();
+        let mut group_bytes = 0;
         for id in ids {
-            let input = {
+            let prompt = {
                 let outbox = self.outbox.borrow();
                 let Some(entry) = outbox.entries.iter().find(|e| e.id == id) else {
                     continue;
@@ -5146,7 +5174,7 @@ impl DirectAgentView {
                     self.refusal = Some(ViewRefusal::Static(reason));
                     None
                 } else {
-                    Some(DirectAgentInput::SendPrompt {
+                    Some(HeldPrompt {
                         intent: entry.intent,
                         steer_turn: entry.steer_turn,
                         synthetic: message.synthetic,
@@ -5157,11 +5185,31 @@ impl DirectAgentView {
                     })
                 }
             };
-            if let Some(input) = input {
-                handle.input(attachment, vec![input]);
-            } else {
+            let Some(prompt) = prompt else {
                 self.outbox.borrow_mut().not_sent(&id);
+                continue;
+            };
+            let bytes = queued_prompt_bytes_with_intent(
+                &prompt.text,
+                &prompt.attachments,
+                &prompt.recordings,
+                Some(&id),
+                prompt.intent,
+                prompt.steer_turn,
+                prompt.synthetic,
+            );
+            if group.len() == DIRECT_AGENT_MAX_QUEUED_PROMPTS
+                || group_bytes + bytes > DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES
+            {
+                inputs.extend(one_group(std::mem::take(&mut group)));
+                group_bytes = 0;
             }
+            group_bytes += bytes;
+            group.push(prompt);
+        }
+        inputs.extend(one_group(group));
+        if !inputs.is_empty() {
+            handle.input(attachment, inputs);
         }
     }
 
@@ -12442,7 +12490,7 @@ impl DirectAgentView {
             return Some(at);
         }
         if let Some((id, at)) = &self.stopped_prompt {
-            let echoed = self.transcript.starting() == Some(id.as_str());
+            let echoed = self.transcript.starting_all().any(|p| p == id);
             let idle = open.is_none()
                 && self.transcript.ask().is_none()
                 && !self.blocking_question()

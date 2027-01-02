@@ -362,8 +362,9 @@ pub enum DirectAgentOutput {
         prompt_ids: Vec<String>,
         accepted: u64,
     },
-    /// ACP echoes a new turn's prompt immediately before `TurnStarted`. Codex announces the turn first
-    /// and echoes the prompt only on acceptance. A rejected start has no echo. A steer appears inside the open
+    /// ACP echoes a new turn's prompts immediately before `TurnStarted`, one row for each of those that had waited
+    /// for it together (R-ACCKR). So does Claude. Codex announces the turn first
+    /// and echoes its prompts only on acceptance. A rejected start has no echo. A steer appears inside the open
     /// turn once Codex adds it to the conversation, which may be long after it accepted it, or never. A load
     /// can also replay past prompts without starting turns (R-6A50T).
     UserPrompt {
@@ -570,7 +571,8 @@ pub enum DirectAgentOutput {
     /// joins the queue, leaves it for the agent, is taken back with [`DirectAgentInput::Stop`] or is dropped
     /// because the agent can take no more work. It also sends one when what a listed prompt waits for changes.
     /// The dequeue precedes any [`DirectAgentOutput::UserPrompt`]
-    /// echo. ACP keeps the echo adjacent to `TurnStarted`. Codex waits for acceptance to echo a start, and keeps an
+    /// echo. Prompts that open a turn together leave in one update. ACP keeps the echoes adjacent to `TurnStarted`.
+    /// Codex waits for acceptance to echo a start, and keeps an
     /// accepted steer listed until it adds the steer to the conversation (R-6A50T). Live only, like
     /// a phase change: [`DirectAgentOutput::validate`] refuses it inside a snapshot's transcript, and a viewer that
     /// attaches later reads the queue from the snapshot's `queued_prompts`.
@@ -2040,6 +2042,11 @@ pub enum DirectAgentInput {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         steer_turn: Option<u64>,
     },
+    /// One of several prompts that belong together, such as those typed while a `/clear` ran (R-BWGME). The supervisor
+    /// keeps it until the same viewer's next [`Self::SendPrompt`], then gives the agent all of them at once. Sent one
+    /// by one, the first would start a turn and leave the others waiting for its end. Each keeps its own ID and its own
+    /// answer. One whose viewer detaches before the last prompt arrives was never accepted.
+    HoldPrompt { prompt: HeldPrompt },
     /// Stop the one thing the viewer was shown. Nothing happens, and nothing is said, when it is already over: what
     /// runs instead was not what the user asked to stop (R-HCKBW).
     Stop { target: StopTarget },
@@ -2078,6 +2085,47 @@ pub enum DirectAgentInput {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         content: Vec<QuestionAnswer>,
     },
+}
+
+/// The prompt of a [`DirectAgentInput::HoldPrompt`]. Every field means what it does in [`DirectAgentInput::SendPrompt`],
+/// which the prompt becomes once the last one of its group arrives.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldPrompt {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub synthetic: bool,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recordings: Vec<PromptRecording>,
+    pub prompt_id: String,
+    #[serde(default, skip_serializing_if = "PromptIntent::is_default")]
+    pub intent: PromptIntent,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steer_turn: Option<u64>,
+}
+
+impl From<HeldPrompt> for DirectAgentInput {
+    fn from(prompt: HeldPrompt) -> Self {
+        let HeldPrompt {
+            synthetic,
+            text,
+            attachments,
+            recordings,
+            prompt_id,
+            intent,
+            steer_turn,
+        } = prompt;
+        DirectAgentInput::SendPrompt {
+            synthetic,
+            text,
+            attachments,
+            recordings,
+            prompt_id,
+            intent,
+            steer_turn,
+        }
+    }
 }
 
 /// What a [`DirectAgentInput::Stop`] is aimed at: what the frame on the user's screen showed.
@@ -2160,7 +2208,9 @@ impl DirectAgentInput {
         match self {
             DirectAgentInput::SendPrompt { .. } => DIRECT_AGENT_MAX_PROMPT_MESSAGE,
             DirectAgentInput::RespondQuestion { .. } => DIRECT_AGENT_MAX_QUESTION_RESPONSE,
-            DirectAgentInput::Stop { .. }
+            // The wrapper adds a few bytes to a prompt that may already be at the bound for one sent alone.
+            DirectAgentInput::HoldPrompt { .. }
+            | DirectAgentInput::Stop { .. }
             | DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::SetConfigOption { .. }
             | DirectAgentInput::SetMode { .. }
@@ -2180,6 +2230,18 @@ impl DirectAgentInput {
                 prompt_id,
                 intent,
                 steer_turn,
+            }
+            | DirectAgentInput::HoldPrompt {
+                prompt:
+                    HeldPrompt {
+                        synthetic: _,
+                        text,
+                        attachments,
+                        recordings,
+                        prompt_id,
+                        intent,
+                        steer_turn,
+                    },
             } => {
                 if *intent == PromptIntent::Queue && steer_turn.is_some() {
                     return Err(bound!("a queued prompt cannot target an open turn"));

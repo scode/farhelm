@@ -5,7 +5,8 @@
 use farhelm_proto::direct_agent::queued_prompt_bytes;
 use farhelm_proto::direct_agent::{
     DirectAgentInput, DirectAgentOutput, NoticeKind, PermissionOutcome, PermissionRequest,
-    StopReason, ToolBody, ToolLocation, ToolOutcome, diff_common_lines, layout_lines,
+    PromptRecording, StopReason, ToolBody, ToolLocation, ToolOutcome, diff_common_lines,
+    layout_lines,
 };
 use serde_json::{Value, json};
 
@@ -3967,17 +3968,19 @@ pub(crate) fn prompt(text: &str) -> DirectAgentInput {
     }
 }
 
-/// The text of every `session/prompt` the driver sent, in order.
+/// The text of every `session/prompt` the driver sent, in order, as the
+/// agent reads it: the text blocks of one message back to back. So two
+/// prompts that share a message come as `"a\n\nb"`.
 fn prompts_sent(agent: &Agent) -> Vec<String> {
     agent
         .sent
         .iter()
         .filter(|message| message["method"] == "session/prompt")
         .map(|message| {
-            message["params"]["prompt"][0]["text"]
-                .as_str()
-                .expect("text")
-                .to_string()
+            let blocks = message["params"]["prompt"].as_array().expect("blocks");
+            let texts: Vec<_> = blocks.iter().filter_map(|b| b["text"].as_str()).collect();
+            assert!(!texts.is_empty(), "no text in {message}");
+            texts.concat()
         })
         .collect()
 }
@@ -4017,8 +4020,8 @@ fn queue_update(prompts: &[&str], retracted: Option<&str>) -> DirectAgentOutput 
 /// sent while idle goes out with no queue update; each of two prompts sent
 /// during the turn produces exactly one update listing the whole queue
 /// (two, then two and three); the turn's end produces exactly `TurnFinished`,
-/// the update listing only three, `UserPrompt` and `TurnStarted`, in that
-/// order; and the ids a snapshot lists match the last update's.
+/// one update listing nothing, a `UserPrompt` for each in the order they were
+/// sent and a single `TurnStarted`; and a snapshot then lists nothing either.
 #[test]
 fn every_queue_change_is_one_whole_queue_update_ahead_of_the_echo() {
     let mut agent = Agent::with_adapter(&BETWEEN_TURNS, plan());
@@ -4050,14 +4053,15 @@ fn every_queue_change_is_one_whole_queue_update_ahead_of_the_echo() {
             [
                 DirectAgentOutput::TurnFinished { turn: 1, .. },
                 DirectAgentOutput::QueueUpdated { .. },
-                DirectAgentOutput::UserPrompt { .. },
+                DirectAgentOutput::UserPrompt { text: first, .. },
+                DirectAgentOutput::UserPrompt { text: second, .. },
                 DirectAgentOutput::TurnStarted { turn: 2, .. },
-            ]
+            ] if first == "two" && second == "three"
         ),
         "{step:?}"
     );
-    assert_eq!(step[1], queue_update(&["three"], None));
-    assert_eq!(agent.driver.queued_prompts(), listed(&["three"]));
+    assert_eq!(step[1], queue_update(&[], None));
+    assert!(agent.driver.queued_prompts().is_empty());
 }
 
 /// Why: R-HCKBW. Taking a waiting prompt back is the user editing what
@@ -5373,24 +5377,47 @@ fn a_gap_releases_held_prompts_and_an_uncertain_turn_takes_one() {
     assert_eq!(agent.driver.view().turn.map(|turn| turn.turn), Some(3));
 }
 
-/// Why: prompts delivered while the session starts wait in the queue, and
-/// the initial prompt opens the first turn; an agent that takes prompts
-/// mid-turn gets the waiting ones right behind it, oldest first, rather
-/// than each waiting on a turn that may never end.
+/// Why: what waits behind a command goes when its turn ends. If the output
+/// that said so was lost, those prompts would wait until the user stops the
+/// agent or sends something else.
 ///
-/// Specified: with an initial prompt and two prompts sent before the
-/// session opened, opening sends the initial prompt and then both others
-/// in the order they came, leaving turn 3 open, turns 1 and 2 finished,
-/// and nothing queued. The same start to an agent that takes prompts only
-/// between turns sends just the initial prompt. The turn left open, which a
-/// stop then cancels, is turn 3 in the first case and the launch turn in the
-/// second.
+/// Specified: with a command running and another command and a prompt behind
+/// it, a gap sends the next one at once. That leaves the last one behind a
+/// turn whose end can still be seen, so it waits for it again.
 #[test]
-fn prompts_held_while_the_session_starts_follow_the_initial_prompt_in_order() {
-    for (adapter, expected) in [
-        (&ADAPTER as &'static dyn AcpAdapter, vec!["first", "a", "b"]),
-        (&BETWEEN_TURNS, vec!["first"]),
-    ] {
+fn a_gap_lets_go_of_what_waits_behind_a_command() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.update(json!({ "sessionUpdate": "available_commands_update",
+                         "availableCommands": [ { "name": "review" } ] }));
+    agent.input(prompt("one")).expect("one");
+    agent.line(permission_request(7));
+    for text in ["/review a", "/review b", "two"] {
+        agent.input(prompt(text)).expect("held");
+    }
+    agent.gap();
+    assert_eq!(prompts_sent(&agent), ["one", "/review a"]);
+    agent.gap();
+    assert_eq!(prompts_sent(&agent), ["one", "/review a", "/review b"]);
+    agent.answer("session/prompt", json!({ "stopReason": "end_turn" }));
+    assert_eq!(
+        prompts_sent(&agent),
+        ["one", "/review a", "/review b", "two"]
+    );
+}
+
+/// Why: R-ACCKR. What the user sends while the session starts belongs to the
+/// same request as the initial prompt. Sent apart, an agent that takes
+/// prompts mid-turn has each turn cut short by the next message, and any
+/// other acts on the initial prompt alone for a whole turn.
+///
+/// Specified, for both kinds of agent: with an initial prompt and two prompts
+/// sent before the session opened, opening sends one message with all three
+/// in the order they came. They share turn 1, which a stop then cancels, and
+/// nothing is left in the queue.
+#[test]
+fn prompts_held_while_the_session_starts_go_with_the_initial_prompt() {
+    for adapter in [&ADAPTER as &'static dyn AcpAdapter, &BETWEEN_TURNS] {
         let mut agent = Agent::with_adapter(
             adapter,
             LaunchPlan {
@@ -5407,13 +5434,191 @@ fn prompts_held_while_the_session_starts_follow_the_initial_prompt_in_order() {
         agent.input(prompt("b")).expect("held");
         assert_eq!(prompts_sent(&agent), Vec::<String>::new());
         agent.answer("session/new", json!({ "sessionId": "s1" }));
-        assert_eq!(prompts_sent(&agent), expected);
+        assert_eq!(prompts_sent(&agent), ["first\n\na\n\nb"]);
+        assert!(agent.driver.queued_prompts().is_empty());
+        for id in [agent.driver.initial_id.clone(), id_of("a"), id_of("b")] {
+            assert_eq!(agent.driver.prompt_turn(&id), Some(1), "{id}");
+        }
+        cancel_latest_prompt(&mut agent, 1);
+    }
+}
+
+/// Why: R-ACCKR. An agent that reads the next message only once its turn
+/// ends would otherwise act on the oldest waiting prompt without seeing the
+/// rest. And one that takes prompts mid-turn would have each of them cut
+/// short by the next when a permission answer lets all go at once.
+///
+/// Specified, for both kinds of agent: prompts held for a turn or for a
+/// permission answer go in one `session/prompt`, as one text block each,
+/// the later one starting with a blank line and each followed by the links
+/// to its own files. They open one turn, and the answer to it counts both
+/// as read.
+#[test]
+fn what_waited_goes_in_one_message() {
+    for adapter in [&ADAPTER as &'static dyn AcpAdapter, &BETWEEN_TURNS] {
+        let mut agent = Agent::with_adapter(adapter, plan());
+        agent.open(json!({}), json!({}));
+        agent.input(prompt("one")).expect("one");
+        let first = agent.expect_request("session/prompt");
+        agent.line(permission_request(7));
+        for text in ["two", "three"] {
+            let mut held = prompt(text);
+            let DirectAgentInput::SendPrompt { attachments, .. } = &mut held else {
+                unreachable!()
+            };
+            *attachments = vec![format!("/{text}.txt")];
+            agent.input(held).expect("held");
+        }
+        assert_eq!(prompts_sent(&agent), ["one"]);
+        let request_id = agent.driver.view().pending_permissions[0]
+            .request_id
+            .clone();
+        agent
+            .input(DirectAgentInput::RespondPermission {
+                request_id,
+                option_id: "o0".to_string(),
+            })
+            .expect("answered");
+        // Antigravity takes them as soon as the answer is out. The others
+        // wait for the first turn's reply.
+        if agent.driver.queued_prompts().len() == 2 {
+            agent.line(json!({ "jsonrpc": "2.0", "id": first,
+                               "result": { "stopReason": "end_turn" } }));
+        }
+        assert_eq!(prompts_sent(&agent), ["one", "two\n\nthree"]);
+        let message = agent.sent.last().expect("the shared message");
+        let blocks: Vec<_> = message["params"]["prompt"]
+            .as_array()
+            .expect("blocks")
+            .iter()
+            .map(|block| block["text"].as_str().or(block["uri"].as_str()).unwrap())
+            .collect();
         assert_eq!(
-            agent.driver.queued_prompts().len(),
-            3 - expected.len(),
-            "the rest wait for their turns"
+            blocks,
+            ["two", "file:///two.txt", "\n\nthree", "file:///three.txt"]
         );
-        cancel_latest_prompt(&mut agent, expected.len() as u64);
+        for text in ["two", "three"] {
+            assert_eq!(agent.driver.prompt_turn(&id_of(text)), Some(2), "{text}");
+        }
+        assert_eq!(agent.driver.view().turn.map(|turn| turn.turn), Some(2));
+    }
+}
+
+/// Why: ACP runs an agent's own command only from a prompt that starts with
+/// its name. Behind another message the command would be ordinary text, and
+/// another message behind it would become part of its argument.
+///
+/// An agent that takes prompts mid-turn would let each of these groups cut
+/// the one before it short, all in the same step.
+///
+/// Specified, for both kinds of agent: of five prompts held for a permission
+/// answer, one runs a command the agent listed and one only looks like a
+/// command. The first two go together, then the command by itself, then the
+/// rest together, the lookalike included. Each group waits for the turn
+/// before it to end, and says so, also after a supervisor restart.
+#[test]
+fn a_waiting_command_goes_alone() {
+    for adapter in [&ADAPTER as &'static dyn AcpAdapter, &BETWEEN_TURNS] {
+        let mut agent = Agent::with_adapter(adapter, plan());
+        agent.open(json!({}), json!({}));
+        agent.update(json!({ "sessionUpdate": "available_commands_update",
+                             "availableCommands": [ { "name": "review" } ] }));
+        hold_five(&mut agent, "/review lib.rs");
+        if agent.driver.queued_prompts().len() == 5 {
+            // The answer to the permission request went out last, and this
+            // agent still owes the end of the turn before it.
+            let go = agent.sent.iter().find(|m| m["method"] == "session/prompt");
+            let id = go.expect("the open turn")["id"].clone();
+            agent.line(json!({ "jsonrpc": "2.0", "id": id,
+                               "result": { "stopReason": "end_turn" } }));
+        }
+        let groups = ["go", "a\n\nb", "/review lib.rs", "/tmp is full\n\nc"];
+        for sent in 2..=groups.len() {
+            assert_eq!(prompts_sent(&agent), groups[..sent]);
+            agent.driver = AcpDriver::restore(adapter, agent.driver.save()).expect("restores");
+            for waiting in agent.driver.queued_prompts() {
+                assert_eq!(
+                    agent.driver.prompt_wait(&waiting.prompt_id),
+                    Some(WaitsOn::TurnEnd)
+                );
+            }
+            agent.answer("session/prompt", json!({ "stopReason": "end_turn" }));
+        }
+        assert_eq!(prompts_sent(&agent), groups);
+    }
+}
+
+/// Leave five prompts waiting for the answer to a permission request in an
+/// open turn, the third of them `command`, and answer it.
+fn hold_five(agent: &mut Agent, command: &str) {
+    agent.input(prompt("go")).expect("go");
+    agent.line(permission_request(7));
+    for text in ["a", "b", command, "/tmp is full", "c"] {
+        agent.input(prompt(text)).expect("held");
+    }
+    let request_id = agent.driver.view().pending_permissions[0]
+        .request_id
+        .clone();
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id,
+            option_id: "o0".to_string(),
+        })
+        .expect("answered");
+}
+
+/// Why: the user's next message normally ends Antigravity's open turn at
+/// once. What a command left behind it must not take that away.
+///
+/// Specified: with the command and two more prompts still waiting, a new
+/// message sends the next group immediately, and it goes to the back.
+#[test]
+fn a_new_message_goes_on_past_a_waiting_command() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.update(json!({ "sessionUpdate": "available_commands_update",
+                         "availableCommands": [ { "name": "review" } ] }));
+    hold_five(&mut agent, "/review lib.rs");
+    agent.input(prompt("d")).expect("sent");
+    assert_eq!(prompts_sent(&agent), ["go", "a\n\nb", "/review lib.rs"]);
+    agent.input(prompt("e")).expect("sent");
+    assert_eq!(
+        prompts_sent(&agent).last().expect("sent"),
+        "/tmp is full\n\nc\n\nd\n\ne"
+    );
+}
+
+/// Why: an agent can open its session before it lists its commands, and the
+/// launch's prompts go out right then. Joined with another message, a
+/// command would lose its meaning or swallow the other as its argument.
+///
+/// Specified, for both kinds of agent: with no commands listed yet, a launch
+/// prompt and a later one that start with `/` and a name each go by
+/// themselves, one turn after the other.
+#[test]
+fn a_possible_command_goes_alone_before_the_agent_lists_any() {
+    for adapter in [&ADAPTER as &'static dyn AcpAdapter, &BETWEEN_TURNS] {
+        let mut agent = Agent::with_adapter(
+            adapter,
+            LaunchPlan {
+                initial_prompt: Some("/review lib.rs".to_string()),
+                ..plan()
+            },
+        );
+        agent.begin();
+        agent.answer(
+            "initialize",
+            json!({ "protocolVersion": 1, "agentCapabilities": {} }),
+        );
+        for text in ["also the tests", "/plan", "now"] {
+            agent.input(prompt(text)).expect("held");
+        }
+        agent.answer("session/new", json!({ "sessionId": "s1" }));
+        let groups = ["/review lib.rs", "also the tests", "/plan", "now"];
+        for sent in 1..=groups.len() {
+            assert_eq!(prompts_sent(&agent), groups[..sent]);
+            agent.answer("session/prompt", json!({ "stopReason": "end_turn" }));
+        }
     }
 }
 
@@ -8299,8 +8504,7 @@ fn costly_permission_request(index: usize) -> Value {
 }
 
 /// A prompt as costly to send as the queue's byte budget allows a sixteenth
-/// of it to be: no text, and the most attachments, each a path of two-byte
-/// characters, which the `file://` URI percent-encodes to three times
+/// of it to be: no text, and the most attachments, each a path of two-byte characters, which the `file://` URI percent-encodes to three times
 /// their encoded size and the link's name repeats. Give each its own ID
 /// so the whole queue can round-trip through a checkpoint.
 fn costly_held_prompt(index: usize) -> DirectAgentInput {
@@ -8330,9 +8534,9 @@ fn costly_held_prompt(index: usize) -> DirectAgentInput {
 /// permission requests (about a call started after the gap) and eight
 /// forms, whose ids all escape to twice their length, and sixteen held
 /// prompts that fill the queue's byte budget with percent-encoded
-/// attachments, a cancel sends the cancel, sixteen answers and all sixteen
-/// prompts in one step (the most messages any step sends), within the
-/// bound; answering a permission request that holds those prompts back
+/// attachments, a cancel sends the cancel, sixteen answers and one message
+/// with all sixteen prompts in one step (the most any step sends), within
+/// the bound; answering a permission request that holds those prompts back
 /// sends the answer and every prompt, within the bound too, and so does the
 /// longest answer to a form. Settling eight unusable saved requests can
 /// also send every held prompt in that same step.
@@ -8393,7 +8597,7 @@ fn no_step_sends_more_than_the_declared_bound() {
     let (messages, bytes) = step_size(&out);
     assert_eq!(
         messages,
-        1 + MAX_PENDING_PERMISSIONS + MAX_PENDING_QUESTIONS + MAX_QUEUED_PROMPTS,
+        1 + MAX_PENDING_PERMISSIONS + MAX_PENDING_QUESTIONS + 1,
         "the premise: the cancel, every answer and every held prompt in one step"
     );
     assert!(messages <= bound.messages, "{messages} messages");
@@ -8417,7 +8621,7 @@ fn no_step_sends_more_than_the_declared_bound() {
     let mut out = Effects::default();
     driver.settle_restored(10_000, &mut out);
     let (messages, bytes) = step_size(&out);
-    assert_eq!(messages, MAX_PENDING_PERMISSIONS + MAX_QUEUED_PROMPTS);
+    assert_eq!(messages, MAX_PENDING_PERMISSIONS + 1);
     assert!(
         messages <= bound.messages && bytes <= bound.bytes,
         "{bytes} bytes"
@@ -8445,11 +8649,7 @@ fn no_step_sends_more_than_the_declared_bound() {
         )
         .expect("answer");
     let (messages, bytes) = step_size(&out);
-    assert_eq!(
-        messages,
-        1 + MAX_QUEUED_PROMPTS,
-        "the answer and every held prompt"
-    );
+    assert_eq!(messages, 2, "the answer and every held prompt");
     assert!(
         messages <= bound.messages && bytes <= bound.bytes,
         "{bytes} bytes"
@@ -8492,11 +8692,7 @@ fn no_step_sends_more_than_the_declared_bound() {
         )
         .expect("answer");
     let (messages, bytes) = step_size(&out);
-    assert_eq!(
-        messages,
-        1 + MAX_QUEUED_PROMPTS,
-        "the form's answer and every held prompt"
-    );
+    assert_eq!(messages, 2, "the form's answer and every held prompt");
     assert!(
         messages <= bound.messages && bytes <= bound.bytes,
         "{bytes} bytes"
@@ -12280,7 +12476,7 @@ fn recordings_reach_the_queue_and_echo_but_never_the_agent() {
 /// Specified, for an agent that takes prompts only between turns: a prompt
 /// sent while idle is echoed with its ID; two prompts of the same text
 /// queued behind it are listed, live and in the snapshot, each with its own
-/// ID; as each turn ends, the next prompt's echo carries that prompt's ID,
+/// ID; as the turn ends, both go out together, each echoed with its own ID
 /// in the order they were sent. Nothing sent to the agent holds any of the
 /// IDs.
 #[test]
@@ -12312,9 +12508,7 @@ fn a_prompts_id_reaches_the_queue_and_echo_but_never_the_agent() {
     });
     assert_eq!(last_update.expect("a queue update"), waiting);
 
-    for _ in 0..2 {
-        agent.answer("session/prompt", json!({ "stopReason": "end_turn" }));
-    }
+    agent.answer("session/prompt", json!({ "stopReason": "end_turn" }));
     let echoed: Vec<Option<String>> = agent
         .events
         .iter()
@@ -12324,7 +12518,11 @@ fn a_prompts_id_reaches_the_queue_and_echo_but_never_the_agent() {
         })
         .collect();
     assert_eq!(echoed, ids.map(|id| Some(id.to_string())));
-    assert_eq!(prompts_sent(&agent).len(), 3, "premise: all three went");
+    assert_eq!(
+        prompts_sent(&agent),
+        ["the same words", "the same words\n\nthe same words"],
+        "premise: all three went"
+    );
     let sent = json!(agent.sent).to_string();
     assert!(!sent.contains("app-id"), "an ID reached the agent: {sent}");
 }

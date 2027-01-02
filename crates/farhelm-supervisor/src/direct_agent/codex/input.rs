@@ -2,6 +2,8 @@
 //! while several later messages go to the current one. All wait in
 //! arrival order in the ordinary queue so Escape sees the same order
 //! the viewer does. Only dispatch gives the current turn precedence.
+//! Everything that waits for a new turn then starts it together, in a
+//! single `turn/start`, so Codex answers the messages as one (R-ACCKR).
 //!
 //! A local turn number binds controls before turn/start answers. Never
 //! interrupt a turn on the strength of turn/started alone in that window.
@@ -19,7 +21,7 @@ use serde_json::{Value, json};
 
 use super::super::{
     driver::CompactActivity,
-    prompts::{PromptIntent, PromptQueue, PromptState, QueuedPrompt},
+    prompts::{MAX_JOINED, PromptIntent, PromptQueue, PromptState, QueuedPrompt, joined},
     transcript::fits_stream_id,
 };
 use super::{Call, CodexDriver, Effects, LaunchPlan, Restored, rpc, settings::Reroute};
@@ -46,6 +48,10 @@ pub(super) struct Input {
     /// the queue so that taking back and releasing never see them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     accepted: Vec<Accepted>,
+    /// A group of prompts is still arriving
+    /// (`DirectAgentDriver::gather_prompts`).
+    #[serde(skip)]
+    pub(super) gathering: bool,
 }
 
 /// Codex holds an accepted steer until its next model step. Only a root
@@ -122,6 +128,20 @@ struct Submission {
     /// A stop by prompt ID may arrive before the steer reply. It
     /// applies only if the steer actually joined the turn.
     stop_on_accept: bool,
+    /// Format 21. The prompts after `prompt` in the same `turn/start`.
+    /// Codex takes or refuses them together. A steer always goes alone.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "joined"
+    )]
+    joined: Vec<QueuedPrompt>,
+}
+
+impl Submission {
+    fn prompts(&self) -> impl Iterator<Item = &QueuedPrompt> + Clone {
+        std::iter::once(&self.prompt).chain(&self.joined)
+    }
 }
 
 impl QueuedPrompt {
@@ -182,7 +202,37 @@ impl QueuedPrompt {
     }
 }
 
+/// The input of one `turn/start` or `turn/steer`. Codex shows the model
+/// consecutive text parts with nothing between them, so a message after
+/// another starts its text with a blank line.
+fn input_parts(
+    prompts: &[QueuedPrompt],
+    image: bool,
+    audio: bool,
+) -> Result<(Vec<Value>, bool), String> {
+    let mut parts = Vec::new();
+    let mut paths = false;
+    for prompt in prompts {
+        let (mut own, has_paths) = prompt.parts(image, audio)?;
+        if !parts.is_empty()
+            && let Some(text) = own.first().and_then(|part| part["text"].as_str())
+        {
+            own[0]["text"] = json!(format!("\n\n{text}"));
+        }
+        parts.append(&mut own);
+        paths |= has_paths;
+    }
+    Ok((parts, paths))
+}
+
 impl Input {
+    /// Whether the saved submission needs format 21.
+    pub(super) fn has_joined(&self) -> bool {
+        self.submission
+            .as_ref()
+            .is_some_and(|s| !s.joined.is_empty())
+    }
+
     /// The first driver kept the peer's ID only. It had no local
     /// controls, prompt submissions or measured times to reconstruct.
     pub(super) fn restore_unnumbered(&mut self) -> Result<(), String> {
@@ -412,7 +462,7 @@ impl CodexDriver {
         self.input
             .submission
             .iter()
-            .map(|s| &s.prompt)
+            .flat_map(Submission::prompts)
             .chain(self.input.accepted.iter().map(|a| &a.prompt))
             .find(|p| p.id() == id)
             .map(|p| p.listing(id))
@@ -423,7 +473,7 @@ impl CodexDriver {
         self.input
             .submission
             .as_ref()
-            .is_some_and(|s| s.prompt.id() == id)
+            .is_some_and(|s| s.prompts().any(|p| p.id() == id))
     }
 
     /// Treat an unbound send as a new turn, even if a turn began in
@@ -485,7 +535,7 @@ impl CodexDriver {
                     .queue
                     .room_for(&prompt, self.input.outside_queue())?;
             }
-            return self.dispatch(prompt, now_ms, out);
+            return self.dispatch(vec![prompt], now_ms, out);
         }
         self.input
             .queue
@@ -501,7 +551,8 @@ impl CodexDriver {
     /// The viewer keeps the draft once it sees a blocking form, but a
     /// prompt already on its way to us must wait here for the answer.
     fn can_send(&self, steer: Option<u64>) -> bool {
-        self.root.is_some()
+        !self.input.gathering
+            && self.root.is_some()
             && self.failed.is_none()
             && self.clearing.is_none()
             && self.recovery.is_none()
@@ -515,30 +566,65 @@ impl CodexDriver {
             }
     }
 
-    /// A failed queued dispatch means the runtime has already accepted
-    /// the prompt. Give it the complete contents to settle by ID.
+    /// Steer the open turn with the messages held for it, or start a turn
+    /// with everything else that waited.
     pub(super) fn release(&mut self, now_ms: u64, out: &mut Effects) {
         self.input.retry_ms = None;
         let target = self.input.turn.as_ref().map(|t| t.number);
         while self.can_send(target) {
-            let next = match target {
-                Some(t) => self.input.queue.dequeue_steer(t),
-                None => self.input.queue.dequeue(),
+            let batch = match target {
+                Some(t) => self.input.queue.dequeue_steer(t).into_iter().collect(),
+                None => self.input.queue.dequeue_together(vec![], |_, _| true),
             };
-            let Some(prompt) = next else { break };
-            self.input.changed(None, out);
-            if prompt.steer_turn != target {
-                prompt.rejected(out);
-                continue;
+            if batch.is_empty() {
+                break;
             }
-            if let Err(why) = self.dispatch(prompt.clone(), now_ms, out) {
+            self.input.changed(None, out);
+            if let Err((why, batch)) = self.send_waiting(batch, target, now_ms, out) {
                 out.notice(NoticeKind::Warning, why);
-                prompt.rejected(out);
+                for prompt in &batch {
+                    prompt.rejected(out);
+                }
             }
         }
     }
 
-    /// The launch prompt has a separate record entry until opening.
+    /// The runtime accepted these prompts when they joined the queue. Give
+    /// it the complete contents of any that can't go, to settle by ID. One
+    /// such prompt must not hold back or take along the others, so check
+    /// each before they share a message. An error means that the message
+    /// itself can't go, and returns the prompts that were to be in it.
+    fn send_waiting(
+        &mut self,
+        mut batch: Vec<QueuedPrompt>,
+        target: Option<u64>,
+        now_ms: u64,
+        out: &mut Effects,
+    ) -> Result<(), (String, Vec<QueuedPrompt>)> {
+        let steer = target.is_some();
+        let (image, audio) = (
+            self.settings.supports_image(steer),
+            self.settings.supports_audio(steer),
+        );
+        batch.retain(|prompt| {
+            if prompt.steer_turn == target {
+                let Err(why) = prompt.parts(image, audio) else {
+                    return true;
+                };
+                out.notice(NoticeKind::Warning, why);
+            }
+            prompt.rejected(out);
+            false
+        });
+        if batch.is_empty() {
+            return Ok(());
+        }
+        self.dispatch(batch.clone(), now_ms, out)
+            .map_err(|why| (why, batch))
+    }
+
+    /// The launch prompt has a separate record entry until opening. What
+    /// the user sent meanwhile starts the first turn along with it.
     /// If an autonomous turn delays it, it enters the ordinary queue
     /// with the same size limits and retraction rules as other prompts.
     pub(super) fn opened_input(
@@ -582,8 +668,22 @@ impl CodexDriver {
                         prompt.rejected(out);
                     }
                 }
+            } else if self.can_send(None) {
+                let waiting = !self.input.queue.is_empty();
+                let batch = self.input.queue.dequeue_together(vec![prompt], |_, _| true);
+                if waiting {
+                    self.input.changed(None, out);
+                }
+                // Failing to send the launch prompt fails the start, which
+                // settles that prompt. Nobody else still has the others.
+                if let Err((why, batch)) = self.send_waiting(batch, None, now_ms, out) {
+                    for prompt in &batch[1..] {
+                        prompt.rejected(out);
+                    }
+                    return Err(why);
+                }
             } else {
-                self.dispatch(prompt, now_ms, out)?;
+                self.dispatch(vec![prompt], now_ms, out)?;
             }
         }
         self.release(now_ms, out);
@@ -591,19 +691,23 @@ impl CodexDriver {
     }
 
     /// Commit the settings and local turn only once the RPC fits. A
-    /// refusal returned to a viewer must have no side effects.
+    /// refusal returned to a viewer must have no side effects. Only a new
+    /// turn can carry several prompts. Steers keep a request each, since
+    /// Codex reports for each separately whether the turn took it.
     fn dispatch(
         &mut self,
-        prompt: QueuedPrompt,
+        prompts: Vec<QueuedPrompt>,
         now_ms: u64,
         out: &mut Effects,
     ) -> Result<(), String> {
-        let steer = prompt.steer_turn.is_some();
-        let (parts, paths) = prompt.parts(
+        let steer = prompts[0].steer_turn.is_some();
+        debug_assert!(!steer || prompts.len() == 1, "a steer goes alone");
+        let (parts, paths) = input_parts(
+            &prompts,
             self.settings.supports_image(steer),
             self.settings.supports_audio(steer),
         )?;
-        let client_id = client_id(self.run_tag, self.next_id, prompt.id());
+        let client_id = client_id(self.run_tag, self.next_id, &prompts);
         let mut params =
             json!({"threadId":self.root,"clientUserMessageId":client_id,"input":parts});
         if steer {
@@ -623,7 +727,7 @@ impl CodexDriver {
             self.settings = settings;
         }
         let message = out.outbound.last_mut().expect("request produced an intent");
-        message.prompt_id.clone_from(&prompt.prompt_id);
+        message.carries(prompts.iter().map(QueuedPrompt::id));
         message.client_user_message_id = Some(client_id.clone());
         if paths {
             out.notice(
@@ -634,11 +738,14 @@ impl CodexDriver {
         if !steer {
             // The viewer needs a Stop target immediately. Its outbox
             // needs the text and files until the peer accepts, so the
-            // user row follows TurnStarted and can be absent on refusal.
-            self.begin_turn(Some(prompt.id().to_owned()), now_ms, None, out);
+            // user rows follow TurnStarted and can be absent on refusal.
+            let ids = prompts.iter().map(|p| p.id().to_owned()).collect();
+            self.begin_turn(ids, now_ms, None, out);
         }
+        let mut prompts = prompts.into_iter();
         self.input.submission = Some(Submission {
-            prompt,
+            prompt: prompts.next().expect("a dispatch has a prompt"),
+            joined: prompts.collect(),
             client_id,
             stop_on_accept: false,
         });
@@ -650,7 +757,7 @@ impl CodexDriver {
     /// compact uses the same local ID for request ownership only.
     fn begin_turn(
         &mut self,
-        prompt: Option<String>,
+        prompts: Vec<String>,
         started_at_ms: u64,
         reroute: Option<Reroute>,
         out: &mut Effects,
@@ -661,7 +768,7 @@ impl CodexDriver {
             number,
             started_at_ms,
             uncertain: false,
-            prompts: prompt.into_iter().collect(),
+            prompts,
             stopping: false,
             retry_interrupt: false,
             unsteerable: false,
@@ -758,13 +865,13 @@ impl CodexDriver {
             self.permissions.reply(accepted, out);
         }
         let submission = self.input.submission.take().expect("checked submission");
-        let prompt = submission.prompt;
         if accepted {
             self.confirmed = true;
             if self.settings.compact.confirm() {
                 self.settings.publish(true, out);
             }
             if steer {
+                let prompt = submission.prompt;
                 let client_id = submission.client_id;
                 let turn = self.input.turn.as_mut().expect("steer has a turn");
                 turn.prompts.push(prompt.id().to_owned());
@@ -785,8 +892,10 @@ impl CodexDriver {
                     self.interrupt(now_ms, out)?;
                 }
             } else {
-                out.read_prompts.push(prompt.id().to_owned());
-                out.event(prompt.echo());
+                for prompt in submission.prompts() {
+                    out.read_prompts.push(prompt.id().to_owned());
+                    out.event(prompt.echo());
+                }
                 self.input
                     .turn
                     .as_mut()
@@ -805,7 +914,9 @@ impl CodexDriver {
                 self.accept_switch(now_ms, out);
             }
         } else {
-            prompt.rejected(out);
+            for prompt in submission.prompts() {
+                prompt.rejected(out);
+            }
             if !steer {
                 self.reject_start(out);
             }
@@ -966,7 +1077,7 @@ impl CodexDriver {
             // earlier candidate in publish_observed must not do this:
             // its reroute could still have fallen in the gap.
             self.settings.context_interrupted = self.recovery.is_some();
-            self.begin_turn(None, out.event_time.unwrap_or_default(), None, out);
+            self.begin_turn(vec![], out.event_time.unwrap_or_default(), None, out);
         }
         Ok(())
     }
@@ -1059,7 +1170,7 @@ impl CodexDriver {
     /// visible. Report both boundaries before releasing the queue.
     fn publish_observed(&mut self, turn: ObservedTurn, out: &mut Effects) {
         self.active_turn = Some(turn.id);
-        self.begin_turn(None, turn.started_at_ms, turn.reroute, out);
+        self.begin_turn(vec![], turn.started_at_ms, turn.reroute, out);
         if let Some((reason, at)) = turn.finish {
             self.end_turn(reason, at, out);
         }
@@ -1402,40 +1513,56 @@ impl CodexDriver {
             }
             return Ok(());
         };
-        let prompt = &submission.prompt;
-        let Some(id) = prompt.prompt_id.as_deref() else {
+        if submission.prompts().any(|p| p.prompt_id.is_none()) {
             return Err(invalid());
-        };
+        }
         if pending.is_none()
             && input.turn.is_none()
-            && restored.record.get(id).is_none_or(|r| !r.open())
+            && submission
+                .prompts()
+                .all(|p| restored.record.get(p.id()).is_none_or(|r| !r.open()))
         {
             // A closed run may still hold a copy after final settlement,
             // even if enough newer records settled to evict this one.
             input.submission = None;
             return Ok(());
         }
-        let record = restored.record.get(id).ok_or_else(invalid)?;
         let pending = pending.ok_or_else(invalid)?;
         let turn = input.turn.as_ref().ok_or_else(invalid)?;
-        if !record.open()
-            || record.state != PromptState::Sent
-            || submission.client_id != client_id(self.run_tag, pending.id, id)
-            || !fits_stream_id(id)
-            || prompt.echo().validate().is_err()
-            || prompt.steer_turn.is_some() != (pending.call == Call::Steer)
-            || prompt.steer_turn.is_some_and(|n| {
+        let steer = submission.prompt.steer_turn;
+        if steer.is_some() != (pending.call == Call::Steer)
+            || submission.joined.len() > MAX_JOINED
+            || steer.is_some() && !submission.joined.is_empty()
+            || steer.is_some_and(|n| {
                 n != turn.number
                     || self.active_turn.is_none()
-                    || prompt.intent != PromptIntent::Default
+                    || submission.prompt.intent != PromptIntent::Default
             })
-            || prompt.steer_turn.is_none() && !turn.prompts.iter().any(|p| p == id)
-            || restored.intents.iter().any(|i| {
-                i.prompt_id.as_deref() == Some(id)
-                    && i.client_user_message_id.as_deref() != Some(submission.client_id.as_str())
-            })
+            || submission.client_id != client_id(self.run_tag, pending.id, submission.prompts())
         {
             return Err(invalid());
+        }
+        // Each prompt is its own entry in the record, whatever it shared
+        // a message with.
+        let mut ids = std::collections::HashSet::new();
+        for prompt in submission.prompts() {
+            let id = prompt.id();
+            let record = restored.record.get(id).ok_or_else(invalid)?;
+            if !record.open()
+                || record.state != PromptState::Sent
+                || !ids.insert(id)
+                || !fits_stream_id(id)
+                || prompt.steer_turn != steer
+                || prompt.echo().validate().is_err()
+                || steer.is_none() && !turn.prompts.iter().any(|p| p == id)
+                || restored.intents.iter().any(|i| {
+                    i.prompt_id.iter().chain(&i.joined).any(|p| p == id)
+                        && i.client_user_message_id.as_deref()
+                            != Some(submission.client_id.as_str())
+                })
+            {
+                return Err(invalid());
+            }
         }
         Ok(())
     }
@@ -1444,9 +1571,13 @@ impl CodexDriver {
 /// The host's random tag survives adoption. Every mutation on the
 /// stream has a different RPC number. Even a viewer supplying the
 /// resulting string as its ID must get a distinct client ID.
-fn client_id(tag: u64, rpc: u64, viewer: &str) -> String {
+fn client_id<'a>(
+    tag: u64,
+    rpc: u64,
+    prompts: impl IntoIterator<Item = &'a QueuedPrompt> + Clone,
+) -> String {
     let mut id = format!("fh-{tag:016x}-{rpc:016x}");
-    if id == viewer {
+    while prompts.clone().into_iter().any(|p| p.id() == id) {
         id.push('_');
     }
     id

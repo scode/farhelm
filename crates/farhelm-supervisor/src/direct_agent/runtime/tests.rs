@@ -1722,7 +1722,7 @@ fn a_changed_wait_is_told_without_a_queue_change() {
 /// Specified: with one message accepted, one on its way and one queued, each
 /// says what it waits for and since when. When the turn ends, both steers
 /// become uncertain with their text and files, the warnings come before the
-/// turn's end, and the oldest queued message starts the next turn.
+/// turn's end, and the queued messages start the next turn together.
 #[test]
 fn a_steer_left_unread_is_uncertain_before_the_turn_ends() {
     use serde_json::json;
@@ -1788,9 +1788,11 @@ fn a_steer_left_unread_is_uncertain_before_the_turn_ends() {
         assert_eq!(lost.text, Some(format!("message {id}")));
         assert_eq!(lost.attachments, [format!("/uploads/{id}")]);
     }
-    assert_eq!(core.record.get("held").unwrap().state, PromptState::Sent);
-    assert!(core.driver.queued("queued"));
-    assert!(core.status().turn.is_some());
+    let next = core.status().turn.expect("the next turn started").turn;
+    for id in ["held", "queued"] {
+        assert_eq!(core.record.get(id).unwrap().state, PromptState::Sent);
+        assert_eq!(core.driver.prompt_turn(id), Some(next), "{id}");
+    }
 }
 
 /// Why: a supervisor can be replaced while it reads the history of a turn
@@ -2407,13 +2409,10 @@ fn prompts_in_record(core: &Core) -> Vec<String> {
         .iter()
         .filter_map(|intent| {
             let message: serde_json::Value = serde_json::from_slice(&intent.bytes).ok()?;
-            (message["method"] == "session/prompt")
-                .then(|| {
-                    message["params"]["prompt"][0]["text"]
-                        .as_str()
-                        .map(str::to_string)
-                })
-                .flatten()
+            (message["method"] == "session/prompt").then(|| {
+                let blocks = message["params"]["prompt"].as_array().expect("blocks");
+                blocks.iter().filter_map(|b| b["text"].as_str()).collect()
+            })
         })
         .collect()
 }
@@ -2570,7 +2569,8 @@ fn agent_output_waits_at_the_first_line_without_room_under_either_bound() {
 }
 
 /// Why: one driver step can let every held prompt go at once (the session
-/// opening, a permission answer, a gap), so the room a step needs is its
+/// opening, a permission answer, a gap), and they need a message each when
+/// they are commands of the agent's. So the room a step needs is its
 /// whole worst case, not one message; a line admitted on less could take
 /// the record past the bound a later runtime reads (R-PS4ZX, R-HADPJ). And
 /// held prompts were accepted, so deferring the step must keep them, not
@@ -2582,8 +2582,8 @@ fn agent_output_waits_at_the_first_line_without_room_under_either_bound() {
 /// size Farhelm sends, which every held prompt repeats) is deferred at its
 /// first byte, the session still starting and all sixteen still held. Once
 /// the record drains and the stream is read again from there, that one
-/// step opens the session and sends all sixteen, in order, within the step
-/// bound, and the checkpoint holding them still decodes.
+/// step opens the session and sends all sixteen in one message, in order,
+/// within the step bound, and the checkpoint holding them still decodes.
 #[test]
 fn a_step_that_lets_every_held_prompt_go_waits_for_room_for_all_of_them() {
     let mut core = core();
@@ -2635,7 +2635,7 @@ fn a_step_that_lets_every_held_prompt_go_waits_for_room_for_all_of_them() {
     core.on_output(base, Stream::Stdout, &frame, 5);
     assert_eq!(core.status().phase, DriverPhase::Ready);
     assert!(snapshot_queue(&core).is_empty());
-    assert_eq!(prompts_in_record(&core), held);
+    assert_eq!(prompts_in_record(&core), [held.join("\n\n")]);
     assert!(core.intents.len() <= bound.messages && core.intent_bytes() <= bound.bytes);
     checkpoint::decode(&checkpoint::encode(core.checkpoint_body()))
         .expect("the checkpoint holding the whole batch is readable");
@@ -5138,6 +5138,67 @@ fn serving(core: Core) -> DirectAgentHandle {
     handle
 }
 
+/// Why: R-ACCKR. After a `/clear` the app sends everything the user wrote
+/// for the new conversation at once. An idle agent would start a turn with
+/// the first of them, and the rest would wait for it to end.
+///
+/// Specified, for each kind of driver with an idle agent: a viewer's group
+/// of three, whose second prompt repeats the first one's ID, comes back with
+/// that prompt refused and the others accepted. Both go to the agent in one
+/// message and share a turn, and nothing stays in the queue. A prompt the
+/// viewer sends by itself afterwards waits behind that turn as usual.
+#[test]
+fn a_viewers_group_starts_one_turn() {
+    let mut acp = ready_core();
+    all_written(&mut acp);
+    let codex = {
+        let mut body = guarded_codex_core().checkpoint_body();
+        body.driver["root"] = "019435b7-ae5c-7be2-b081-dc2e37731aa7".into();
+        body.driver["next_id"] = 6.into();
+        body.driver["provider"] = "openai".into();
+        let mut core = restored_codex_core(body, 0);
+        core.reconcile(&adoption_info(0, None));
+        core
+    };
+    let claude = crate::direct_agent::claude::tests::ready_for_compact();
+    for (kind, core) in [("ACP", acp), ("Codex", codex), ("Claude", claude)] {
+        let handle = serving(core);
+        let (_, _, seen, _) = handle.attach().unwrap();
+        let (tx, _rx) = mpsc::channel(4);
+        let sent = with_core(&handle, |core| core.intents.len());
+        let group = ["one", "one", "two"].map(identified).to_vec();
+        let results = handle.viewer_prompts(seen, group, &tx.downgrade());
+        let accepted: Vec<_> = results.iter().map(Result::is_ok).collect();
+        assert_eq!(accepted, [true, false, true], "{kind}: {results:?}");
+        with_core(&handle, |core| {
+            let new: Vec<_> = core.intents.iter().skip(sent).collect();
+            assert_eq!(new.len(), 1, "{kind}: one message");
+            assert_eq!(new[0].prompts().collect::<Vec<_>>(), ["one", "two"]);
+            let turn = core.status().turn.expect("a turn started").turn;
+            for id in ["one", "two"] {
+                assert_eq!(core.driver.prompt_turn(id), Some(turn), "{kind}: {id}");
+            }
+            assert!(core.driver.queued_prompts().is_empty(), "{kind}");
+        });
+        // Antigravity takes it into the open turn and has no explicit
+        // queueing, so this part is the other two's.
+        if kind == "ACP" {
+            continue;
+        }
+        let mut later = identified("later");
+        let DirectAgentInput::SendPrompt { intent, .. } = &mut later else {
+            unreachable!()
+        };
+        *intent = farhelm_proto::direct_agent::PromptIntent::Queue;
+        handle
+            .viewer_input_with_refusals(seen, later, tx.downgrade())
+            .unwrap();
+        with_core(&handle, |core| {
+            assert!(core.driver.queued("later"), "{kind}")
+        });
+    }
+}
+
 /// Replacing a viewer does not replace the runtime. Delayed destruction
 /// of the first input must leave the new viewer in control, while dropping
 /// the current one must revoke its authority before the next attachment.
@@ -5234,6 +5295,13 @@ mod permission_tests {
                 .pending
                 .take_if(|pick| !pick.dispatched)
                 .is_some()
+        }
+
+        fn gather_prompts(&mut self, on: bool) {
+            self.base.gather_prompts(on)
+        }
+        fn release_prompts(&mut self, now_ms: u64, out: &mut Effects) {
+            self.base.release_prompts(now_ms, out)
         }
 
         // Keep the underlying round trip and session status intact.
@@ -6878,8 +6946,8 @@ fn ambiguous_permission(mut core: Core, held: &[&str]) -> CheckpointV1Out {
 /// stay blocked even between resuming output and retrying the start step.
 /// The cancel goes ahead of the held prompts, once, in the same record.
 /// Its time is the retry that actually withdrew the request, even when
-/// the preceding journal entries have no timestamps. The prompt it releases
-/// opens a turn, which dates the session's activity (R-R1Z4Y).
+/// the preceding journal entries have no timestamps. The prompts it releases
+/// open a turn, which dates the session's activity (R-R1Z4Y).
 #[test]
 fn saved_choices_wait_for_catch_up_and_room_before_releasing_prompts() {
     for deferred in [false, true] {
@@ -6947,12 +7015,12 @@ fn saved_choices_wait_for_catch_up_and_room_before_releasing_prompts() {
                 ..
             }
         )));
-        assert_eq!(core.intents.len(), 3);
+        assert_eq!(core.intents.len(), 2);
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&core.intents[0].bytes).unwrap(),
             serde_json::json!({"jsonrpc":"2.0","id":"ask-1","result":{"outcome":{"outcome":"cancelled"}}})
         );
-        assert_eq!(prompts_in_record(&core), ["first", "next"]);
+        assert_eq!(prompts_in_record(&core), ["first\n\nnext"]);
     }
 }
 
@@ -7638,6 +7706,7 @@ fn checkpoint_with_b_in_flight() -> Core {
         .map(|bytes| crate::direct_agent::driver::Outbound {
             client_user_message_id: None,
             prompt_id: None,
+            joined: Vec::new(),
             kind: OutboundKind::PermissionAnswer,
             bytes: bytes.to_vec(),
         })
@@ -7682,6 +7751,7 @@ fn only_unaccepted_input_is_offered_again_across_two_disconnects() {
     let message = |start, bytes: &[u8]| IntentV1 {
         client_user_message_id: None,
         prompt_id: None,
+        joined: Vec::new(),
         start: Some(start),
         bytes: checkpoint::base64(bytes),
         kind: OutboundKind::PermissionAnswer,
@@ -10686,6 +10756,7 @@ fn a_late_clear_reply_cannot_release_a_prompt_held_for_a_retry() {
     assert_eq!(
         switch.runtime.intents,
         [IntentV1 {
+            joined: Vec::new(),
             client_user_message_id: None,
             prompt_id: Some("prompt-1".into()),
             start: Some(start),
@@ -15055,6 +15126,81 @@ async fn format_twenty_acp_golden_checkpoints_are_adopted() {
     adopt_configuring_clear(20, "clear-switched").await;
 }
 
+/// The header advanced for messages that carry several prompts. An
+/// unwritten one must reach its agent whole and once, whichever driver sent
+/// it, and keep naming each prompt so that its evidence and its loss still
+/// find them. The Codex message names files that this host doesn't have.
+/// It is the case where one missing file holds back the message, and with
+/// it a prompt that has no file at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_twenty_one_golden_checkpoints_are_adopted() {
+    adopts_acp_restart_goldens(21).await;
+    adopt_opening_clear(21, "clear-converted").await;
+    adopt_configuring_clear(21, "clear-doubt").await;
+    for (name, kind, ids) in [
+        (
+            "together",
+            AgentKind::AntigravityAcp,
+            &["prompt-2", "prompt-3"][..],
+        ),
+        (
+            "codex-together",
+            AgentKind::CodexDirect,
+            &["held", "one", "two"],
+        ),
+        ("claude-together", AgentKind::ClaudeDirect, &["one", "two"]),
+    ] {
+        let blob = golden_blob(21, name);
+        let intents = checkpoint::decode(&blob).unwrap().intents;
+        assert!(intents.iter().any(|i| i.joined == ids[1..]), "{name}");
+        let goes_out = name != "codex-together";
+        let (state, bytes) = if goes_out {
+            (
+                PromptState::Sent,
+                intents.iter().map(|i| i.bytes.len()).sum(),
+            )
+        } else {
+            (PromptState::Undelivered, 0usize)
+        };
+        let mut host = host(READ_WITH_STDOUT_OPEN, blob).await;
+        host.config.kind = kind;
+        let handle = DirectAgentHandle::start(host.config.clone());
+        until_core(&handle, "the saved message", |core| core.intents.is_empty()).await;
+        with_core(&handle, |core| {
+            assert_eq!(core.driver.view().turn.is_some(), goes_out, "{name}");
+            for id in ids {
+                let entry = core.record.get(id).unwrap();
+                assert_eq!(entry.state, state, "{name} {id}");
+                assert!(!entry.read, "{name} {id}");
+            }
+        });
+        let info = close_runtime(&host, &handle).await;
+        assert_eq!(info.input_accepted, bytes as u64, "{name}");
+    }
+
+    // The saved turn goes out and keeps the command behind it waiting.
+    let blob = golden_blob(21, "command-waiting");
+    let bytes: usize = checkpoint::decode(&blob)
+        .unwrap()
+        .intents
+        .iter()
+        .map(|i| i.bytes.len())
+        .sum();
+    let host = host(READ_WITH_STDOUT_OPEN, blob).await;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until_core(&handle, "the turn's own prompt", |core| {
+        core.intents.is_empty()
+    })
+    .await;
+    with_core(&handle, |core| {
+        let state = |id| core.record.get(id).unwrap().state;
+        assert_eq!(state("prompt-2"), PromptState::Sent);
+        assert_eq!(state("prompt-3"), PromptState::Waiting);
+    });
+    let info = close_runtime(&host, &handle).await;
+    assert_eq!(info.input_accepted, bytes as u64);
+}
+
 /// Check the actual host cursor. Neither opening request should go out
 /// again, including a fallback that already spent its first attempt.
 async fn adopts_acp_restart_goldens(format: u16) {
@@ -16182,14 +16328,14 @@ async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
 async fn an_unreadable_checkpoint_leaves_the_host_alone() {
     let host = host(
         "exec cat >/dev/null",
-        b"FHDA\x00\x15from the future".to_vec(),
+        b"FHDA\x00\x16from the future".to_vec(),
     )
     .await;
     let handle = DirectAgentHandle::start(host.config.clone());
     until(&handle, "the refusal", |status| {
         matches!(
             &status.link,
-            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 21")
+            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 22")
         )
     })
     .await;
@@ -16206,7 +16352,7 @@ async fn an_unreadable_checkpoint_leaves_the_host_alone() {
         .split_once("Delete removes the session and its Farhelm history.")
         .expect("warn before suggesting Delete");
     assert!(advice.contains("try deleting it"));
-    assert!(!refusal.message.contains("checkpoint") && !refusal.message.contains("21"));
+    assert!(!refusal.message.contains("checkpoint") && !refusal.message.contains("22"));
     let (_connection, info) =
         AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
             .await
@@ -16411,7 +16557,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     let stored = takeover
         .checkpoint(
             info.end,
-            b"FHDA\x00\x15from the future".to_vec(),
+            b"FHDA\x00\x16from the future".to_vec(),
             &mut |_| {},
         )
         .await
@@ -18562,9 +18708,10 @@ struct ScriptedAgent {
     sent: Vec<String>,
     taken_back: BTreeSet<String>,
     handed: BTreeSet<String>,
-    pipe: VecDeque<(String, u64)>,
+    /// Each message as the prompts in it and the RPC that carries them.
+    pipe: VecDeque<(Vec<String>, u64)>,
     read: BTreeSet<String>,
-    pending: VecDeque<(String, u64)>,
+    pending: VecDeque<(Vec<String>, u64)>,
     // A subset of actual reads the host has evidence for. The
     // script can lose an answer and still prove a read later.
     proven: BTreeSet<String>,
@@ -18758,8 +18905,9 @@ impl ScriptedAgent {
         assert!(core.record.entries.iter().all(|entry| entry.saved));
     }
 
-    /// The ID is private to Farhelm. Pair it with the RPC actually
-    /// handed over, so the script can answer by RPC and judge by ID.
+    /// The IDs are private to Farhelm. Pair them with the RPC actually
+    /// handed over, so the script can answer by RPC and judge by ID. What
+    /// waited shares an RPC, but every prompt keeps a fate of its own.
     fn hand_over(&mut self, core: &mut Core) -> Option<(u64, serde_json::Value)> {
         let (start, bytes) = core.next_unsent()?;
         assert_eq!(start, self.written);
@@ -18768,14 +18916,16 @@ impl ScriptedAgent {
         let message: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         if message["method"] == "session/prompt" {
             assert_eq!(message["params"]["sessionId"], self.conversation);
-            let id = intent.prompt_id.clone().expect("prompt ID");
-            let next = self.sent.iter().find(|p| {
-                !self.taken_back.contains(*p)
-                    && !self.handed.contains(*p)
-                    && !self.retired.contains(*p)
-            });
-            assert_eq!(next, Some(&id), "agent got a prompt out of order");
-            assert!(self.handed.insert(id.clone()), "sent twice: {id}");
+            assert!(intent.prompt_id.is_some(), "prompt ID");
+            for id in intent.prompts() {
+                let next = self.sent.iter().find(|p| {
+                    !self.taken_back.contains(*p)
+                        && !self.handed.contains(*p)
+                        && !self.retired.contains(*p)
+                });
+                assert_eq!(next, Some(id), "agent got a prompt out of order");
+                assert!(self.handed.insert(id.clone()), "sent twice: {id}");
+            }
         }
         core.mark_sent(start);
         Some((start + bytes.len() as u64, message))
@@ -18792,8 +18942,8 @@ impl ScriptedAgent {
         let (end, message) = self.hand_over(core)?;
         self.written = end;
         if message["method"] == "session/prompt" {
-            let id = core.intents.front().unwrap().prompt_id.clone().unwrap();
-            self.pipe.push_back((id, message["id"].as_u64().unwrap()));
+            let ids = core.intents.front().unwrap().prompts().cloned().collect();
+            self.pipe.push_back((ids, message["id"].as_u64().unwrap()));
         }
         if matches!(step, ReplayAnswer | DeferredAnswer) {
             // The host journaled the first reply before writing the
@@ -18801,7 +18951,7 @@ impl ScriptedAgent {
             // either on adoption or while it has deferred the reply.
             assert_eq!(self.pipe.len(), 1);
             assert_eq!(self.pending.len(), 1);
-            let (id, rpc) = self.pending.pop_front().unwrap();
+            let (ids, rpc) = self.pending.pop_front().unwrap();
             let tail = Self::reply(rpc);
             let at = core.offset();
             let replay_end = at + tail.len() as u64;
@@ -18817,7 +18967,7 @@ impl ScriptedAgent {
             }
             stdout(core, &tail, 10);
             assert_eq!(core.offset(), replay_end);
-            self.proven.insert(id);
+            self.proven.extend(ids);
             if matches!(step, ReplayAnswer) {
                 self.attach(core);
             }
@@ -18846,7 +18996,7 @@ impl ScriptedAgent {
         if !self.pipe.is_empty() {
             return;
         }
-        let Some((id, rpc)) = self.pending.pop_front() else {
+        let Some((ids, rpc)) = self.pending.pop_front() else {
             return;
         };
         let line = Self::reply(rpc);
@@ -18858,7 +19008,7 @@ impl ScriptedAgent {
             stdout(core, b"\n", 10);
         } else {
             stdout(core, &line, 10);
-            self.proven.insert(id);
+            self.proven.extend(ids);
         }
     }
 
@@ -18870,8 +19020,8 @@ impl ScriptedAgent {
         assert_eq!(self.read.len(), 1);
         let update = match step {
             EarlierWork | StartCommand => {
-                let (id, _) = self.pending.front().expect("first prompt still open");
-                self.proven.insert(id.clone());
+                let (ids, _) = self.pending.front().expect("first prompt still open");
+                self.proven.extend(ids.iter().cloned());
                 if matches!(step, EarlierWork) {
                     assert_eq!(self.pipe.len(), 1);
                     serde_json::json!({"sessionUpdate":"agent_message_chunk", "content":{"type":"text","text":"working"}})
@@ -19194,9 +19344,11 @@ impl ScriptedAgent {
                 }
             }
             Read => {
-                if let Some((id, rpc)) = self.pipe.pop_front() {
-                    assert!(self.read.insert(id.clone()), "read twice: {id}");
-                    self.pending.push_back((id, rpc));
+                if let Some((ids, rpc)) = self.pipe.pop_front() {
+                    for id in &ids {
+                        assert!(self.read.insert(id.clone()), "read twice: {id}");
+                    }
+                    self.pending.push_back((ids, rpc));
                 }
             }
             Answer | LoseAnswer => self.answer(core, matches!(step, LoseAnswer)),

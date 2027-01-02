@@ -75,7 +75,9 @@
 //! in the same step and its running tool calls carrying over into the new
 //! turn, except while a permission request or a form is pending or after a
 //! cancel was sent (`CONTRACT.md`, R-S4ME6). Either kind waits while the
-//! session starts and while a fresh conversation is opened. [`TurnEnd`]
+//! session starts and while a fresh conversation is opened. What waited
+//! goes out together, in one `session/prompt` that opens one turn
+//! ([`AcpDriver::send_queued`]). [`TurnEnd`]
 //! names the three ways a turn ends here and what each does to its tool
 //! calls and the queue.
 //!
@@ -155,9 +157,9 @@ use farhelm_proto::direct_agent::{
     DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput,
     DirectAgentOutput, IfWaiting, MidTurnBehavior, ModeInfo, NoticeKind, PendingChange,
     PendingKind, PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest,
-    PlanEntry, PlanStatus, PromptRecording, QuestionAction, QuestionAnswer, QuestionOutcome,
-    SessionMeta, StopReason, StopTarget, ToolBody, ToolDiffTotals, ToolKind, ToolLocation,
-    ToolOutcome, WaitsOn, diff_as_drawn,
+    PlanEntry, PlanStatus, QuestionAction, QuestionAnswer, QuestionOutcome, SessionMeta,
+    StopReason, StopTarget, ToolBody, ToolDiffTotals, ToolKind, ToolLocation, ToolOutcome, WaitsOn,
+    diff_as_drawn,
 };
 use serde::de::{DeserializeOwned, IgnoredAny, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -166,13 +168,15 @@ use serde_json::{Value, json};
 use super::antigravity::AcpAdapter;
 use super::checkpoint::{
     FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8, FORMAT_V9,
-    FORMAT_V10, FORMAT_V14, FORMAT_V16, FORMAT_V18, FORMAT_V20,
+    FORMAT_V10, FORMAT_V14, FORMAT_V16, FORMAT_V18, FORMAT_V20, FORMAT_V21,
 };
 use super::driver::{
     DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OpenWork, OutboundKind,
     Rehydrate, SessionEnd, StepBound, UnreadWait, is_false,
 };
-use super::prompts::{MAX_MIGRATED_OPEN, PromptQueue, PromptState, QueuedPrompt, QueuedRecording};
+use super::prompts::{
+    MAX_JOINED, MAX_MIGRATED_OPEN, PromptQueue, PromptState, QueuedPrompt, QueuedRecording, joined,
+};
 use super::transcript::{
     MAX_KEPT_LABEL, MAX_KEPT_LIST, OUTPUT_LOST_TEXT, clamp_label, clamp_text, context_fits,
     fit_body_with_omitted, fit_locations, fits_stream_id, tool_wire_id, wire_id, wire_path,
@@ -1322,12 +1326,39 @@ struct Turn {
     /// opened before format 10 can lack it on restore.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prompt_id: Option<String>,
+    /// Format 21. The prompts after `prompt_id` that opened the turn with
+    /// it. A stop naming any of them stops the turn they share.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "joined"
+    )]
+    joined: Vec<String>,
+    /// Format 21. The turn came from the queue and a command in it kept the
+    /// rest behind ([`AcpDriver::is_command`]). An agent that takes prompts
+    /// mid-turn would cut this turn short for them at once, so they wait
+    /// for its end, or for a new message that ends it anyway. Lost output
+    /// lets them go too, since it may have held that end.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    holds_rest: bool,
+}
+
+impl Turn {
+    /// Whether this is the turn that `id` opened, alone or with others.
+    fn opened_by(&self, id: &str) -> bool {
+        self.prompt_id
+            .iter()
+            .chain(&self.joined)
+            .any(|prompt| prompt == id)
+    }
 }
 
 /// A prompt can outlive its turn. A mid-turn send ends the previous
 /// turn locally, but its eventual RPC reply still proves a read. Keep
 /// that request number on its successor even when the predecessor was
-/// already read and no longer has an entry of its own.
+/// already read and no longer has an entry of its own. Prompts that went
+/// out in one request have an entry each, next to each other and under
+/// the same `rpc_id` (format 21).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PromptRpc {
@@ -1371,7 +1402,7 @@ impl PromptWrite {
 enum TurnEnd {
     /// The agent answered the turn's prompt, or the turn ended here for good
     /// (a cancelled uncertain turn): its running tool calls are reported
-    /// cancelled, and the next queued prompt goes.
+    /// cancelled, and the queued prompts go.
     Over,
     /// The agent ended (`on_end`): its running tool calls are reported
     /// cancelled, and nothing more is sent, so the queue is left for
@@ -1883,6 +1914,9 @@ pub(crate) struct AcpDriver {
     /// opening is still undecided. Later entries come from other agents
     /// and may go to either conversation.
     legacy_clear: Vec<String>,
+    /// A group of prompts is still arriving
+    /// ([`DirectAgentDriver::gather_prompts`]).
+    gathering: bool,
 }
 
 impl AcpDriver {
@@ -1896,6 +1930,7 @@ impl AcpDriver {
             adapter,
             initial_id: format!("initial-{run_tag:016x}"),
             legacy_clear: Vec::new(),
+            gathering: false,
         }
     }
 
@@ -2137,19 +2172,21 @@ impl AcpDriver {
             if !fits_stream_id(&p.prompt_id)
                 || !seen.insert(&p.prompt_id)
                 || p.rpc_id >= state.next_id
-                || previous.is_some_and(|prev| prev >= p.rpc_id)
+                || previous.is_some_and(|prev| prev > p.rpc_id)
                 || p.split.is_some_and(|id| id >= p.rpc_id)
             {
                 return Err("invalid prompt request".into());
             }
             previous = Some(p.rpc_id);
         }
-        if state
-            .turn
-            .as_ref()
-            .and_then(|turn| turn.prompt_id.as_deref())
-            .is_some_and(|id| !fits_stream_id(id))
-        {
+        if state.turn.as_ref().is_some_and(|turn| {
+            turn.joined.len() > MAX_JOINED
+                || turn
+                    .prompt_id
+                    .iter()
+                    .chain(&turn.joined)
+                    .any(|id| !fits_stream_id(id))
+        }) {
             return Err("invalid turn prompt ID".into());
         }
         // A failed run's detail is its error in every listing. Earlier builds
@@ -2225,6 +2262,7 @@ impl AcpDriver {
         Ok(AcpDriver {
             initial_id: format!("initial-{:016x}", state.run_tag),
             legacy_clear: Vec::new(),
+            gathering: false,
             state,
             line_end: 0,
             adapter,
@@ -3022,17 +3060,23 @@ impl AcpDriver {
             }
             NextStep::Ready(prompt) => {
                 self.setup_finished(out);
-                // The initial prompt owns the first turn. Queued input
-                // follows at once only if the agent takes it mid-turn.
+                // The initial prompt comes first in the first turn. What
+                // the user sent while the agent started goes with it.
                 if let Some(text) = prompt {
-                    self.send_prompt(
+                    let prompt = QueuedPrompt {
                         text,
-                        Vec::new(),
-                        Vec::new(),
-                        Some(self.initial_id.clone()),
-                        now_ms,
-                        out,
-                    );
+                        attachments: Vec::new(),
+                        recordings: Vec::new(),
+                        prompt_id: Some(self.initial_id.clone()),
+                        intent: Default::default(),
+                        steer_turn: None,
+                        synthetic: false,
+                    };
+                    if self.takes_prompt_now() {
+                        self.send_queued_with(vec![prompt], now_ms, out);
+                    } else {
+                        self.send_prompts(vec![prompt], now_ms, out);
+                    }
                 }
                 self.send_queued(now_ms, out);
             }
@@ -4213,23 +4257,15 @@ impl AcpDriver {
 
     // ---- Turns ----------------------------------------------------------------
 
-    /// Send the text and file links as the next turn. The agent never
-    /// sees the recording metadata or Farhelm's prompt ID. Even the
+    /// Send the prompts' text and file links as the next turn. The agent
+    /// never sees the recording metadata or Farhelm's prompt IDs. Even the
     /// launch prompt has one. A turn still open here is one the agent
     /// takes a prompt in ([`Self::mid_turn_open`], the only way a prompt is
     /// sent during one): it ends as superseded in this same step, before the
-    /// new prompt's `UserPrompt` and `TurnStarted`, so the session goes from
+    /// new prompts' `UserPrompt`s and `TurnStarted`, so the session goes from
     /// one turn to the next with nothing in between that reads as idle
     /// (`CONTRACT.md`, R-N0Z5E).
-    fn send_prompt(
-        &mut self,
-        text: String,
-        attachments: Vec<String>,
-        recordings: Vec<PromptRecording>,
-        prompt_id: Option<String>,
-        now_ms: u64,
-        out: &mut Effects,
-    ) {
+    fn send_prompts(&mut self, prompts: Vec<QueuedPrompt>, now_ms: u64, out: &mut Effects) {
         let split = self.state.turn.as_ref().map(|turn| turn.rpc_id);
         if split.is_some() {
             debug_assert!(self.mid_turn_open(), "a prompt sent into a closed turn");
@@ -4238,34 +4274,50 @@ impl AcpDriver {
         let turn = self.state.next_turn;
         self.state.next_turn += 1;
         let id = self.request(Call::Prompt { turn });
-        if let Some(prompt_id) = &prompt_id {
-            self.state.prompt_requests.push(PromptRpc {
-                rpc_id: id,
-                prompt_id: prompt_id.clone(),
-                split,
-                prior_work_unknown: false,
-                written: None,
-                into_open_turn: split.is_some(),
-            });
-        }
-        let mut blocks = vec![json!({ "type": "text", "text": text })];
-        for path in &attachments {
-            let name = path.rsplit('/').next().unwrap_or(path);
-            blocks.push(json!({ "type": "resource_link", "uri": file_uri(path), "name": name }));
+        let mut blocks = Vec::new();
+        for prompt in &prompts {
+            if let Some(prompt_id) = &prompt.prompt_id {
+                self.state.prompt_requests.push(PromptRpc {
+                    rpc_id: id,
+                    prompt_id: prompt_id.clone(),
+                    split,
+                    prior_work_unknown: false,
+                    written: None,
+                    into_open_turn: split.is_some(),
+                });
+            }
+            // ACP doesn't say what separates two text blocks. The blank
+            // line keeps messages apart for an agent that just joins them.
+            let gap = if blocks.is_empty() { "" } else { "\n\n" };
+            blocks.push(json!({ "type": "text", "text": format!("{gap}{}", prompt.text) }));
+            for path in &prompt.attachments {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                blocks
+                    .push(json!({ "type": "resource_link", "uri": file_uri(path), "name": name }));
+            }
         }
         out.send(
             OutboundKind::Prompt,
             &json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt",
                      "params": { "sessionId": self.session_id(), "prompt": blocks } }),
         );
-        out.outbound.last_mut().expect("just sent").prompt_id = prompt_id.clone();
-        out.event(DirectAgentOutput::UserPrompt {
-            synthetic: false,
-            text,
-            attachments,
-            recordings,
-            prompt_id: prompt_id.clone(),
-        });
+        out.outbound
+            .last_mut()
+            .expect("just sent")
+            .carries(prompts.iter().filter_map(|p| p.prompt_id.as_deref()));
+        let mut ids = Vec::with_capacity(prompts.len());
+        for prompt in prompts {
+            ids.extend(prompt.prompt_id.clone());
+            let recordings = prompt.stream_recordings();
+            out.event(DirectAgentOutput::UserPrompt {
+                synthetic: false,
+                text: prompt.text,
+                attachments: prompt.attachments,
+                recordings,
+                prompt_id: prompt.prompt_id,
+            });
+        }
+        let mut ids = ids.into_iter();
         out.event(DirectAgentOutput::TurnStarted {
             turn,
             started_at_ms: now_ms,
@@ -4276,8 +4328,24 @@ impl AcpDriver {
             rpc_id: id,
             uncertain: false,
             cancel_sent: false,
-            prompt_id,
+            prompt_id: ids.next(),
+            joined: ids.collect(),
+            holds_rest: false,
         });
+    }
+
+    /// Whether the agent would take this prompt as one of its own commands.
+    /// ACP has no other way to run one than a prompt that starts with its
+    /// name, so next to another message it would be ordinary text. An agent
+    /// can open a conversation before it lists its commands. Until it does,
+    /// anything that looks like one counts.
+    fn is_command(&self, prompt: &QueuedPrompt) -> bool {
+        let commands = &self.state.meta.commands;
+        prompt
+            .text
+            .strip_prefix('/')
+            .and_then(|text| text.split_whitespace().next())
+            .is_some_and(|name| commands.is_empty() || commands.iter().any(|c| c.name == name))
     }
 
     /// Whether a prompt may go to the agent while the open turn runs: the
@@ -4313,14 +4381,19 @@ impl AcpDriver {
     /// its own here, since it never outlives its turn
     /// ([`Self::withdraw_questions`]).
     fn takes_prompt_now(&self) -> bool {
-        self.state.phase == Phase::Ready
+        !self.gathering
+            && self.state.phase == Phase::Ready
             && self.state.permissions.is_empty()
             && (self.state.turn.is_none() || self.mid_turn_open())
     }
 
-    /// Send the queued prompts the agent takes now, oldest first: one when
-    /// it takes prompts only between turns (the rest go as each turn ends),
-    /// every one when it takes them mid-turn, each ending the turn before.
+    /// Send the queued prompts the agent takes now, oldest first and all in
+    /// one turn. Apart they would be several turns: an agent that takes
+    /// prompts only between turns would act on each without the next, and
+    /// one that takes them mid-turn would have each cut short by the next
+    /// before it had read them all. Only a command of the agent's goes by
+    /// itself ([`Self::is_command`]), and what is behind it waits for that
+    /// turn to end.
     ///
     /// In a ready run whose conversation ID cannot be sent
     /// ([`Self::conversation_fits`]) none can ever go, so each is dropped
@@ -4332,22 +4405,34 @@ impl AcpDriver {
             self.drop_queued(&self.unsendable_conversation(), out);
             return;
         }
-        // The queue update goes before the prompt's `UserPrompt`, never
-        // between it and its `TurnStarted`, which viewers rely on reading
-        // back to back (R-6A50T).
         while self.takes_prompt_now()
-            && let Some(prompt) = self.state.queued.dequeue()
+            && !self.state.turn.as_ref().is_some_and(|t| t.holds_rest)
+            && !self.state.queued.is_empty()
         {
+            self.send_queued_with(vec![], now_ms, out);
+        }
+    }
+
+    /// `first` holds a prompt that comes ahead of the queue, or nothing.
+    /// The caller has checked that the agent takes a prompt now.
+    fn send_queued_with(&mut self, first: Vec<QueuedPrompt>, now_ms: u64, out: &mut Effects) {
+        let ahead = first.len();
+        let mut queue = std::mem::take(&mut self.state.queued);
+        let batch = queue.dequeue_together(first, |first, next| {
+            !self.is_command(first) && !self.is_command(next)
+        });
+        self.state.queued = queue;
+        // The queue update goes before the prompts' `UserPrompt`s, never
+        // between them and their `TurnStarted`, which viewers rely on
+        // reading back to back (R-6A50T).
+        if batch.len() > ahead {
             self.queue_changed(None, out);
-            let recordings = prompt.stream_recordings();
-            self.send_prompt(
-                prompt.text,
-                prompt.attachments,
-                recordings,
-                prompt.prompt_id,
-                now_ms,
-                out,
-            );
+        }
+        self.send_prompts(batch, now_ms, out);
+        // For an agent that takes nothing mid-turn that is so anyway.
+        let splits = self.state.meta.mid_turn_behavior == MidTurnBehavior::Split;
+        if let Some(turn) = &mut self.state.turn {
+            turn.holds_rest = splits && !self.state.queued.is_empty();
         }
     }
 
@@ -4453,7 +4538,7 @@ impl AcpDriver {
                     .state
                     .turn
                     .as_ref()
-                    .filter(|turn| turn.prompt_id.as_ref() == Some(&prompt_id))
+                    .filter(|turn| turn.opened_by(&prompt_id))
                     .map(|turn| turn.turn);
                 match started {
                     Some(turn) => self.stop_turn(turn, now_ms, out),
@@ -6993,6 +7078,14 @@ impl DirectAgentDriver for AcpDriver {
         }
     }
 
+    fn gather_prompts(&mut self, on: bool) {
+        self.gathering = on;
+    }
+
+    fn release_prompts(&mut self, now_ms: u64, out: &mut Effects) {
+        self.send_queued(now_ms, out);
+    }
+
     fn on_input(
         &mut self,
         input: DirectAgentInput,
@@ -7038,26 +7131,32 @@ impl DirectAgentDriver for AcpDriver {
                     return Err("the agent's session is not open".to_string());
                 }
                 self.refuse_overlong_conversation()?;
+                let prompt = QueuedPrompt {
+                    intent: Default::default(),
+                    steer_turn: None,
+                    synthetic: false,
+                    text,
+                    attachments,
+                    recordings: recordings.into_iter().map(QueuedRecording::from).collect(),
+                    prompt_id,
+                };
                 // A prompt that waits goes behind the ones already waiting,
                 // so the agent gets them in the order they came.
                 if !self.takes_prompt_now() || !self.state.queued.is_empty() {
-                    let prompt = QueuedPrompt {
-                        intent: Default::default(),
-                        steer_turn: None,
-                        synthetic: false,
-                        text,
-                        attachments,
-                        recordings: recordings.into_iter().map(QueuedRecording::from).collect(),
-                        prompt_id,
-                    };
                     self.state.queued.enqueue(prompt)?;
+                    // A new message ends the open turn. What already waited
+                    // for that goes ahead of it.
+                    if let Some(turn) = &mut self.state.turn {
+                        turn.holds_rest = false;
+                    }
                     self.queue_changed(None, out);
                     self.send_queued(now_ms, out);
                     return Ok(());
                 }
-                self.send_prompt(text, attachments, recordings, prompt_id, now_ms, out);
+                self.send_prompts(vec![prompt], now_ms, out);
                 Ok(())
             }
+            DirectAgentInput::HoldPrompt { .. } => Err(super::driver::UNGROUPED.to_string()),
             DirectAgentInput::Stop { target } => self.stop(target, plan, now_ms, out),
             DirectAgentInput::RespondPermission {
                 request_id,
@@ -7273,6 +7372,9 @@ impl DirectAgentDriver for AcpDriver {
         self.retire_setting_changes(u64::MAX, CutShort::OutputLost, out);
         if let Some(turn) = self.state.turn.as_mut() {
             turn.uncertain = true;
+            // The answer that ends the turn may be what was lost. What waits
+            // behind a command would then never go.
+            turn.holds_rest = false;
             // A possible answer that was dropped for its length or
             // damaged follows this same path without an OutputGap row.
             // Viewers need the signal either way.
@@ -7502,16 +7604,18 @@ impl DirectAgentDriver for AcpDriver {
     }
 
     fn on_prompt_written(&mut self, id: &str, ignore_through: Option<u64>) {
-        if let Some((index, p)) = self
+        // Prompts of one request are equally alone. Output that proves the
+        // agent read the first of them proves it for all.
+        let first = self.state.prompt_requests.first().map(|p| p.rpc_id);
+        if let Some(p) = self
             .state
             .prompt_requests
             .iter_mut()
-            .enumerate()
-            .find(|(_, p)| p.prompt_id == id)
+            .find(|p| p.prompt_id == id)
         {
             p.written = Some(PromptWrite {
                 ignore_through,
-                alone: index == 0
+                alone: first == Some(p.rpc_id)
                     && !p.prior_work_unknown
                     && p.split.is_none()
                     && self.state.tool_state_lost.is_none()
@@ -7537,7 +7641,7 @@ impl DirectAgentDriver for AcpDriver {
         self.state
             .turn
             .as_ref()
-            .filter(|turn| turn.prompt_id.as_deref() == Some(id))
+            .filter(|turn| turn.opened_by(id))
             .map(|turn| turn.turn)
     }
 
@@ -7551,6 +7655,22 @@ impl DirectAgentDriver for AcpDriver {
             .any(|intent| intent.kind == OutboundKind::Compact)
         {
             return Err("ACP cannot have a pending compaction write".into());
+        }
+        if restored.format < FORMAT_V21
+            && (self
+                .state
+                .turn
+                .as_ref()
+                .is_some_and(|turn| !turn.joined.is_empty() || turn.holds_rest)
+                || self
+                    .state
+                    .prompt_requests
+                    .windows(2)
+                    .any(|pair| pair[0].rpc_id == pair[1].rpc_id))
+        {
+            return Err(
+                "a turn that several prompts share or wait behind requires format 21".into(),
+            );
         }
         if restored.format < FORMAT_V18 {
             // The closest an older supervisor recorded.
@@ -7780,8 +7900,9 @@ impl DirectAgentDriver for AcpDriver {
     /// Only the second is a wait for the turn.
     fn prompt_wait(&self, prompt_id: &str) -> Option<WaitsOn> {
         let turn = self.state.turn.as_ref()?;
-        let ends_turn =
-            self.state.meta.mid_turn_behavior != MidTurnBehavior::Split || turn.cancel_sent;
+        let ends_turn = self.state.meta.mid_turn_behavior != MidTurnBehavior::Split
+            || turn.cancel_sent
+            || turn.holds_rest;
         (ends_turn && self.state.queued.contains(prompt_id)).then_some(WaitsOn::TurnEnd)
     }
 

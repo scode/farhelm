@@ -573,6 +573,17 @@ fn every_input() -> Vec<DirectAgentInput> {
             recordings: vec![],
             prompt_id: "prompt-1".to_string(),
         },
+        DirectAgentInput::HoldPrompt {
+            prompt: HeldPrompt {
+                intent: PromptIntent::Queue,
+                steer_turn: None,
+                synthetic: true,
+                text: "first".into(),
+                attachments: vec!["/tmp/upload/b.txt".into()],
+                recordings: vec![],
+                prompt_id: "prompt-0".to_string(),
+            },
+        },
         DirectAgentInput::Stop {
             target: StopTarget::Prompt {
                 prompt_id: "prompt-1".into(),
@@ -606,6 +617,7 @@ fn every_input() -> Vec<DirectAgentInput> {
     for input in &all {
         match input {
             DirectAgentInput::SendPrompt { .. }
+            | DirectAgentInput::HoldPrompt { .. }
             | DirectAgentInput::Stop { .. }
             | DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::SetConfigOption { .. }

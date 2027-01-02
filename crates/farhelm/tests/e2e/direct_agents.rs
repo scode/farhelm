@@ -1985,11 +1985,12 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
         fake.prompts(),
         [
             ("ask hold-the-queue".to_string(), vec![]),
-            ("text queued-one".to_string(), vec!["clip.wav".to_string()]),
-            ("text queued-two".to_string(), vec![notes_name]),
-            ("text queued-three".to_string(), vec![]),
+            (
+                "text queued-one\n\n\ntext queued-two\n\n\ntext queued-three".to_string(),
+                vec!["clip.wav".to_string(), notes_name],
+            ),
         ],
-        "the agent got the queue in order, and not the prompt taken back: {}",
+        "the agent got the queue in order in one message, and not the prompt taken back: {}",
         fake.received()
     );
     wait_for_status(&h, &session.id, SessionStatus::Idle).await;

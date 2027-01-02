@@ -199,9 +199,22 @@ pub(crate) struct Outbound {
     /// Pairs the write-ahead intent with the driver's evidence. Kept
     /// outside the bytes because this ID never goes to the agent.
     pub(crate) prompt_id: Option<String>,
+    /// The other prompts this message carries, in the order they were
+    /// sent. Prompts that waited together go out together (R-ACCKR), so
+    /// one write can deliver or lose several of them at once.
+    pub(crate) joined: Vec<String>,
     /// The protocol's own identifier for the same message. Recovery
     /// can match a history item without giving the agent our prompt ID.
     pub(crate) client_user_message_id: Option<String>,
+}
+
+impl Outbound {
+    /// Name every prompt the message just written carries. The first one
+    /// keeps the slot that a message with a single prompt always used.
+    pub(crate) fn carries<'a>(&mut self, mut prompts: impl Iterator<Item = &'a str>) {
+        self.prompt_id = prompts.next().map(Into::into);
+        self.joined = prompts.map(Into::into).collect();
+    }
 }
 
 /// Manual compaction has no visible turn. Tell the activity sampler
@@ -212,6 +225,10 @@ pub(crate) enum CompactActivity {
     Progress,
     Finished,
 }
+
+/// Why a driver refuses a [`DirectAgentInput::HoldPrompt`]: the attachment
+/// turns a group into ordinary prompts before the runtime sees it.
+pub(super) const UNGROUPED: &str = "This message's group is incomplete.";
 
 /// The observation time supplied to one driver step and what it produced, in order.
 #[derive(Debug, Default)]
@@ -424,6 +441,7 @@ impl Effects {
             bytes,
             kind,
             prompt_id: None,
+            joined: Vec::new(),
             client_user_message_id: None,
         });
     }
@@ -632,6 +650,13 @@ pub(crate) trait DirectAgentDriver: Send {
         now_ms: u64,
         out: &mut Effects,
     ) -> Result<(), String>;
+    /// While `on`, a prompt only joins the queue, whatever the agent could
+    /// take. The runtime holds it on for the length of one step, so that the
+    /// first prompt of a group can't start a turn without the ones behind
+    /// it, and then calls [`Self::release_prompts`]. Never saved.
+    fn gather_prompts(&mut self, on: bool);
+    /// Send the agent what waits for it, as far as it takes prompts now.
+    fn release_prompts(&mut self, now_ms: u64, out: &mut Effects);
     /// Output was lost (an `OutputGap`): whatever the driver was waiting
     /// for may have gone with it, unless the request it waits for has not
     /// reached the agent yet. Anything the agent said unasked may have gone

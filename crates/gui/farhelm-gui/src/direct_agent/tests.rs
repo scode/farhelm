@@ -27,10 +27,10 @@ use farhelm_proto::LaunchHarness;
 use farhelm_proto::direct_agent::{
     ActiveTurn, CUT_DIFF_TEXT, ClearObstacle, CommandInfo, ConfigCategory, ConfigChoice,
     ConfigOption, DirectAgentInput, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
-    IfWaiting, MidTurnBehavior, ModeInfo, NoticeKind, PendingChange, PendingKind, PermissionOption,
-    PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus, PromptEntry,
-    PromptIntent, PromptState, RESTART_SEPARATOR, SessionMeta, StopReason, StopTarget, ToolBody,
-    ToolDiffTotals, ToolKind, ToolLocation, ToolOutcome, clear_refused,
+    HeldPrompt, IfWaiting, MidTurnBehavior, ModeInfo, NoticeKind, PendingChange, PendingKind,
+    PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry,
+    PlanStatus, PromptEntry, PromptIntent, PromptState, RESTART_SEPARATOR, SessionMeta, StopReason,
+    StopTarget, ToolBody, ToolDiffTotals, ToolKind, ToolLocation, ToolOutcome, clear_refused,
 };
 use farhelm_proto::ui_channel::CollectionState;
 use gpui::{
@@ -522,7 +522,11 @@ impl Harness<'_> {
                     mut input,
                     delivered,
                 } => {
-                    if let DirectAgentInput::SendPrompt { prompt_id, .. } = &mut input {
+                    if let DirectAgentInput::SendPrompt { prompt_id, .. }
+                    | DirectAgentInput::HoldPrompt {
+                        prompt: HeldPrompt { prompt_id, .. },
+                    } = &mut input
+                    {
                         assert!(uuid::Uuid::parse_str(prompt_id).is_ok(), "{prompt_id}");
                         assert!(!self.sent_ids.contains(prompt_id), "{prompt_id} was reused");
                         self.sent_ids
@@ -705,6 +709,20 @@ const SENT_ID: &str = "sent";
 /// A prompt the user sent.
 fn send_prompt(text: &str) -> (DirectAgentInput, bool) {
     send_prompt_with(text, &[])
+}
+
+/// The same prompt as one the supervisor keeps for the last of its group.
+fn hold_prompt(text: &str) -> (DirectAgentInput, bool) {
+    let prompt = HeldPrompt {
+        intent: PromptIntent::Default,
+        steer_turn: None,
+        synthetic: false,
+        text: text.into(),
+        attachments: Vec::new(),
+        recordings: Vec::new(),
+        prompt_id: SENT_ID.to_owned(),
+    };
+    (DirectAgentInput::HoldPrompt { prompt }, true)
 }
 
 /// A stop of turn `turn`.

@@ -1027,6 +1027,16 @@ fn send(
     intent: PromptIntent,
     steer_turn: Option<u64>,
 ) -> Effects {
+    send_text(driver, id, "same", intent, steer_turn)
+}
+
+fn send_text(
+    driver: &mut CodexDriver,
+    id: &str,
+    text: &str,
+    intent: PromptIntent,
+    steer_turn: Option<u64>,
+) -> Effects {
     let mut out = Effects::observed(100);
     driver
         .on_input(
@@ -1035,7 +1045,7 @@ fn send(
                 intent,
                 steer_turn,
                 synthetic: false,
-                text: "same".into(),
+                text: text.into(),
                 attachments: vec![],
                 recordings: vec![],
             },
@@ -2038,6 +2048,177 @@ fn a_goal_can_follow_completion_before_the_prompt_reply() {
         assert_eq!(released.outbound[0].prompt_id.as_deref(), Some("later"));
         assert_eq!(driver.view().turn.unwrap().turn, 3);
     }
+}
+
+/// Leave two prompts waiting for a new turn, then let it start. Return the
+/// step that hands them over and the `turn/start` among its messages.
+fn hand_over_waiting(held_by: &str) -> (CodexDriver, Effects, Value) {
+    let hold = |driver: &mut CodexDriver, intent| {
+        for (id, text) in [("one", "first"), ("two", "second")] {
+            let out = send_text(driver, id, text, intent, None);
+            assert!(out.outbound.is_empty());
+            assert!(driver.queued(id), "{held_by}");
+        }
+    };
+    let (mut driver, out) = match held_by {
+        "startup" => {
+            let mut driver = opening();
+            hold(&mut driver, PromptIntent::Default);
+            let out = step(&mut driver, json!({"id":6,"result":opened()}));
+            (driver, out)
+        }
+        "an unanswered start" => {
+            let (mut driver, start) = starting_turn();
+            hold(&mut driver, PromptIntent::Default);
+            step(
+                &mut driver,
+                json!({"id":start["id"],"result":{"turn":{"id":"one"}}}),
+            );
+            let out = step(&mut driver, turn_completed("one"));
+            (driver, out)
+        }
+        "a running turn" => {
+            let mut driver = running();
+            hold(&mut driver, PromptIntent::Queue);
+            let out = step(&mut driver, turn_completed("one"));
+            (driver, out)
+        }
+        _ => unreachable!(),
+    };
+    let mut starts = (0..out.outbound.len())
+        .filter(|&i| sent(&out, i)["method"] == "turn/start")
+        .collect::<Vec<_>>();
+    let index = starts.pop().expect("a turn started");
+    assert!(starts.is_empty(), "{held_by}: a turn each");
+    let message = &out.outbound[index];
+    assert_eq!(message.prompt_id.as_deref(), Some("one"));
+    assert_eq!(message.joined, ["two"]);
+    assert!(driver.queued_prompts().is_empty());
+    let start = sent(&out, index);
+    driver = CodexDriver::restore(driver.save()).unwrap();
+    (driver, out, start)
+}
+
+/// Codex's own report that a root turn ended.
+fn turn_completed(turn: &str) -> Value {
+    json!({"method":"turn/completed","params":{"threadId":"root",
+        "turn":{"id":turn,"status":"completed"}}})
+}
+
+/// Why: R-ACCKR. Farhelm handed Codex one waiting message per turn, so it
+/// answered the first without the corrections behind it, and the last
+/// waited for every turn before it. That happened to messages queued with
+/// Ctrl+Enter and to those no open turn could take.
+///
+/// Specified: whether two prompts waited for the session to start, for an
+/// unanswered start or for a running turn, they go in one `turn/start`, a
+/// blank line between them. Codex's acceptance gives each its own row, in
+/// the order they were sent, and counts both as read. They share the turn,
+/// so a stop naming the second interrupts it.
+#[test]
+fn what_waited_starts_one_turn() {
+    for held_by in ["startup", "an unanswered start", "a running turn"] {
+        let (mut driver, out, start) = hand_over_waiting(held_by);
+        let part = |text| json!({"type":"text","text":text,"text_elements":[]});
+        assert_eq!(
+            start["params"]["input"],
+            json!([part("first"), part("\n\nsecond")]),
+            "{held_by}"
+        );
+        let started = out
+            .events
+            .iter()
+            .filter(|e| matches!(e, Event::TurnStarted { .. }));
+        assert_eq!(started.count(), 1, "{held_by}");
+        assert!(echoes(&out).is_empty(), "{held_by}: nothing accepted yet");
+
+        let out = step(
+            &mut driver,
+            json!({"id":start["id"],"result":{"turn":{"id":"next"}}}),
+        );
+        assert_eq!(echoes(&out), ["one", "two"], "{held_by}");
+        assert_eq!(out.read_prompts, ["one", "two"], "{held_by}");
+        let turn = driver.view().turn.expect("the turn runs").turn;
+        for id in ["one", "two"] {
+            assert_eq!(driver.prompt_turn(id), Some(turn), "{held_by}: {id}");
+        }
+        let out = stop(
+            &mut driver,
+            StopTarget::Prompt {
+                prompt_id: "two".into(),
+                if_waiting: Some(IfWaiting::TakeBack),
+            },
+        );
+        assert_eq!(out.taken_back, None, "{held_by}");
+        assert_eq!(sent(&out, 0)["method"], "turn/interrupt", "{held_by}");
+    }
+}
+
+/// Why: R-ACCKR. Codex takes or refuses a message as a whole. Returning only
+/// the first prompt in it would lose the words of the others.
+///
+/// Specified: when Codex refuses a start with two prompts, both come back
+/// in order, neither gets a row, and the turn is over.
+#[test]
+fn a_refused_shared_start_returns_every_prompt() {
+    let (mut driver, _, start) = hand_over_waiting("a running turn");
+    let out = step(
+        &mut driver,
+        json!({"id":start["id"],"error":{"code":-32602,"message":"rejected"}}),
+    );
+    let refused: Vec<_> = out
+        .refused_prompts
+        .iter()
+        .map(|p| (p.prompt_id.as_str(), p.text.as_str()))
+        .collect();
+    assert_eq!(refused, [("one", "first"), ("two", "second")]);
+    assert!(echoes(&out).is_empty() && out.read_prompts.is_empty());
+    assert!(driver.view().turn.is_none());
+}
+
+/// Why: R-ACCKR. A message with a recording the model can't hear never goes
+/// to Codex. Sharing a turn must not make the messages around it pay for
+/// that, or send Codex the message without its recording.
+///
+/// Specified: of three queued prompts, the second has an audio file and the
+/// model takes none. It comes back alone with the reason as a warning, and
+/// the other two start one turn.
+#[test]
+fn a_prompt_that_cannot_go_leaves_the_others_together() {
+    let mut driver = running();
+    for (id, attachments) in [
+        ("one", vec![]),
+        ("audio", vec![String::from("/note.wav")]),
+        ("two", vec![]),
+    ] {
+        let mut out = Effects::observed(100);
+        driver
+            .on_input(
+                DirectAgentInput::SendPrompt {
+                    prompt_id: id.into(),
+                    intent: PromptIntent::Queue,
+                    synthetic: false,
+                    text: "same".into(),
+                    attachments,
+                    steer_turn: None,
+                    recordings: vec![],
+                },
+                &plan(),
+                100,
+                &mut out,
+            )
+            .unwrap();
+    }
+    let out = step(&mut driver, turn_completed("one"));
+    assert_eq!(out.refused_prompts.len(), 1);
+    assert_eq!(out.refused_prompts[0].prompt_id, "audio");
+    assert_eq!(out.refused_prompts[0].attachments, ["/note.wav"]);
+    assert!(out.events.iter().any(|e| matches!(e,
+        Event::Notice { text, .. } if text.contains("no confirmed audio support"))));
+    assert_eq!(out.outbound.len(), 1);
+    assert_eq!(out.outbound[0].prompt_id.as_deref(), Some("one"));
+    assert_eq!(out.outbound[0].joined, ["two"]);
+    assert!(!sent(&out, 0).to_string().contains("note.wav"));
 }
 
 /// The app may have saved a queued start long before the RPC goes

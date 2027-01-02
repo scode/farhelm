@@ -100,6 +100,10 @@ pub(super) struct Query {
     #[serde(default, skip_serializing_if = "tasks::Tasks::is_empty")]
     tasks: tasks::Tasks,
     queue: super::prompts::PromptQueue,
+    /// A group of prompts is still arriving
+    /// (`DirectAgentDriver::gather_prompts`).
+    #[serde(skip)]
+    gathering: bool,
     /// The runtime reserves this ID before the handshake starts. Once
     /// released, the queue or the turn owns it across adoption.
     initial_id: Option<String>,
@@ -165,6 +169,7 @@ impl Query {
             npm_root: installation.root,
             initial_id: None,
             queue: Default::default(),
+            gathering: false,
             session: String::new(),
             resuming: false,
             setup: Setup::NotStarted,
@@ -193,7 +198,8 @@ impl Query {
     /// Only the root can release the shared Wait queue. A failed query
     /// stays closed to input even if a late reply completes setup.
     fn available(&self) -> bool {
-        self.failure.is_none()
+        !self.gathering
+            && self.failure.is_none()
             && matches!(self.setup, Setup::Ready { .. })
             && !self.turns.busy()
             && !self.context.running()
@@ -203,7 +209,7 @@ impl Query {
 
     fn dispatch(
         &mut self,
-        prompt: &QueuedPrompt,
+        prompts: &[QueuedPrompt],
         now: u64,
         out: &mut Effects,
     ) -> Result<(), &'static str> {
@@ -211,7 +217,7 @@ impl Query {
             return Err("Claude isn't ready for a prompt.");
         }
         self.turns
-            .dispatch(self.adapter_version, &self.session, prompt, now, out)?;
+            .dispatch(self.adapter_version, &self.session, prompts, now, out)?;
         self.context.new_turn();
         Ok(())
     }
@@ -922,6 +928,36 @@ pub(crate) mod tests {
         [ready, checkpoint::encode(body)]
     }
 
+    /// Two messages in one unwritten command. Its random UUID gets a
+    /// fixed stand-in of the same length everywhere, as in
+    /// [`compact_fixtures`].
+    pub(in crate::direct_agent) fn together_fixture() -> Vec<u8> {
+        let [ready, _] = compact_fixtures(4);
+        let saved = checkpoint::decode(&ready).unwrap();
+        let (driver, protocol) = crate::direct_agent::restore_driver(
+            farhelm_proto::AgentKind::ClaudeDirect,
+            &saved.protocol,
+            saved.driver.clone(),
+        )
+        .unwrap();
+        let mut core = Core::restore(saved, 0, driver, protocol).unwrap();
+        core.take_group([send("one"), send("two")], 1200);
+        assert!(core.assign(4096));
+        let mut body = core.checkpoint_body();
+        let [intent] = body.runtime.intents.as_mut_slice() else {
+            panic!("expected one message")
+        };
+        assert_eq!(intent.joined, ["two"]);
+        let fixed = "5f0c1c5e-6a51-4a0e-9d0b-2f6f0a4b7c31";
+        let id = intent.client_user_message_id.replace(fixed.into()).unwrap();
+        let (_, bytes) = core.next_unsent().unwrap();
+        let bytes = String::from_utf8(bytes).unwrap().replace(&id, fixed);
+        intent.bytes = checkpoint::base64(bytes.as_bytes());
+        let saved = body.driver.to_string().replace(&id, fixed);
+        body.driver = serde_json::from_str(&saved).unwrap();
+        checkpoint::encode(body)
+    }
+
     /// A replacement supervisor has to keep the live callbacks distinct
     /// even when a child uses the same tool ID as the root question.
     /// Use a spontaneous turn so no random prompt UUID enters the blob.
@@ -1219,10 +1255,12 @@ pub(crate) mod tests {
     /// started after a minute. Claude can be slow for good reasons, so the
     /// viewer now only says that it waits, for as long as it takes.
     ///
-    /// Specified: a prompt handed to Claude is unread from its turn's start,
-    /// and a message behind it waits for the turn from when the host took it.
+    /// Specified: the launch prompt and the one sent during startup went to
+    /// Claude in one message, so both are unread from their turn's start. A
+    /// prompt behind them waits for the turn from when the host took it.
     /// However long that lasts there is no deadline, notice or resend, also
-    /// after an adoption. The first event naming the prompt's UUID ends it.
+    /// after an adoption. The first event naming the message's UUID ends it
+    /// for both.
     #[farhelm_testtrace::test]
     fn a_slow_pickup_stays_a_quiet_wait() {
         use farhelm_proto::direct_agent::{DirectAgentOutput as Event, WaitsOn};
@@ -1233,6 +1271,7 @@ pub(crate) mod tests {
             agent_host::protocol::InputOutcome::Written,
         );
         let sent: Value = serde_json::from_slice(&bytes).unwrap();
+        core.on_input(send("behind"), 40).unwrap();
         core.take_fresh();
         for adopt in [false, true] {
             if adopt {
@@ -1245,13 +1284,13 @@ pub(crate) mod tests {
             let Event::Snapshot(view) = core.snapshot() else {
                 panic!("expected a snapshot")
             };
-            let [unread] = view.unread_prompts.as_slice() else {
-                panic!("one unread prompt")
-            };
-            assert!(unread.reports_reads);
-            assert_eq!(unread.since_ms, Some(view.turn.unwrap().started_at_ms));
+            assert_eq!(view.unread_prompts.len(), 2);
+            for unread in &view.unread_prompts {
+                assert!(unread.reports_reads);
+                assert_eq!(unread.since_ms, Some(view.turn.unwrap().started_at_ms));
+            }
             let wait = view.queued_prompts[0].wait.unwrap();
-            assert_eq!((wait.on, wait.since_ms), (WaitsOn::TurnEnd, Some(11)));
+            assert_eq!((wait.on, wait.since_ms), (WaitsOn::TurnEnd, Some(40)));
             assert_eq!(core.driver_deadline_ms(), None);
             core.settle_driver_deadline(3_600_000);
             assert!(
@@ -1648,7 +1687,7 @@ pub(crate) mod tests {
         let (mut core, _, _) = assigned_launch();
         let mut blob = checkpoint::encode(core.checkpoint_body());
         let saved = checkpoint::decode(&blob).unwrap();
-        assert_eq!(saved.format, checkpoint::FORMAT_V20);
+        assert_eq!(saved.format, checkpoint::FORMAT_V21);
         for old in 1..checkpoint::FORMAT_V15 {
             blob[4..6].copy_from_slice(&old.to_be_bytes());
             assert!(checkpoint::decode(&blob).is_err());
@@ -1697,6 +1736,8 @@ pub(crate) mod tests {
 
     /// A replacement supervisor can see the mode reply and later the
     /// result. Neither is permission to resend an earlier message.
+    /// An agent wrote the launch prompt, so the user's prompt behind it
+    /// stays in the queue, where it can still be taken back.
     #[farhelm_testtrace::test]
     fn launch_precedes_waiters_and_retraction_is_exact() {
         let (mut plan, mut q) = start(Some("same".into()));
@@ -1707,7 +1748,7 @@ pub(crate) mod tests {
             let Input::SendPrompt { synthetic, .. } = &mut input else {
                 unreachable!()
             };
-            *synthetic = id == "first";
+            *synthetic = id == "second";
             q.input(input, 20, &mut out).unwrap();
             assert!(out.outbound.is_empty());
         }
@@ -1719,7 +1760,7 @@ pub(crate) mod tests {
                 .iter()
                 .map(|p| p.synthetic)
                 .collect::<Vec<_>>(),
-            [true, false]
+            [false, true]
         );
         let out = step(
             &mut q,
@@ -1756,11 +1797,9 @@ pub(crate) mod tests {
         assert_eq!(out.read_prompts, ["launch"]);
         assert_eq!(out.outbound.len(), 1);
         assert_eq!(out.outbound[0].prompt_id.as_deref(), Some("second"));
-        assert!(
-            serde_json::from_slice::<Value>(&out.outbound[0].bytes)
-                .unwrap()
-                .get("synthetic")
-                .is_none()
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.outbound[0].bytes).unwrap()["synthetic"],
+            true
         );
         assert_ne!(
             out.outbound[0].client_user_message_id.as_deref(),
@@ -1777,6 +1816,159 @@ pub(crate) mod tests {
         }
         assert!(out.is_empty());
         assert_eq!(q.turns.prompt_turn("second"), Some(2));
+    }
+
+    /// Why: R-ACCKR. Claude opens a turn with the first message it gets and
+    /// keeps every later one for the turn after it. Sent one by one, what
+    /// the user queued took a turn each, and Claude acted on the first
+    /// without the corrections behind it. But Claude also learns who wrote
+    /// a message from a flag on the whole of it, so an agent's prompt must
+    /// not arrive as the user's, or the user's as an agent's.
+    ///
+    /// Specified: of a launch prompt, a prompt with a file, a prompt from an
+    /// agent and another from the user, all sent before Claude was ready,
+    /// the first two go in one message, the agent's in the next turn and
+    /// the last in the one after that. The shared message separates the
+    /// prompts with a blank line and keeps the file with its own prompt. The
+    /// queue update comes first, then a row for each prompt, then the turn.
+    /// Both prompts belong to that turn for a stop, and one result proves
+    /// both read, also after an adoption.
+    #[farhelm_testtrace::test]
+    fn what_waited_goes_in_one_message_per_sender() {
+        use farhelm_proto::direct_agent::DirectAgentOutput as Event;
+        let (plan, mut q) = start(Some("launch text".into()));
+        for (id, by_agent) in [("second", false), ("agent", true), ("last", false)] {
+            let mut input = send(id);
+            let Input::SendPrompt {
+                synthetic,
+                text,
+                attachments,
+                ..
+            } = &mut input
+            else {
+                unreachable!()
+            };
+            *synthetic = by_agent;
+            *text = format!("{id} text");
+            if id == "second" {
+                *attachments = vec!["/a \"b\".txt".into()];
+            }
+            q.input(input, 20, &mut Effects::observed(20)).unwrap();
+        }
+        let out = step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        let [message] = out.outbound.as_slice() else {
+            panic!("expected one message")
+        };
+        assert_eq!(message.prompt_id.as_deref(), Some("launch"));
+        assert_eq!(message.joined, ["second"]);
+        let sent: Value = serde_json::from_slice(&message.bytes).unwrap();
+        assert_eq!(
+            sent["text"],
+            "launch text\n\nsecond text\nAttached file path: \"/a \\\"b\\\".txt\""
+        );
+        assert!(sent.get("synthetic").is_none());
+        let rows: Vec<_> = out
+            .events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    Event::QueueUpdated { .. }
+                        | Event::UserPrompt { .. }
+                        | Event::TurnStarted { .. }
+                )
+            })
+            .collect();
+        let [
+            Event::QueueUpdated { prompts, .. },
+            Event::UserPrompt {
+                prompt_id: first, ..
+            },
+            Event::UserPrompt {
+                prompt_id: second,
+                attachments,
+                ..
+            },
+            Event::TurnStarted { turn: 1, .. },
+        ] = rows.as_slice()
+        else {
+            panic!("{rows:?}")
+        };
+        assert_eq!(prompts.len(), 2, "the other sender's and what is behind it");
+        assert_eq!(
+            [first.as_deref(), second.as_deref()],
+            [Some("launch"), Some("second")]
+        );
+        assert_eq!(attachments, &["/a \"b\".txt"]);
+
+        let mut sdk = message.client_user_message_id.clone().unwrap();
+        let mut q = restore(&q);
+        for id in ["launch", "second"] {
+            assert_eq!(q.turns.prompt_turn(id), Some(1), "{id}");
+        }
+        let session = q.session.clone();
+        for (index, (read, next, by_agent)) in [
+            (vec!["launch", "second"], "agent", true),
+            (vec!["agent"], "last", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let result = json!({"type":"event","event":{"type":"result","session_id":session,
+                "result_index":index,"queued_turn_count":0,"user_message_uuid":sdk,
+                "subtype":"success","is_error":false}});
+            let out = step(&mut q, &plan, result);
+            assert_eq!(out.read_prompts, read);
+            let [message] = out.outbound.as_slice() else {
+                panic!("expected one message")
+            };
+            assert_eq!(message.prompt_id.as_deref(), Some(next));
+            assert!(message.joined.is_empty());
+            let sent: Value = serde_json::from_slice(&message.bytes).unwrap();
+            assert_eq!(sent["text"], format!("{next} text"));
+            assert_eq!(sent.get("synthetic").is_some(), by_agent);
+            sdk = message.client_user_message_id.clone().unwrap();
+        }
+        assert!(q.queue.is_empty());
+    }
+
+    /// Why: R-ACCKR. The user can press Escape on any of the prompts that
+    /// went out together. Naming a later one must still stop the work.
+    ///
+    /// Specified: a stop by the ID of the second prompt in a shared message
+    /// sends one interrupt for the turn and takes nothing back.
+    #[farhelm_testtrace::test]
+    fn a_stop_by_any_shared_prompt_interrupts_the_turn() {
+        let (plan, mut q) = start(Some("launch text".into()));
+        q.input(send("second"), 20, &mut Effects::observed(20))
+            .unwrap();
+        let out = step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        assert_eq!(out.outbound[0].joined, ["second"], "premise");
+        let mut out = Effects::observed(31);
+        q.input(
+            Input::Stop {
+                target: StopTarget::Prompt {
+                    prompt_id: "second".into(),
+                    if_waiting: Some(IfWaiting::TakeBack),
+                },
+            },
+            31,
+            &mut out,
+        )
+        .unwrap();
+        assert!(out.taken_back.is_none() && !out.queue_removed);
+        let [message] = out.outbound.as_slice() else {
+            panic!("expected one interrupt")
+        };
+        assert_eq!(message.kind, OutboundKind::Cancel);
     }
 
     /// A child can report a different session. Only a conflicting
@@ -2585,6 +2777,7 @@ pub(crate) mod tests {
             "answers":{" Pick one? ":" A ", "Another?":"custom"}});
         saved.intents.push(checkpoint::RestoredIntent {
             prompt_id: None,
+            joined: Vec::new(),
             client_user_message_id: None,
             start: None,
             kind: OutboundKind::QuestionResponse,
@@ -2687,6 +2880,7 @@ pub(crate) mod tests {
             let mut attempt = saved.clone();
             attempt.intents.push(checkpoint::RestoredIntent {
                 prompt_id: None,
+                joined: Vec::new(),
                 client_user_message_id: None,
                 start: position,
                 kind: OutboundKind::PermissionAnswer,
@@ -3569,7 +3763,7 @@ Attached file path: "/folder/a \"quote\".png""#
             steer_turn: None,
         };
         let mut out = Effects::observed(40);
-        q.dispatch(&prompt, 40, &mut out).unwrap();
+        q.dispatch(&[prompt], 40, &mut out).unwrap();
         assert_eq!(out.outbound.len(), 1);
         let send: Value = serde_json::from_slice(&out.outbound[0].bytes).unwrap();
         assert_eq!(send["session"], session);
@@ -4123,8 +4317,10 @@ Attached file path: "/folder/a \"quote\".png""#
             &plan,
             json!({"type":"mode","mode":"auto","refused":false}),
         );
-        assert_eq!(q.prompt_turn("launch"), Some(1));
-        record.change("launch", PromptState::Sent, 2);
+        for id in ["launch", "next"] {
+            assert_eq!(q.prompt_turn(id), Some(1), "{id}");
+            record.change(id, PromptState::Sent, 2);
+        }
         restore(&q).validate(&plan, &record).unwrap();
         let mut saved = q.save();
         saved["turns"]["open"]["submission"]["sdk"] = uuid::Uuid::new_v4().to_string().into();
