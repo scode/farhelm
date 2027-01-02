@@ -1648,7 +1648,7 @@ pub(crate) mod tests {
         let (mut core, _, _) = assigned_launch();
         let mut blob = checkpoint::encode(core.checkpoint_body());
         let saved = checkpoint::decode(&blob).unwrap();
-        assert_eq!(saved.format, checkpoint::FORMAT_V19);
+        assert_eq!(saved.format, checkpoint::FORMAT_V20);
         for old in 1..checkpoint::FORMAT_V15 {
             blob[4..6].copy_from_slice(&old.to_be_bytes());
             assert!(checkpoint::decode(&blob).is_err());
@@ -3448,7 +3448,7 @@ Attached file path: "/folder/a \"quote\".png""#
         .unwrap();
         assert_eq!(out.outbound[1].kind, OutboundKind::Cancel);
         let mut lost = Effects::default();
-        q.on_undelivered(OutboundKind::Cancel, &mut lost);
+        q.on_undelivered(OutboundKind::Cancel, &plan, &mut lost);
         assert!(lost.is_empty() && q.queued("two"));
         let result = json!({"type":"event","event":{"type":"result","session_id":q.session,"result_index":0,
             "queued_turn_count":0,"user_message_uuid":sdk,"subtype":"success","is_error":false}});
@@ -3660,7 +3660,11 @@ Attached file path: "/folder/a \"quote\".png""#
             .unwrap();
         lost.on_gap(&[], &plan, 41, &mut Effects::observed(41));
         assert!(lost.clearing.is_some() && lost.resuming);
-        lost.on_undelivered(OutboundKind::NewConversation, &mut Effects::observed(42));
+        lost.on_undelivered(
+            OutboundKind::NewConversation,
+            &plan,
+            &mut Effects::observed(42),
+        );
         assert!(lost.clearing.is_none());
         let mut adopted = restore(&lost);
         adopted

@@ -4030,8 +4030,30 @@ fn a_restart_names_each_prompt_its_run_still_held() {
 /// or an exit had already settled it in the discarded transcript.
 #[farhelm_testtrace::test]
 fn a_clear_racing_restart_changes_only_the_transcript_choice() {
-    use crate::direct_agent::runtime::tests::{closed_after_exit, recovery_with_prompt};
+    use crate::direct_agent::runtime::tests::{
+        closed_after_exit, recovery_with_prompt, restart_across_model_reply, said,
+    };
     use crate::service::core::direct_agents::{RunSource, carry_at_close, restart_carry};
+    // Guarded was confirmed before Restart chose. Only the last
+    // model reply, after that choice, put us in the new conversation.
+    let (decision, closed) = restart_across_model_reply();
+    assert_eq!(decision.conversation.as_deref(), Some("conv-1"));
+    assert_eq!(closed.conversation.as_deref(), Some("conv-2"));
+    assert!(said(&closed.transcript).is_empty());
+    let decided = restart_carry(
+        Some(decision),
+        false,
+        "conv-1",
+        LaunchHarness::AntigravityAcp,
+        RunSource::Live,
+    )
+    .unwrap();
+    let carried = carry_at_close(closed.clone(), decided, false, "conv-1");
+    assert_eq!(carried.conversation.as_deref(), Some("conv-1"));
+    assert_eq!(said(&carried.transcript), "I fixed the build.");
+    assert_eq!(carried.prompts, closed.prompts);
+
+    // Exercise both ways a later prompt can end up undelivered.
     let mut first = recovery_with_prompt("old", "before").run;
     first.conversation = Some("one".into());
     first.interrupted_load = Some("one".into());
@@ -4121,7 +4143,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             owner,
             generation,
             "exit 127",
-            (cause != Stopped::MissingCheckpoint).then(|| b"FHDA\x00\x14from the future".to_vec()),
+            (cause != Stopped::MissingCheckpoint).then(|| b"FHDA\x00\x15from the future".to_vec()),
         )
         .await;
         let row = failed_direct_row(&socket);
@@ -4361,7 +4383,7 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
 
     let state = StateDir::new();
     let stored =
-        stored_direct_session(&state, b"FHDA\x00\x14from the future".to_vec(), Some("s1")).await;
+        stored_direct_session(&state, b"FHDA\x00\x15from the future".to_vec(), Some("s1")).await;
     let runtime = published_runtime(&stored.sup, &stored.id).await;
     until(&runtime, "the runtime to stop retrying", |status| {
         matches!(
@@ -5046,7 +5068,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
         )
     };
     let newer = refusal(
-        "the checkpoint is in format 20, which this build cannot read",
+        "the checkpoint is in format 21, which this build cannot read",
         Stopped::NewerCheckpoint,
     );
     assert!(
@@ -5195,11 +5217,11 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
     // The checkpoint decides these; the host carries this session's tag. The
     // first must stay a newer format than this build writes.
     assert!(matches!(
-        checkpoint_refusal(&Unreadable::Format(20)),
+        checkpoint_refusal(&Unreadable::Format(21)),
         Stopped::NewerCheckpoint
     ));
     for unreadable in [
-        Unreadable::Format(20),
+        Unreadable::Format(21),
         Unreadable::Format(12),
         Unreadable::Format(0),
         Unreadable::Format(9),
@@ -5300,7 +5322,7 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
                 "not json",
                 "too many modes",
                 "panic",
-                "format 20",
+                "format 21",
             ] {
                 assert!(!refusal.contains(diagnostic), "{what}: {refusal}");
             }
@@ -13169,7 +13191,7 @@ async fn check_delete_after_a_permanent_refusal(follow_up: bool) {
     use crate::service::status::entry_info;
     use farhelm_proto::DeleteGuard;
 
-    let newer = b"FHDA\x00\x14from the future".to_vec();
+    let newer = b"FHDA\x00\x15from the future".to_vec();
     for (generation, checkpoint, cause, reason) in [
         (
             1,
@@ -15839,7 +15861,7 @@ async fn an_unreadable_old_host_refuses_the_restart_and_delete_ends_it() {
     let left = FailedRestart::leaving(
         &state,
         &last_words_agent("last words"),
-        b"FHDA\x00\x14from the future".to_vec(),
+        b"FHDA\x00\x15from the future".to_vec(),
         "s1",
     )
     .await;

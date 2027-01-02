@@ -61,9 +61,9 @@ than a grid is R-HJEGZ.
   `ReplayComplete`, then live events. The snapshot names the run (input reaches only it, `unknown` matches none),
   conversation number, whether the latest reset was unexpected, phase, state, active turn's fixed start and uncertainty,
   held prompts with their prompt IDs and what each waits for, sent prompts still to be shown as unread, the pending
-  change (including whether a clear named its conversation), pending requests with exact actions (times as space
-  permits, older checkpoints in detail), waiting questions whole and bounded transcript (while starting or failed, a
-  bounded prefix of this run's checkout notices still in the supervisor's transcript is pinned before the newest
+  change (including whether a clear has switched to its new conversation), pending requests with exact actions (times as
+  space permits, older checkpoints in detail), waiting questions whole and bounded transcript (while starting or failed,
+  a bounded prefix of this run's checkout notices still in the supervisor's transcript is pinned before the newest
   suffix). No nested snapshot, replayed phase, queue, unread list, pending or uncertainty change, live question,
   refusal, prompt record or save notice. Replay and adoption never date history (ordering in detail). Supply Compact
   support and the running operation or its outcome in snapshot metadata. Never replay a Compact operation (retention in
@@ -391,7 +391,7 @@ clears the roster. Each live `SubagentsUpdated` replaces it whole, counts includ
 The snapshot's `conversation` counts the clears that opened a conversation in this run. The required `unexpected_reset`
 says that the latest conversation opened independently of the requested clear. Keep that fact through setup and
 reattachment so a viewer cannot send held messages to an unrelated conversation (R-A70GF). A pending clear says whether
-the agent has named the new conversation (`named`). Only then can a viewer safely send a prompt for it. The viewer
+the run has switched to the new conversation (`named`). Only then can a viewer safely send a prompt for it. The viewer
 learns of the opening from a fresh snapshot. A live `PendingChanged` never announces the opening. It can carry
 `named: true` for a later setup step of a clear that the snapshot already showed as named.
 

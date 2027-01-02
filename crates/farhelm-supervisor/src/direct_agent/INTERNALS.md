@@ -24,8 +24,8 @@ reclaim do with agent hosts.
   (R-6F34G). Refuse checkpoint sequence 0 or an unpinnable running child (R-KQHJK), then read from the checkpoint offset
   with the checkpoint record first (failed-run identification and deferred-output re-reads in detail).
 - R-QNCX4: Checkpoint on state change after 2 s or a quarter journal of output, immediately after user input, an
-  addition to the undelivered list, a named cleared conversation or a change in root confirmation, and in state order;
-  encode/decode on the blocking pool.
+  addition to the undelivered list, a switch to a cleared conversation or a change in root confirmation, and in state
+  order; encode/decode on the blocking pool.
 
 **Viewers**
 
@@ -102,12 +102,16 @@ a whole step first. A reply or exit may already be in the journal. Leave broken 
 Codex initialization and Claude SDK loading allow 30 minutes because they can wait on checkout preparation. Codex allows
 60 seconds for each subsequent setup request. Claude allows 60 seconds total for opening the Query and checking auto. An
 expired mandatory setup request fails the exchange and asks for an immediate checkpoint. Expiry of a Codex clear
-abandons the candidate. On Claude keep watching for a reset after timeout (R-BWGME). All history reads after a gap share
-one deadline (R-2G0T3). Adoption never renews a deadline.
+abandons the candidate. An ACP clear has no time limit. It waits for the agent's answer, lost output, a broken stdin or
+a stop (R-BWGME). Only a candidate whose saved settings cannot be read is due, as soon as replay is done (R-AE47K). On
+Claude keep watching for a reset after timeout (R-BWGME). All history reads after a gap share one deadline (R-2G0T3).
+Adoption never renews a deadline.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::exactly_the_direct_agent_kinds_have_a_driver,
 test:checkpoint/tests.rs::claude_adoption_requires_the_matching_launch_kind, test:claude/mod.rs::timeout_is_terminal,
 test:claude/mod.rs::readiness_must_match_the_launch_kind, test:claude/mod.rs::adopt_during_setup_and_during_prompt,
+test:runtime/tests.rs::an_unreadable_candidate_releases_a_prompt_only_after_replay,
+test:acp/tests/clear.rs::a_healthy_clear_always_switches_after_the_last_reply,
 test:runtime/tests.rs::an_unanswered_handshake_expires_after_replay_at_its_original_deadline, review
 
 ### R-0PMVC: Explaining a failed recovery
@@ -220,16 +224,16 @@ checks the last conversation and the unread output flag (`crates/farhelm-proto/C
 needs the unread output flag. Once the host is gone, an unnamed Restart's refusal (R-BQ832) and the listing (R-09ZDC)
 also use the last conversation.
 
-A conversation clear (R-BWGME) empties the transcript in the step that takes the agent's answer naming the new
-conversation, and replaces the channel once the host has accepted a checkpoint holding that step, so the events the step
-adds (the new conversation's metadata) reach only viewers attached after it. Until then nothing is published: the
-viewers keep the old conversation and their receivers, the events of that step and later ones wait, and an attach is
-refused, to retry, since a runtime rebuilt from an older checkpoint can still end the clear in the old conversation
-(`CONTRACT.md`, R-BWGME). A removal from the queue at the user's request (a retraction) is held back the same way until
-a checkpoint holds it (`CONTRACT.md`, R-650Q4): nothing is published and an attach is refused meanwhile, since the
-snapshot would already show the queue without the removed prompts. Then the held events go out on the same channel, the
-queue update carrying the change (`CONTRACT.md`, R-ZE9PQ), unless the clear also replaced the transcript. Otherwise
-viewers keep their receivers until that answer and on a refusal.
+A conversation clear (R-BWGME) empties the transcript in the step that switches to the new conversation, and replaces
+the channel once the host has accepted a checkpoint holding that step, so the events the step adds (the new
+conversation's metadata) reach only viewers attached after it. Until then nothing is published: the viewers keep the old
+conversation and their receivers, the events of that step and later ones wait, and an attach is refused, to retry, since
+a runtime rebuilt from an older checkpoint can still end the clear in the old conversation (`CONTRACT.md`, R-BWGME). A
+removal from the queue at the user's request (a retraction) is held back the same way until a checkpoint holds it
+(`CONTRACT.md`, R-650Q4): nothing is published and an attach is refused meanwhile, since the snapshot would already show
+the queue without the removed prompts. Then the held events go out on the same channel, the queue update carrying the
+change (`CONTRACT.md`, R-ZE9PQ), unless the clear also replaced the transcript. Otherwise viewers keep their receivers
+until that step and on a refusal.
 
 Hold events and refuse attachment during a change of root confirmation too (R-K32D7). On a Codex clear the old
 attachments become stale at acceptance of the candidate. Wait for durable withdrawal of the old capture before
@@ -349,9 +353,9 @@ for the same thread, launches and goal state, including explicit consent on the 
 goal. An unchecked thread cannot qualify even with consent. Repeat the checks before resuming. A failed check never
 substitutes a fresh start.
 
-A pending Codex clear alone leaves Restart available on the old root. Keep a copy of prompts held for the result as
-undelivered if Restart closes the runtime while they still wait. Once the candidate passes validation the old ID cannot
-satisfy a new Restart (R-K32D7).
+A pending Codex clear, or a pending ACP clear that has not switched, alone leaves Restart available on the old
+conversation. Keep a copy of prompts held for the result as undelivered if Restart closes the runtime while they still
+wait. Once the run switches to the candidate the old ID cannot satisfy a new Restart (R-K32D7).
 
 Plain Restart takes both selectors for `LaunchPlan` from the session's stored `direct_config_overrides` if present
 (exact IDs, R-A6JEC), otherwise from the launch. The decision-time commit (R-K32D7) is the cutoff. A switch while
@@ -392,7 +396,7 @@ previous run's observation back. The previous observation can only explain or re
 name the old conversation in an in-place Replace's notification. It never supplies a capture, chooses a conversation or
 transcript, restores a launch (R-C0AHZ) or changes a marked Replace's checks (R-M429Y).
 
-A runtime whose agent named a cleared conversation that no checkpoint the host accepted holds yet when its host went
+A runtime that had switched to a cleared conversation that no checkpoint the host accepted holds yet when its host went
 carries no transcript and no conversation: nothing will save that switch, so the clear ended with the host
 (`CONTRACT.md`, R-BWGME). A runtime held back because its host's socket directory is refused (R-9K9QQ) is refused too,
 but waiting does not change that, so Restart and Stop check the directory again when asked and, while it is refused,
@@ -651,6 +655,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restar
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agent_working,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_keeps_a_prompt_a_clear_still_holds,
+test:runtime/tests.rs::restart_during_setup_keeps_the_old_conversation,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_clear_racing_restart_changes_only_the_transcript_choice,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_exit_replayed_for_restart_keeps_each_prompt_once,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_second_restart_keeps_the_prompt_record_after_transcript_trim,
@@ -766,7 +771,7 @@ The exception to keeping a catching-up core private is one whose output has to w
 Every message is recorded in an accepted checkpoint before it is sent (`CONTRACT.md`, R-650Q4), so a core of the same
 build, with the same room, read no further with those messages unwritten, and what it reports is nothing the session had
 already moved past. It takes no input while its output waits, and it begins the protocol only once it has caught up. A
-runtime whose agent just named a cleared conversation reports none either until the host has accepted a checkpoint
+runtime that just switched to a cleared conversation reports none either until the host has accepted a checkpoint
 holding it (`CONTRACT.md`, R-BWGME), so a capture never records a switch a reconnect could take back; Restart meanwhile
 reads the run as in a conversation not yet recorded (R-BQ832). Each reported value is tried once per runtime, so a
 refused one warns once. Retry a failed store write. A successful write suppresses repeats only while the capture remains

@@ -1187,7 +1187,14 @@ async fn format_nineteen_codex_golden_checkpoints_are_adopted() {
     adopts_codex_goldens_with_steers(19).await;
 }
 
-/// The body of both tests above. The format 18 one specifies it.
+/// An ACP-only format change must leave Codex's checkpoints usable.
+/// In particular, adoption must never repeat a steer.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_twenty_codex_golden_checkpoints_are_adopted() {
+    adopts_codex_goldens_with_steers(20).await;
+}
+
+/// The format 18 test specifies the states all later formats retain.
 async fn adopts_codex_goldens_with_steers(format: u16) {
     adopts_context_and_switch(format).await;
     adopts_compact(format, "codex-compact-staged", &codex_compact_tail()).await;

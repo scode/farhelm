@@ -352,7 +352,8 @@ impl<T> Outbox<T> {
         self.opening_id = Some(id);
     }
 
-    /// A clear that ends without a snapshot never got as far as a new conversation.
+    /// Hold prompts until a fresh snapshot shows the switch (R-BWGME). If the clear ends
+    /// without one, return them. The agent may have supplied an ID and still failed setup.
     pub(crate) fn clearing(&mut self, opening: bool) {
         self.opening = opening;
         self.opening_id = None;
@@ -485,7 +486,7 @@ impl<T> Outbox<T> {
     /// its own held batch, which a reattach to the same number must keep.
     pub(crate) fn unexpected_reset(&mut self, conversation: u64) {
         if self.conversation.checked_add(1) == Some(conversation) {
-            // End only a hold still awaiting a name. For a batch already
+            // End only a hold still awaiting the switch. For a batch already
             // ready under the veil, snapshot explains the second advance.
             self.clearing(false);
         }
@@ -581,7 +582,7 @@ impl<T> Outbox<T> {
         });
         self.run = Some(run);
         self.conversation = conversation;
-        // An unnamed clear can still be the one we observed earlier. Keep that ID
+        // A clear that hasn't switched can still be the one we observed earlier. Keep that ID
         // for observe_opening to compare before this attachment can go live.
         self.opening = clearing;
         if !clearing {

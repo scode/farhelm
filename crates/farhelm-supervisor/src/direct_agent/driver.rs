@@ -140,12 +140,12 @@ pub(crate) enum OutboundKind {
     /// calls for a warning (R-650Q4).
     /// Written from checkpoint format 2 on.
     NewConversation,
-    /// A step setting up the fresh conversation a clear opened (Guarded's
-    /// mode, a carried model or effort). Protocol bookkeeping, but its own
-    /// kind so the driver can tell its delivery apart from other protocol
-    /// messages, such as answers to requests this client does not serve:
-    /// the clear waits on exactly this one. Written from checkpoint format
-    /// 2 on.
+    /// A setting for a clear's candidate (Guarded's mode, a carried model
+    /// or effort). A supervisor that wrote an older checkpoint may already
+    /// have switched to that conversation (R-AE47K). This separate kind
+    /// lets the driver distinguish the loss of a step the clear waits on
+    /// from the loss of unrelated protocol messages, such as answers to
+    /// unsupported requests. Written from checkpoint format 2 on.
     ClearSetup,
     /// What the user did with a form the agent asked them to fill in: its
     /// answers, or that they declined or cancelled it. A form the driver
@@ -251,13 +251,11 @@ pub(crate) struct Effects {
     /// A session/load began replaying history: the runtime sets the
     /// carried transcript aside so the replay does not duplicate it.
     pub(crate) rehydrate: Option<Rehydrate>,
-    /// The agent opened the fresh conversation the user asked for mid-run
-    /// (`/clear`): the runtime drops the transcript, its omitted mark
-    /// included, before this step's events, so they are the first of the
-    /// new conversation's, and every viewer attaches again for a snapshot
-    /// of it (`CONTRACT.md`, R-ZE9PQ). Set only once the agent named the
-    /// new conversation. A driver opening a candidate must validate
-    /// it before this step and keep the old root on refusal or Stop.
+    /// The driver switched conversations (R-BWGME). The runtime drops
+    /// the transcript and its omission marker before this step's events.
+    /// Those events start the new transcript, and every viewer attaches
+    /// again for a snapshot (R-ZE9PQ). A driver preparing a candidate
+    /// keeps the old root until the candidate passes all checks.
     /// If the new root needs confirmation, report it through
     /// [`DirectAgentDriver::unconfirmed_conversation`] in this same
     /// step. The previous capture must be gone before either a
@@ -442,11 +440,10 @@ pub(crate) enum DriverPhase {
     NotStarted,
     /// Handshake, opening the session and applying the launch's settings.
     Starting,
-    /// The session is open and takes prompts. Also while a fresh
-    /// conversation the user asked for mid-run (`/clear`) is being opened
-    /// and set up: the session stays Idle through it (no Running flicker,
-    /// no checkout-preparation notices, never an early end), though the
-    /// driver holds prompts until the new conversation is ready.
+    /// The session is open. A pending `/clear` stays here so setup
+    /// doesn't look like a second launch. Until the switch the runtime
+    /// refuses viewer prompts and the driver holds other agents' prompts
+    /// for whichever conversation remains (R-BWGME).
     Ready,
     /// The run failed for good. The handshake or the session could
     /// not be opened, a named start or a Restart could not continue its
@@ -548,9 +545,10 @@ pub(crate) trait DirectAgentDriver: Send {
     /// the first request can have a deadline too.
     fn begin(&mut self, plan: &LaunchPlan, out: &mut Effects);
 
-    /// Earliest outstanding request deadline, in Unix milliseconds so
-    /// adoption can keep the original wait. A driver without timed
-    /// requests doesn't wake the runtime.
+    /// Earliest wake in Unix milliseconds, so adoption keeps the
+    /// original wait. An ACP clear has no timeout. An unreadable
+    /// candidate is due immediately so dropping it can release a
+    /// prompt after replay, with room for a whole step (R-AE47K).
     fn next_deadline_ms(&self) -> Option<u64> {
         None
     }
@@ -646,10 +644,11 @@ pub(crate) trait DirectAgentDriver: Send {
     /// unwritten through all of the lost output: the agent never saw those
     /// before the lost output was produced, so no answer to them can have
     /// been in it.
-    /// `plan` is the run's launch plan, as for [`Self::on_input`]: any gap
-    /// between a Guarded clear's new conversation opening and its setup
-    /// finishing fails the run, even if `unsent` holds the setup step it
-    /// waits for (R-3CZP5, R-BWGME).
+    ///
+    /// ACP drops a pending candidate even if its request is in `unsent`
+    /// (R-BWGME). Only a clear saved after the switch by an earlier
+    /// supervisor has no old conversation to keep. Then `plan` decides
+    /// whether the gap fails the run (Guarded, R-AE47K).
     fn on_gap(
         &mut self,
         unsent: &[OutboundKind],
@@ -686,12 +685,14 @@ pub(crate) trait DirectAgentDriver: Send {
     /// for its answer. Usually the host discarded it because the agent
     /// stopped reading stdin (R-650Q4), so no later message can get
     /// through either. For a compact this also covers local refusal
-    /// before handoff, which leaves stdin usable.
+    /// before handoff, which leaves stdin usable. As on a gap, ACP
+    /// needs the launch's Guarded choice for a clear an earlier
+    /// supervisor saved after switching (R-AE47K).
     ///
     /// Sends nothing: the runtime settles deliveries whenever the host
     /// reports them, deferred agent output or not, so this step is not
     /// admitted against [`Self::step_bound`] (`CONTRACT.md`, R-PS4ZX).
-    fn on_undelivered(&mut self, kind: OutboundKind, out: &mut Effects);
+    fn on_undelivered(&mut self, kind: OutboundKind, plan: &LaunchPlan, out: &mut Effects);
 
     /// A fresh run has a random tag supplied at construction. Older
     /// checkpoints need the host's identity instead.

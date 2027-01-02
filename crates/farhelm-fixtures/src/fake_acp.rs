@@ -24,6 +24,7 @@
 //! | `form <json>` | asks the user to fill in a form, waits for the answer, then says `form <action> <content>` (see "Asking with a form") |
 //! | `slow <ms>` | works for `<ms>` milliseconds, sending a `.` every 100 ms; a cancel ends the turn as cancelled |
 //! | `mode <id>` | reports a switch to mode `<id>` |
+//! | `settings` | says the mode, model and thought level of the conversation that received the prompt |
 //! | `unknown` | sends an update kind no client knows |
 //! | `flood <n>` | streams `<n>` reply chunks of 1 KiB |
 //! | `noise <n>` | prints `<n>` lines of 1 KiB on stdout that are not protocol messages |
@@ -81,8 +82,8 @@
 //!
 //! A second `session/new` in the same process is a `/clear`: it answers a
 //! new id, `<session-id>-2` (then `-3`, ...), and the new conversation
-//! starts in the default mode, model and thought level, as a real agent's
-//! fresh session does, so a test sees whether the client set them again.
+//! starts with its own defaults. A client can still prompt the old one
+//! if setup fails. `--refuse-first-clear-mode` makes that happen on cue.
 //!
 //! `session/new` never answers an id this process already opened, loaded
 //! or resumed: it skips to the next number instead. A process started by
@@ -91,7 +92,7 @@
 //! has, which the client rightly refuses as no clear at all (direct-agent
 //! R-BWGME), where a real agent's `session/new` names a new conversation.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::io::{BufRead as _, Write as _};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -140,6 +141,10 @@ pub struct Options {
     /// changing the launch or restarting the fake for a clear.
     #[arg(long)]
     pub omit_effort_while: Option<std::path::PathBuf>,
+    /// Open the first clear in accept-edits and refuse its first mode
+    /// request. Starting in default would miss the failure path (R-3CZP5).
+    #[arg(long)]
+    pub refuse_first_clear_mode: bool,
     /// Take a prompt during a turn the way Antigravity does (module docs,
     /// "A prompt during a turn"): the open turn is answered `end_turn` at
     /// once and its running commands carry into the new turn.
@@ -158,6 +163,7 @@ const DIRECTIVES: &[&str] = &[
     "form",
     "slow",
     "mode",
+    "settings",
     "unknown",
     "flood",
     "noise",
@@ -171,23 +177,36 @@ const DIRECTIVES: &[&str] = &[
 /// One received message, or the end of stdin.
 type Incoming = Option<Value>;
 
+/// Settings belong to a conversation even while another one opens.
+struct Settings {
+    mode: String,
+    model: String,
+    thought: String,
+    refuse_mode: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            mode: "default".to_string(),
+            model: "flash".to_string(),
+            thought: "low".to_string(),
+            refuse_mode: false,
+        }
+    }
+}
+
 /// The agent's state across turns.
 struct Agent {
     options: Options,
     incoming: mpsc::Receiver<Incoming>,
     log: Option<std::fs::File>,
-    session: Option<String>,
-    mode: String,
-    model: String,
-    thought: String,
-    /// How many `session/new` ids were considered: the first names the
-    /// conversation `--session-id`, each later one (a `/clear`) a fresh one.
-    /// An id skipped because it is in [`Self::known_sessions`] still counts.
+    /// The conversation addressed by the current request. Turns may
+    /// overlap within that conversation, but a clear needs an idle agent.
+    session: String,
+    /// Highest conversation number issued or resumed (module docs).
     sessions_opened: u32,
-    /// Every conversation id this process opened, loaded or resumed, which
-    /// `session/new` must not answer again (module docs). A resume or load
-    /// also marks `--session-id` itself, which an earlier process opened.
-    known_sessions: HashSet<String>,
+    sessions: HashMap<String, Settings>,
     next_request: u64,
     /// The client offered form elicitation when the connection opened.
     forms_offered: bool,
@@ -256,12 +275,9 @@ pub fn run(options: Options) -> anyhow::Result<()> {
         options,
         incoming,
         log,
-        session: None,
-        mode: "default".to_string(),
-        model: "flash".to_string(),
-        thought: "low".to_string(),
+        session: String::new(),
         sessions_opened: 0,
-        known_sessions: HashSet::new(),
+        sessions: HashMap::new(),
         next_request: 0,
         forms_offered: false,
         ended: false,
@@ -336,7 +352,10 @@ impl Agent {
     /// Send the update before answering the request so Guarded has to
     /// handle it while its own switch is still outstanding.
     fn switch_mode(&mut self, mode: String) -> anyhow::Result<()> {
-        self.mode = mode;
+        self.sessions
+            .get_mut(&self.session)
+            .expect("open conversation")
+            .mode = mode;
         self.update(
             json!({ "sessionUpdate": "config_option_update", "configOptions": self.config() }),
         )
@@ -346,8 +365,9 @@ impl Agent {
     /// session/new would let the model change bring it back before the
     /// supervisor decides whether it can restore the previous effort.
     fn config(&self) -> Value {
+        let settings = &self.sessions[&self.session];
         let mut options = vec![json!({
-            "id": "model", "name": "Model", "category": "model", "currentValue": self.model,
+            "id": "model", "name": "Model", "category": "model", "currentValue": settings.model,
             "options": [ { "value": "flash", "name": "Flash" }, { "value": "pro", "name": "Pro" } ]
         })];
         if !self
@@ -357,14 +377,14 @@ impl Agent {
             .is_some_and(|path| path.exists())
         {
             options.push(json!({
-                "id": "thinking", "name": "Thinking", "category": "thought_level", "currentValue": self.thought,
+                "id": "thinking", "name": "Thinking", "category": "thought_level", "currentValue": settings.thought,
                 "options": [ { "value": "low", "name": "Low" }, { "value": "high", "name": "High" } ]
             }));
         }
         // Leave out the optional category. The client has to recognize
         // the mode by ID. The extra yolo choice exercises bypass detection.
         options.push(json!({
-            "id": "mode", "name": "Mode", "type": "select", "currentValue": self.mode,
+            "id": "mode", "name": "Mode", "type": "select", "currentValue": settings.mode,
             "options": [
                 { "value": "default", "name": "Default" },
                 { "value": "auto", "name": "Auto", "description": "Asks before acting" },
@@ -376,11 +396,20 @@ impl Agent {
         Value::Array(options)
     }
 
-    /// Handle one message outside a turn's own waits.
+    /// Route settings and prompts by their session ID. Opening another
+    /// conversation does not tell us which one the client will keep.
     fn handle(&mut self, message: Value) -> anyhow::Result<()> {
         let id = message.get("id").cloned().unwrap_or(Value::Null);
         let method = message.get("method").and_then(Value::as_str).unwrap_or("");
         let params = message.get("params").cloned().unwrap_or(Value::Null);
+        if matches!(method, "session/set_config_option" | "session/prompt") {
+            let session = params["sessionId"].as_str().context("missing sessionId")?;
+            anyhow::ensure!(
+                self.sessions.contains_key(session),
+                "unknown session {session}"
+            );
+            self.session = session.to_string();
+        }
         match method {
             "initialize" => {
                 self.forms_offered =
@@ -402,57 +431,42 @@ impl Agent {
                 )
             }
             "session/new" => {
-                let fresh = loop {
-                    self.sessions_opened += 1;
-                    let candidate = match self.sessions_opened {
-                        1 => self.options.session_id.clone(),
-                        n => format!("{}-{n}", self.options.session_id),
-                    };
-                    if self.known_sessions.insert(candidate.clone()) {
-                        break candidate;
-                    }
+                self.sessions_opened += 1;
+                self.session = match self.sessions_opened {
+                    1 => self.options.session_id.clone(),
+                    n => format!("{}-{n}", self.options.session_id),
                 };
-                self.session = Some(fresh);
-                // A fresh conversation keeps none of the last one's
-                // settings (module docs).
-                self.mode = "default".to_string();
-                self.model = "flash".to_string();
-                self.thought = "low".to_string();
+                let mut settings = Settings::default();
+                if self.options.refuse_first_clear_mode && self.sessions.len() == 1 {
+                    settings.mode = "accept-edits".to_string();
+                    settings.refuse_mode = true;
+                }
+                self.sessions.insert(self.session.clone(), settings);
                 self.reply(
                     &id,
                     json!({ "sessionId": self.session, "configOptions": self.config() }),
                 )
             }
             "session/load" | "session/resume" => {
-                self.session = params
-                    .get("sessionId")
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                if let Some(session) = &self.session {
-                    self.known_sessions.insert(session.clone());
-                    // A process that resumes or loads continues one an
-                    // earlier process started, which opened `--session-id`
-                    // and every `<session-id>-N` up to the one resumed. This
-                    // process cannot see the ids in between, so it numbers
-                    // its clears past the resumed one rather than handing
-                    // back a conversation the user already cleared away.
-                    self.known_sessions.insert(self.options.session_id.clone());
-                    let opened = session
-                        .strip_prefix(&self.options.session_id)
-                        .and_then(|rest| rest.strip_prefix('-'))
-                        .and_then(|n| n.parse::<u32>().ok());
-                    if let Some(n) = opened {
-                        self.sessions_opened = self.sessions_opened.max(n);
-                    }
-                }
+                self.session = params["sessionId"]
+                    .as_str()
+                    .context("missing sessionId")?
+                    .to_string();
+                self.sessions.entry(self.session.clone()).or_default();
+                // Restart can resume a numbered conversation. Skip all
+                // earlier numbers too, including the original unsuffixed ID.
+                let opened = self
+                    .session
+                    .strip_prefix(&self.options.session_id)
+                    .and_then(|rest| rest.strip_prefix('-'))
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .unwrap_or(1);
+                self.sessions_opened = self.sessions_opened.max(opened).max(1);
                 if method == "session/load" {
                     let (prompt, reply) = if let Some(path) = &self.options.replay_text {
                         let (session, prompt, reply): (String, String, String) =
                             serde_json::from_slice(&std::fs::read(path)?)?;
-                        anyhow::ensure!(
-                            self.session.as_ref() == Some(&session),
-                            "wrong conversation"
-                        );
+                        anyhow::ensure!(self.session == session, "wrong conversation");
                         (prompt, reply)
                     } else {
                         ("earlier prompt".to_string(), "earlier reply".to_string())
@@ -465,10 +479,18 @@ impl Agent {
             }
             "session/set_config_option" => {
                 let value = params["value"].as_str().unwrap_or("").to_string();
+                let settings = self
+                    .sessions
+                    .get_mut(&self.session)
+                    .expect("open conversation");
                 match params["configId"].as_str() {
+                    Some("mode") if std::mem::take(&mut settings.refuse_mode) => {
+                        return send(&json!({ "jsonrpc": "2.0", "id": id,
+                            "error": { "code": -32000, "message": "mode change refused" } }));
+                    }
                     Some("mode") => self.switch_mode(value)?,
-                    Some("model") => self.model = value,
-                    Some("thinking") => self.thought = value,
+                    Some("model") => settings.model = value,
+                    Some("thinking") => settings.thought = value,
                     _ => {}
                 }
                 self.reply(&id, json!({ "configOptions": self.config() }))
@@ -611,6 +633,13 @@ impl Agent {
                     }
                 }
                 "mode" => self.switch_mode(rest.trim().to_string())?,
+                "settings" => {
+                    let settings = &self.sessions[&self.session];
+                    self.say(&format!(
+                        "{} {} {}",
+                        settings.mode, settings.model, settings.thought
+                    ))?;
+                }
                 "unknown" => {
                     self.update(json!({ "sessionUpdate": "fake_future_update", "x": 1 }))?
                 }

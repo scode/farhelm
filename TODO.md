@@ -127,13 +127,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   (three seconds). If the first refresh fails before the delete reply arrives, Trash may show the read failure without
   showing the accepted removal.
 
-- **Prepare the new conversation of an Antigravity (Farhelm) `/clear` in the background.** Today the old conversation is
-  given up as soon as the agent names a new one, before its permission mode, model and effort are set, so a `/clear`
-  that goes wrong halfway can leave a session that only Restart gets out of. Set up the new conversation beside the live
-  one, switch when it is ready, and drop it when anything fails. Plan this after experimental Codex (Farhelm), which
-  needs the same thing. First check on a real agent that one process keeps two conversations apart, permission mode
-  included. Effort: `efforts/direct-agent-slash-and-clear.md`. Plan: `plans/queue/antigravity-background-clear.md`.
-
 - **Change the model and effort while Claude (Farhelm) runs.** `/model`, `/effort` and the strip above the prompt should
   switch a running session, as they do in Codex (Farhelm). Today they point to Restart with…. Effort:
   `efforts/direct-agent-experience.md`.

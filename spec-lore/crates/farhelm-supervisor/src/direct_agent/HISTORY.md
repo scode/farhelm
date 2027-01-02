@@ -99,6 +99,29 @@ cited rule; nothing here is a current rule.
 
 ## Conversation clear
 
+- 2027-01-02 (R-3CZP5, R-BWGME, R-2G0T3, R-AE47K, R-CR9TC) The maintainer chose to keep the old ACP conversation until
+  the new one is ready. If setup fails, the old one continues in its own mode. Escape can give up on a Guarded clear
+  too. A discarded conversation leaves no permission warning because it never took a prompt. The maintainer's condition
+  was "Provided this option means that only in the event of this thing that we don't think should happen happens, do we
+  stay in the old conversation. I want to make sure this does not result in a decision whereby, in practice, for some
+  under reasonable circumstances, suddenly people can't use clear, and that this only triggers if there's some actual
+  bug."
+
+  A late update can repeat the opening mode even after the agent has confirmed a switch. Giving up then could break a
+  healthy clear. When a later report puts the mode in doubt, Farhelm asks once more for the last confirmed asking mode
+  after setting the model and effort. Only an answer confirming an asking mode lets the switch through. The maintainer
+  chose no time limit on ACP, unlike Codex. An unanswered clear waits for Escape.
+
+  This replaces three decisions that assumed there was no old conversation to return to. Lost output during Guarded
+  setup always failed the run (2026-12-22), even before the agent got the setup request (2026-12-24), and the user
+  couldn't give up on that setup ("Accept: Restart ends it", 2026-12-24). The guard for lost tool details during setup
+  (2026-12-23) stays. Format 20 saves it with the candidate.
+
+  A clear saved after the switch by an older supervisor still has no way back. In a Guarded run Escape still can't end
+  it and interrupted setup fails the run. This now includes a broken stdin, which used to leave the run idle. Otherwise
+  the new conversation continues with a warning about the model and effort, now even when output was lost before the
+  agent got the setup request. That case used to keep waiting. See plan `antigravity-background-clear`.
+
 - 2026-12-11 (R-BWGME, R-650Q4, R-N0Z5E, R-A6JEC, R-3CZP5, R-ZE9PQ, R-05KGH): a viewer's `NewConversation` input
   (`/clear`) became a fresh conversation in the running agent; until then the runtime refused it as unsupported. Its
   rule set the reset apart from startup (Idle throughout, no checkout notices, never an early-end error), made it a

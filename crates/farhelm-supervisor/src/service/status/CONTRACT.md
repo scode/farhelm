@@ -200,8 +200,9 @@ restart before that first state makes Unknown provisional (accepted gap, R-N0Z5E
 user's Stop during startup ends the agent, which the runtime cannot see, so that one report yields to a recorded Stop
 and the session is Exited with the stop's annotation (R-158VX); a report the run gave before the Stop ranks as usual. A
 run that fails on a conversation clear, its new conversation unguarded (`crates/farhelm-supervisor/src/direct_agent`,
-R-BWGME), had opened its session: its report is never the never-opened one, so it ranks as usual too. A clear is no
-startup. The clear itself leaves the root idle. Background work still counts (R-N0Z5E).
+R-3CZP5, on ACP only a clear that an earlier supervisor had already switched, R-AE47K), had opened its session. Its
+report is never the never-opened one, so it ranks as usual too. A clear is no startup. The clear itself leaves the root
+idle. Background work still counts (R-N0Z5E).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_host_needs_only_one_probe_before_its_first_status,

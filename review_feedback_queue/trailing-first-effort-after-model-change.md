@@ -4,7 +4,8 @@ Reviewed commit: b2bb295ce6f91b8c348b1a6cff4de8fcc05a3beb
 
 ## TLDR
 
-A launch, Restart or clear can skip sending the chosen effort and show it as active when the agent only listed it first.
+A launch or Restart can skip sending the chosen effort and show it as active when the agent only listed it first. A
+`/clear` no longer does this, except one that a Farhelm from before checkpoint format 20 had already switched.
 
 ## Details
 
@@ -18,7 +19,7 @@ crates/farhelm-supervisor/src/direct_agent/acp.rs:3845-3862,6687-6707 only the r
 value filled explicitly. For an effort list with missing or null currentValue, 6651-6656 substitutes its first choice.
 At 2764-2769 the list clears the pending effort's unknown flag. Lines 3932-3951 only reinstate doubt on bare answers or
 refusal. Both carried_choice (6981) and launch_choice (7006,7040) then skip that first choice as current. Compare the
-same model reply with and without an explicit current effort in the launch and clear tests. Keep effort unknown unless
+same model reply with and without an explicit current effort in the launch and Restart tests. Keep effort unknown unless
 the raw answer actually states the matching active effort.
 
 Suggested bucket: other for silent setting mismatch with incomplete option reports.

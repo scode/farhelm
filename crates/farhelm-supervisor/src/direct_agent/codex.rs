@@ -1588,7 +1588,7 @@ impl DirectAgentDriver for CodexDriver {
 
     // The runtime gives a broken stdin five seconds to turn into a
     // normal exit. A lost setup message cannot be retried independently.
-    fn on_undelivered(&mut self, kind: OutboundKind, out: &mut Effects) {
+    fn on_undelivered(&mut self, kind: OutboundKind, _plan: &LaunchPlan, out: &mut Effects) {
         if kind == OutboundKind::Compact {
             self.finish_compact(CompactStatus::Failed, out);
         }

@@ -624,6 +624,11 @@ path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v19/"
 tag = "permanent"
 reason = "checkpoint format 19 goldens and their expected views (permanent surface, never regenerated)"
 
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v20/"
+tag = "permanent"
+reason = "checkpoint format 20 goldens and their expected views (permanent surface, never regenerated)"
+
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
@@ -694,10 +699,12 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   Claude queue or in the undelivered list. Preserve the adapter version, setup, session, mode evidence, queue, SDK input
   UUIDs, reply and tool identities across adoption. Check writes before replay (detail). Format 17 adds manual
   compaction (R-650Q4). Format 18 adds steers Codex accepted but hasn't added to the conversation, when the host took
-  each prompt, and whether an ACP prompt was sent into an open turn. Write format 19. It adds Claude adapter version 4
-  and the effort it last reported. Refuse these under earlier headers. Format 16 adds the ACP choice to load first, the
-  attempted load and bounded error on fallback, and the ID of an interrupted preferred load. Refuse these under earlier
-  headers even if false or null. Keep all previous readers.
+  each prompt, and whether an ACP prompt was sent into an open turn. Format 19 adds Claude adapter version 4 and the
+  effort it last reported. Refuse these under earlier headers. Write format 20. It keeps a running ACP clear apart from
+  the conversation it would replace. A clear saved after its switch by an earlier format finishes in the new
+  conversation (detail). Format 16 adds the ACP choice to load first, the attempted load and bounded error on fallback,
+  and the ID of an interrupted preferred load. Refuse these under earlier headers even if false or null. Keep all
+  previous readers.
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap. With a tag identifying this
@@ -735,21 +742,21 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   or a missing, empty or duplicate agent answer ID (a saved one is hidden, then cancelled once adoption has caught up),
   and lost-tool-state/gap-invalidated requests, and requests about a call that counts as ended by Farhelm, with a notice
   (an output gap retires pre-gap running calls and engages the persisted lost-tool-state guard until the agent answers
-  the then-open turn or `/clear` opens a fresh conversation; a stdout line dropped past 4 MiB, or a damaged protocol
-  message other than stdout's unfinished last line, counts as a gap unless it counts as a notification (never a
-  `session/request_permission` or `elicitation/create`, wherever its `id` is, nor a complete JSON object that the bytes
-  Farhelm kept show followed by non-whitespace bytes on the same line), and in a live conversation (one being opened,
-  resumed or set up, a ready session, or a running conversation clear, but not a `session/load` replay), a notification
-  dropped past 4 MiB or damaged, another broken JSON line or a tool message without a readable call ID clears kept
-  actions and engages the lost-tool-state guard alongside its warning; evicting a running call past 256 there also
-  engages it, keeping the remaining tracked calls' actions intact); a gap steps the count request IDs come from; a gap
-  in a ready session retires unanswered mode and setting changes with a warning, as does a stop that names them
-  (R-HCKBW), keeping any possible bypass warning without confirming the mode (older checkpoints, title mismatch,
-  post-gap read, and ignored `rawInput` and `_meta` in detail). Omit optional times before refusing an otherwise
-  admissible request for size. On Claude (Farhelm) require the session folder, origin, exact tool and whole input to fit
-  together. Allow only the exact live call once. Withdraw on abort, lost output or exit. Deny incomplete or oversized
-  requests and fail on ambiguous SDK request IDs (supported actions and receipts in detail). Report tool denials from
-  Claude's result and explain missing safety verdicts.
+  the then-open turn or a `/clear` switches to a conversation without such a loss of its own (detail); a stdout line
+  dropped past 4 MiB, or a damaged protocol message other than stdout's unfinished last line, counts as a gap unless it
+  counts as a notification (never a `session/request_permission` or `elicitation/create`, wherever its `id` is, nor a
+  complete JSON object that the bytes Farhelm kept show followed by non-whitespace bytes on the same line), and in a
+  live conversation (one being opened, resumed or set up, a ready session, or a running conversation clear, but not a
+  `session/load` replay), a notification dropped past 4 MiB or damaged, another broken JSON line or a tool message
+  without a readable call ID clears kept actions and engages the lost-tool-state guard alongside its warning; evicting a
+  running call past 256 there also engages it, keeping the remaining tracked calls' actions intact); a gap steps the
+  count request IDs come from; a gap in a ready session retires unanswered mode and setting changes with a warning, as
+  does a stop that names them (R-HCKBW), keeping any possible bypass warning without confirming the mode (older
+  checkpoints, title mismatch, post-gap read, and ignored `rawInput` and `_meta` in detail). Omit optional times before
+  refusing an otherwise admissible request for size. On Claude (Farhelm) require the session folder, origin, exact tool
+  and whole input to fit together. Allow only the exact live call once. Withdraw on abort, lost output or exit. Deny
+  incomplete or oversized requests and fail on ambiguous SDK request IDs (supported actions and receipts in detail).
+  Report tool denials from Claude's result and explain missing safety verdicts.
 
 **The protocol**
 
@@ -764,16 +771,16 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   return waiting prompts. Interrupt once on a mode conflict. Codex checks the gateway, provider, instructions and
   effective permissions before accepting a root. Resume only the verified target, holding the launch prompt behind any
   automatic goal turn. Model and effort picks apply to the next user turn. Save them only on confirmation (detail). On
-  ACP restore launch permissions on clear and apply mode, model and effort before the first turn and after `/clear` (a
-  model or effort the agent does not offer is a warning: R-ZE9PQ). Save the active pair on an accepted `/model` or
-  `/effort`. When plain Restart carries it, its exact IDs replace both launch selectors (an absent ID leaves that
-  setting to the agent), and a fallback at Restart or `/clear` updates it only when setup finishes normally. Warn when
-  any setting answer, the user's own included, reports another value or omits the requested choice, or, for the user's
-  own mode change, does not say which mode is active. A named start or Restart continues by resume or load or fails. A
-  Restart with no conversation content to carry tries load first when available, unless retrying by resume after an
-  interruption (replay, fallback and warnings in detail). Uncontinuable runs capture nothing new and withdraw Restart of
-  that launch. Unusable or >128 B opening IDs, a resume or load answered with another conversation, and a protocol
-  version other than 1 fail (superseded changes and answer order in detail).
+  ACP restore launch permissions on clear and apply mode, model and effort before the first turn and, on `/clear`,
+  before switching to the new conversation (a model or effort the agent does not offer is a warning: R-ZE9PQ). Save the
+  active pair on an accepted `/model` or `/effort`. When plain Restart carries it, its exact IDs replace both launch
+  selectors (an absent ID leaves that setting to the agent), and a fallback at Restart or `/clear` updates it only when
+  setup finishes normally. Warn when any setting answer, the user's own included, reports another value or omits the
+  requested choice, or, for the user's own mode change, does not say which mode is active. A named start or Restart
+  continues by resume or load or fails. A Restart with no conversation content to carry tries load first when available,
+  unless retrying by resume after an interruption (replay, fallback and warnings in detail). Uncontinuable runs capture
+  nothing new and withdraw Restart of that launch. Unusable or >128 B opening IDs, a resume or load answered with
+  another conversation, and a protocol version other than 1 fail (superseded changes and answer order in detail).
 - R-BED4Q: On a confirmed idle Codex root with live support and no active or unknown goal, use thread/compact/start
   once. An empty reply acknowledges the request. Only the matching compaction item and successful turn can establish
   completion. Withhold estimates on ambiguous evidence (R-GB1W8).
@@ -798,28 +805,32 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   credential. On any ACP connection, a request of any kind under the ID of a form or permission request that still waits
   ends the session's protocol with nothing more sent. Logs and warnings never repeat a form or an answer (reply table
   and withdrawals in detail).
-- R-3CZP5: Switching to an unrestricted mode latches YOLO for the run (kept across `/clear`); a Guarded launch that
-  cannot be guarded, or a Guarded clear that loses output after its new conversation opened and before its setup
-  finished, fails before the first turn or cleared conversation's first (detail). Codex also fails if it loses the
-  agreed permissions during a session (including live changes under R-072SE), withholding prompts and grants and
-  interrupting the active root turn. A refused candidate leaves the existing root in place. Preserve run-long warnings
-  across adoption even after a later restriction. On Claude verify model support and require an accepted switch to auto
-  at Guarded launch, resume and after reset. Check the new root's model and initial auto report after reset. Hold
-  prompts and approvals until verified. Failure or timeout ends the exchange.
+- R-3CZP5: Switching to an unrestricted mode latches YOLO for the run (kept across `/clear`, except that an ACP
+  candidate dropped before the switch latches nothing); a Guarded launch that cannot be guarded fails before the first
+  turn. On ACP a Guarded `/clear` switches only to a conversation confirmed in an asking mode and otherwise keeps the
+  old one, except that a clear an earlier supervisor had already switched fails the run (detail). Codex also fails if it
+  loses the agreed permissions during a session (including live changes under R-072SE), withholding prompts and grants
+  and interrupting the active root turn. A refused candidate leaves the existing root in place. Preserve run-long
+  warnings across adoption even after a later restriction. On Claude verify model support and require an accepted switch
+  to auto at Guarded launch, resume and after reset. Check the new root's model and initial auto report after reset.
+  Hold prompts and approvals until verified. Failure or timeout ends the exchange.
 - R-BWGME: Refuse a clear during an unresolved permission switch or manual compaction. When clearing changes
   permissions, require the disclosed launch setting. Keep the old conversation on refusal. Verify required launch setup
   before releasing fresh work, failing visibly on uncertainty. `/clear` opens a fresh conversation (resetting the
   transcript and detaching viewers to attach again) only on a ready run with an idle root and no held prompt, never
   resending the initial prompt. A refusal gives the reason and changes nothing. Background work can continue across the
-  switch, with a warning. Until the agent names the new conversation, refuse a viewer's prompt by ID. The app holds
-  messages typed then and gives them back if no new conversation opens (R-A70GF). The switch is published only once a
-  reconnect can recover it even if the host's journal lost the agent's answer. After that, prompts and Restart never
-  revert to the prior conversation, except an ACP Restart that chose its conversation before the switch (R-BPTZ2). Keep
-  the prompt record and clear the old conversation's undelivered list (R-ACCKR). The fresh snapshot also reports each
-  input lost during recovery (R-650Q4) (in-flight prompts and permission requests in detail). Claude keeps the Query.
-  Withdraw capture before sending Clear and honor even unexpected or late resets. Suspend sending and Restart on
-  timeout. Return waiting prompts for recall on timeout or reset. Retire old decisions on reset and require fresh
-  confirmation for Restart (R-S249S). Withdraw Restart if a ready Claude Query loses output, even on resume.
+  switch, with a warning. On ACP prepare the new conversation beside the old one and switch only once it is set up. Drop
+  it, and keep the old one, if opening or Guarded fails, if it grows too large (R-PS4ZX), or on lost output, a broken
+  stdin or a stop. A refused model or effort is only a warning (this and clears an earlier supervisor had already
+  switched in detail). Until the run switches, refuse a viewer's prompt by ID. The app holds messages typed then and
+  gives them back if no new conversation opens (R-A70GF). The switch is published only once a reconnect can recover it
+  even if the host's journal lost the agent's answer. After that, prompts and Restart never revert to the prior
+  conversation, except an ACP Restart that chose its conversation before the switch (R-BPTZ2). Keep the prompt record
+  and clear the old conversation's undelivered list (R-ACCKR). The fresh snapshot also reports each input lost during
+  recovery (R-650Q4) (in-flight prompts and permission requests in detail). Claude keeps the Query. Withdraw capture
+  before sending Clear and honor even unexpected or late resets. Suspend sending and Restart on timeout. Return waiting
+  prompts for recall on timeout or reset. Retire old decisions on reset and require fresh confirmation for Restart
+  (R-S249S). Withdraw Restart if a ready Claude Query loses output, even on resume.
 
 **Viewers and other agents**
 
@@ -968,9 +979,9 @@ interrupts and the interrupt on a Claude mode conflict (R-A6JEC, R-3CZP5, R-650Q
 
 A conversation clear (R-BWGME) is no startup. The clear itself leaves the root idle. Background work still counts. The
 agent's stderr meanwhile is not shown as checkout notices (R-8SQ2T). An ACP clear whose new conversation cannot be
-guarded fails the run (R-3CZP5): the session is Error, as for a failed start, but its session had opened, so the agent
-ending or a Stop afterwards does not read it as one that never opened. An agent that ends while a clear runs is an
-ordinary exit.
+guarded leaves the run as it was (R-BWGME). Only one that an earlier supervisor saved after its switch fails the run
+(R-AE47K): the session is Error, as for a failed start, but its session had opened, so the agent ending or a Stop
+afterwards does not read it as one that never opened. An agent that ends while a clear runs is an ordinary exit.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::unconfirmed_stop_rechecks_direct_compaction,
@@ -1085,12 +1096,32 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-This build writes format 19. It admits Claude adapter version 4 and the effort that adapter last reported (R-A6JEC).
-Refuse that version under earlier headers, and a saved effort from an older adapter. Format 18 keeps each steer that
-Codex accepted but hasn't added to the conversation, with its text, files, recordings, client ID and target turn, when
-the host took each prompt in the record, and whether each unread ACP prompt was sent into an open turn. Refuse these
-fields under earlier headers. Read and ignore the pickup deadline that formats 15 through 17 saved for Claude. A prompt
-from an older checkpoint has no time unless its turn has one. A steer an older supervisor recorded as read stays read.
+This build writes format 20. It keeps a running ACP clear apart from the conversation it would replace (R-BWGME): the
+clear's ID, and once the agent named it, the candidate's ID, settings, the newest update beside them, remaining steps,
+commands, warnings, in a Guarded run the last confirmed mode, whether it is in doubt and whether the repeated request is
+out (R-3CZP5), reports of unrestricted modes and the cause of any loss that could concern it (R-2G0T3). Read the
+candidate's settings, commands and kept update as tolerantly as the run's own (R-FTVTY). If its settings or kept update
+can't be read, drop the clear once the journal is replayed. Never treat such a candidate as confirmed. Refuse the field
+under an older header, even null, and in other drivers. Refuse the loss cause for tool activity during a clear's setup
+under an older header too. Adopt an older checkpoint whose clear still waits for `session/new` as such a clear. Under
+format 20 an ACP run in `Clearing` without the field is a clear saved after its switch (next paragraph), so refuse it
+with `session/new` outstanding.
+
+**A clear saved after its switch.** Before format 20 an ACP run left the old conversation as soon as the agent named the
+new one, so such a clear cannot return. Its remaining setup runs in the new conversation, against the settings the run
+last had reported. In a Guarded run the run fails and sends no held prompt if Guarded cannot be confirmed as at launch
+(R-3CZP5), or if lost output or a broken stdin interrupts the setup. A stop does nothing, and the user is told to use
+Restart if the setup doesn't finish, or Stop where Restart isn't offered (R-3XDE5), after taking back any waiting
+message. In any other run lost output, a broken stdin or a stop ends the setup in the new conversation, with a warning
+that the model or effort may not be the old ones. Lost output ends it whether or not the agent had been handed the step
+it waited for. Any loss during this setup keeps the lost-tool-state guard on until the agent answers a turn there.
+
+Format 19 admits Claude adapter version 4 and the effort that adapter last reported (R-A6JEC). Refuse that version under
+earlier headers, and a saved effort from an older adapter. Format 18 keeps each steer that Codex accepted but hasn't
+added to the conversation, with its text, files, recordings, client ID and target turn, when the host took each prompt
+in the record, and whether each unread ACP prompt was sent into an open turn. Refuse these fields under earlier headers.
+Read and ignore the pickup deadline that formats 15 through 17 saved for Claude. A prompt from an older checkpoint has
+no time unless its turn has one. A steer an older supervisor recorded as read stays read.
 
 Only formats 17 and later admit manual compaction state, a compaction write and estimate sources. Reject a compaction
 write under earlier headers. Never restore an operation or estimate from a format or driver that cannot support it.
@@ -1335,21 +1366,31 @@ test:checkpoint/tests.rs::format_fifteen_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_sixteen_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_seventeen_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_eighteen_blobs_match_the_golden_fixtures,
-test:checkpoint/tests.rs::format_19_writes_and_adopts_its_goldens,
+test:checkpoint/tests.rs::format_nineteen_blobs_match_the_golden_fixtures,
+test:checkpoint/tests.rs::format_20_writes_and_adopts_its_goldens,
+test:checkpoint/tests.rs::older_clears_finish_on_their_own_side_of_the_switch,
+test:checkpoint/tests.rs::interrupted_legacy_setup_stays_in_the_new_conversation,
+test:checkpoint/tests.rs::clear_state_requires_format_twenty_and_acp,
+test:checkpoint/tests.rs::a_clear_must_match_its_outstanding_request,
+test:checkpoint/tests.rs::a_candidates_stream_fields_survive_an_upgrade,
+test:checkpoint/tests.rs::unreadable_settings_never_confirm_a_clear,
 test:checkpoint/tests.rs::compact_intents_require_format_seventeen_and_a_supporting_driver,
 test:checkpoint/tests.rs::restart_history_fields_require_format_16,
 test:runtime/tests.rs::format_sixteen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_seventeen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_eighteen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_nineteen_acp_golden_checkpoints_are_adopted,
+test:runtime/tests.rs::format_twenty_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_sixteen_claude_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_seventeen_claude_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_eighteen_claude_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_nineteen_claude_golden_checkpoints_are_adopted,
+test:runtime/tests.rs::format_twenty_claude_golden_checkpoints_are_adopted,
 test:runtime/tests/codex.rs::format_sixteen_codex_golden_checkpoints_are_adopted,
 test:runtime/tests/codex.rs::format_seventeen_codex_golden_checkpoints_are_adopted,
 test:runtime/tests/codex.rs::format_eighteen_codex_golden_checkpoints_are_adopted,
 test:runtime/tests/codex.rs::format_nineteen_codex_golden_checkpoints_are_adopted,
+test:runtime/tests/codex.rs::format_twenty_codex_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_fifteen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_fifteen_claude_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_fifteen_claude_active_turn_is_adopted,
@@ -1467,13 +1508,15 @@ ahead of the state the agent's protocol needs. A single event is cut to fit its 
 permission request is shown and held whole (R-2G0T3), and only the transcript's record of it is cut. A waiting question
 is held whole too, beside the permission requests, and its bounds (R-7KWMV) keep all of them together small. Its
 resolved event, the whole form with the answers, fits one event's bound by those bounds and is never cut. The saved
-questions, the agent's own property names and option values included, take at most 128 KiB together. Apart from optional
-context, the session's meta and plan are kept whole by the driver, which resolves a launch's or a clear's settings
-against the whole lists (R-A6JEC), but an update viewers are sent live gives way in the order a snapshot's state does
-(R-ZE9PQ), since one past the stream's bound would end every viewer's attachment. Neither is kept in the transcript:
-every snapshot carries the current meta and plan beside it, so a kept update would only take room, and a run of large
-ones could push a conversation clear's warnings (R-650Q4) out of every snapshot. A restore drops one an earlier build
-kept there.
+questions, the agent's own property names and option values included, take at most 128 KiB together. Hold what is saved
+of an ACP `/clear` candidate's settings, the newest update beside them, its commands and its warnings (R-BWGME) to 2 MiB
+encoded together, and drop the clear past that. It comes on top of the run's own, which are kept whole. Apart from
+optional context, the session's meta and plan are kept whole by the driver, which resolves a launch's or a clear's
+settings against the whole lists (R-A6JEC), but an update viewers are sent live gives way in the order a snapshot's
+state does (R-ZE9PQ), since one past the stream's bound would end every viewer's attachment. Neither is kept in the
+transcript: every snapshot carries the current meta and plan beside it, so a kept update would only take room, and a run
+of large ones could push a conversation clear's warnings (R-650Q4) out of every snapshot. A restore drops one an earlier
+build kept there.
 
 Split oversized reply and thought appends into events with increasing revisions of the same item. Cut a replacement to
 one marked excerpt instead. Merge adjacent appends only within one item and the event bound, keeping the first piece's
@@ -1593,6 +1636,7 @@ test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_huge_meta_or_pl
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_transcript_keeps_no_meta_or_plan_updates,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::huge_advertised_settings_after_a_clear_reach_viewers_and_keep_its_warnings,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_carries_a_model_the_live_cut_leaves_out,
+test:runtime/tests.rs::a_candidate_adds_at_most_two_mib_to_a_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::agent_output_waits_at_the_first_line_without_room_under_either_bound,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_step_that_lets_every_held_prompt_go_waits_for_room_for_all_of_them,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_while_output_is_deferred_comes_again_when_it_resumes,
@@ -1689,9 +1733,9 @@ or echo has reached the viewer.
 
 A conversation clear's request (R-BWGME) is one of these messages: it asks for a checkpoint at once, and lost (to a
 broken stdin, an agent that ended, or a replacement that never held it) it is a warning like a lost prompt's. A clear
-whose request, or setup step, is lost to a broken stdin, seen live or by an adoption, ends there (R-BWGME). Giving up on
-a pending change (R-HCKBW) asks for a checkpoint at once. A runtime rebuilt from an older one shows the change as
-pending again.
+whose request, or setup step, is lost to a broken stdin, seen live or by an adoption, ends there or is dropped, as
+R-BWGME says. Giving up on a pending change (R-HCKBW) asks for a checkpoint at once. A runtime rebuilt from an older one
+shows the change as pending again.
 
 A broken stdin while the session is still starting fails the start (R-N0Z5E): the start can never be relied on, since
 the host discards every later byte too (agent host R-2EFTN). It fails only once the agent has stayed alive five seconds
@@ -1712,7 +1756,7 @@ test:runtime/tests.rs::withdrawing_unsent_messages_preserves_the_handoff_and_the
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_runtime_never_releases_a_waiting_prompt,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_adoption_cannot_release_a_held_prompt,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_refused_handoff_never_becomes_an_uncertain_delivery,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_during_the_clear_handoff_keeps_the_clear,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_drops_a_clear_even_during_handoff,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::deferred_output_can_predate_a_live_acknowledgement,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_refusal_after_close_leaves_the_run_frozen,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::flush_settles_a_locally_refused_prompt,
@@ -1852,11 +1896,11 @@ R-AE47K): any subsequent permission request whose call is not currently tracked 
 `toolCallId`) is cancelled at once with a warning naming the loss cause, while a call freshly started after the gap by
 `tool_call` proceeds normally. The guard survives a mid-turn superseding prompt (`TurnEnd::Superseded`, R-S4ME6), a
 cancel that ends the turn here before the agent answers, and an idle-session gap. It clears only when the agent answers
-the prompt of the turn that is open here when the answer arrives, or when `/clear` opens a fresh conversation (R-BWGME).
-A late answer to a turn already ended here can show a read (R-ACCKR) but never clears the guard (R-S4ME6), so after such
-a cancel, a superseding prompt or a loss in an idle session, a later turn's answer clears it. A gap also makes the turn
-in progress uncertain: a cancel then ends it locally rather than waiting on an agent whose turn may have ended inside
-the gap. In a ready session, a gap also retires every mode or setting change the user asked for that the agent has not
+the prompt of the turn that is open here when the answer arrives, or when a `/clear` switches, as below (R-BWGME). A
+late answer to a turn already ended here can show a read (R-ACCKR) but never clears the guard (R-S4ME6), so after such a
+cancel, a superseding prompt or a loss in an idle session, a later turn's answer clears it. A gap also makes the turn in
+progress uncertain: a cancel then ends it locally rather than waiting on an agent whose turn may have ended inside the
+gap. In a ready session, a gap also retires every mode or setting change the user asked for that the agent has not
 answered, with a warning that whether the agent made it is unknown: its answer may have been inside the gap, and while
 one waits a conversation clear is refused (R-BWGME), so an answer that never comes would refuse every later `/clear`
 until Restart, or until the user stops waiting for it (R-HCKBW). Such a stop retires the changes it names the same way,
@@ -1880,10 +1924,12 @@ it may have carried a `tool_call` or `tool_call_update`, so dropping it clears k
 the lost-tool-state guard alongside its warning. A conversation is live from the request that opens or resumes it until
 the run ends or fails, through its setup and a running conversation clear (R-BWGME), except while a `session/load`
 replays it, since those messages are about the earlier run's calls. A loss before the first turn therefore lasts until
-the agent answers a turn or a `/clear` opens a new conversation. One before a clear's new conversation opens is
-forgotten when it opens, and stays on when the old conversation goes on; one during the new conversation's setup lasts
-until the agent answers a turn there. A whole message that is the first line after lost output is still read, whatever
-it is (an answer a conversation clear waits for, R-BWGME, included), so it is not lost with the partial line before it.
+the agent answers a turn or a `/clear` switches. A loss while a clear runs stays on in the old conversation if the clear
+is dropped. If the run switches, a loss from before the agent named the new conversation is forgotten, and a later one
+lasts until the agent answers a turn there. A tool message during an ACP clear's setup that names the candidate or no
+conversation counts as such a later loss. Lost output always drops a clear that has not switched (R-BWGME). A whole
+message that is the first line after lost output is still read, whatever it is, so it is not lost with the partial line
+before it.
 
 The driver tracks at most 256 tool calls, and when another needs a place it evicts the oldest ended one, or the oldest
 running one when all of them run. In a live conversation, evicting a running call engages the lost-tool-state guard too,
@@ -1970,19 +2016,19 @@ null), more than 512 paths or parts, more than 64 options, an option whose wordi
 missing, empty or whitespace-only label, or with a missing, empty or duplicate agent answer ID, more than the bounds
 above, a running call whose action was not kept (told apart from one with an earlier report Farhelm could not read or
 show), a call that counts as ended by Farhelm, or an unestablished call while the lost-tool-state guard is active
-(naming whether an output gap, a message that Farhelm had to ignore, or an evicted running call caused the loss). A
-title, paths or content given in a form Farhelm cannot read never counts as left out, though a null does: in a request
-it cancels the request, and in a `tool_call` or `tool_call_update` it leaves the call with no kept action. A request
-restored without its action (one adopted from a format 1 or 2 checkpoint, which kept its title alone, or from a format 3
-to 8 one, whose details are dropped because an older build may have misread, shortened or lost them, R-AE47K) is listed
-with that title and its refusing options alone, and an answer that approves is refused; with no refusing option, all are
-listed and choosing any of them answers the request cancelled, with a warning, so the ask bar never waits on an answer
-that can only fail. The adoption that restores such a request from the older checkpoint adds a warning saying why it can
-only be refused, or why any answer cancels it, once: a later adoption of the state it leaves says nothing again. A
-restored request from any format whose options fail the choice check is not offered even for refusal. The rest of the
-conversation stays open. Viewers are not shown the request, and it does not make the session read Waiting (R-N0Z5E).
-Once the adoption has caught up and there is room for the step (R-PS4ZX), it is answered cancelled with a warning,
-unless the agent has ended, and prompts that only it held back then go (R-S4ME6).
+(naming whether an output gap, a message that Farhelm had to ignore, an evicted running call, or tool activity during an
+ACP clear's setup caused the loss). A title, paths or content given in a form Farhelm cannot read never counts as left
+out, though a null does: in a request it cancels the request, and in a `tool_call` or `tool_call_update` it leaves the
+call with no kept action. A request restored without its action (one adopted from a format 1 or 2 checkpoint, which kept
+its title alone, or from a format 3 to 8 one, whose details are dropped because an older build may have misread,
+shortened or lost them, R-AE47K) is listed with that title and its refusing options alone, and an answer that approves
+is refused; with no refusing option, all are listed and choosing any of them answers the request cancelled, with a
+warning, so the ask bar never waits on an answer that can only fail. The adoption that restores such a request from the
+older checkpoint adds a warning saying why it can only be refused, or why any answer cancels it, once: a later adoption
+of the state it leaves says nothing again. A restored request from any format whose options fail the choice check is not
+offered even for refusal. The rest of the conversation stays open. Viewers are not shown the request, and it does not
+make the session read Waiting (R-N0Z5E). Once the adoption has caught up and there is room for the step (R-PS4ZX), it is
+answered cancelled with a warning, unless the agent has ended, and prompts that only it held back then go (R-S4ME6).
 
 enforced_by: test:codex/tests.rs::recovery_reads_every_accepted_steer_history_shows,
 test:codex/tests.rs::a_turn_that_ends_during_recovery_waits_for_history,
@@ -2049,7 +2095,7 @@ test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_sessi
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_whole_message_right_after_a_gap_is_kept,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_overlong_reply_during_startup_fails_the_start,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_overlong_answer_to_a_clear_ends_the_clear,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_overlong_answer_to_a_clears_setup_ends_the_wait,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_overlong_setup_answer_drops_the_candidate,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_overlong_update_during_a_load_only_warns,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_overlong_update_mid_turn_keeps_the_waiting_question,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_piece_crossing_the_bound_waits_for_room,
@@ -2090,7 +2136,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_agents_answer_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_lost_output_guard_outlives_a_turn_ended_here,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_idle_gaps_guard_lasts_until_the_next_answer_or_a_clear,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_gap_that_ends_a_clear_leaves_the_old_conversation_guarded,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_gap_before_a_clear_is_sent_guards_only_the_old_conversation,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_gap_before_a_clear_is_sent_retires_calls_and_drops_the_clear,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_lost_output_guard_survives_a_restore,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::each_kind_of_loss_is_named_in_the_warning,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::after_a_dropped_notification_a_call_needs_its_whole_action_again,
@@ -2102,7 +2148,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_guard_after_a_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_replay_with_more_running_calls_than_are_kept_guards_nothing,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_unreadable_message_engages_the_lost_tool_guard,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_unreadable_message_leaves_everything_else_alone,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_loss_while_a_clear_runs_guards_only_the_old_conversation,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_loss_during_a_dropped_clear_still_guards_the_old_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_loss_while_a_conversation_opens_or_is_set_up_guards_its_first_turn,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_loss_outside_any_conversation_guards_nothing,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_damaged_request_or_answer_leaves_a_turn_one_interrupt_can_end,
@@ -2112,7 +2158,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_damaged_answer_d
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_damaged_request_with_its_id_last_or_trailing_data_fails_setup,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_overlong_request_with_its_id_last_still_makes_the_turn_uncertain,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::only_a_brace_line_that_opens_like_a_message_is_a_damaged_one,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_damaged_answer_to_a_clear_ends_the_clear_only_once_it_was_sent,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_damaged_answer_drops_even_an_unsent_clear,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unfinished_last_line_is_no_damaged_message,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_tool_message_without_an_id_shows_one_notice,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_with_an_unreadable_call_id_is_cancelled,
@@ -2360,28 +2406,30 @@ session list offers Restart on the kept capture, though a Restart is refused whi
 
 A conversation clear (R-BWGME) opens a new conversation within the run. Guarded goes first, as at launch; then the model
 and effort the cleared conversation had, which may be the user's later picks rather than the launch's, are set where the
-new conversation does not already have them, each judged against the configuration the agent reports when its turn
-comes, so an effort whose options the model's change replaced is set on the new ones; a value is sent although it looks
-current only while the agent has not yet reported the new conversation's options, or, for an effort behind a model just
-sent, until the model's own answer reports them. A carried value is the choice ID the old conversation reported. For
-each setting missing from that conversation's current menu, carry its saved ID if any. Match by ID alone, never by a
-choice's label as a launch's selector may be. A launch's own effort waits the same way behind a model it changes: it is
-judged when its turn comes, against the configuration the model's answer reports. A launch's own selectors match by
-choice ID first, then by label ignoring ASCII case. Effort is sent although it looks current until that answer reports
-the options, whatever the agent reports before it; a model or effort not offered when its turn comes is a warning,
-leaving the agent's own. An answer to any setting change (a launch's or a clear's setup step, or the user's own) that
-reports the option at another value, or omits the option or the value, is a warning saying what the agent reports, and
-the session keeps what it reported. A bare success to the user's own permission mode change made with
+new conversation does not already have them, each judged when its turn comes against the settings in the newest of the
+new conversation's replies that lists any, never against an update, so an effort whose options the model's change
+replaced is set on the new ones; a value is sent although it looks current only while no reply has listed the new
+conversation's options, or, for an effort behind a model just sent, until the model's own answer reports them. Until one
+has, the old conversation's choices serve only to try the switch. Never show or save their current values as the new
+conversation's. A clear saved after its switch follows R-AE47K. A carried value is the choice ID the old conversation
+reported. For each setting missing from that conversation's current menu, carry its saved ID if any. Match by ID alone,
+never by a choice's label as a launch's selector may be. A launch's own effort waits the same way behind a model it
+changes: it is judged when its turn comes, against the configuration the model's answer reports. A launch's own
+selectors match by choice ID first, then by label ignoring ASCII case. Effort is sent although it looks current until
+that answer reports the options, whatever the agent reports before it; a model or effort not offered when its turn comes
+is a warning, leaving the agent's own. An answer to any setting change (a launch's or a clear's setup step, or the
+user's own) that reports the option at another value, or omits the option or the value, is a warning saying what the
+agent reports, and the session keeps what it reported. A bare success to the user's own permission mode change made with
 `session/set_config_option` is a warning too, saying that the agent did not confirm the mode. R-3CZP5 says when such a
 switch leaves a possible-bypass warning, and that a `session/set_mode` request saved by an earlier supervisor is
 confirmed by any success. For settings other than the permission mode, an answer that lists the option without a current
-value but still offers the requested value counts as accepting it. Guarded needs explicit confirmation (R-3CZP5). A
-permission mode change never saves the model and effort or triggers a fallback for that pair, whatever category the
-agent gives it. A change superseded by a later pending change of the same option is not judged. Answers are assumed to
-come in request order (accepted gap): one answered after a later change can warn about the later value. The launch's
-other modes are not set again: the new conversation starts in the agent's own. The runtime reports the new conversation
-for capture by the rule above, so Restart continues it, and a run whose agent can continue no conversation still
-captures nothing.
+value but still offers the requested value counts as accepting it. Guarded needs explicit confirmation (R-3CZP5). Except
+for the repeated Guarded mode request below, a permission mode change never saves the model and effort or triggers a
+fallback for that pair, whatever category the agent gives it. A change superseded by a later pending change of the same
+option is not judged. Answers are assumed to come in request order (accepted gap): one answered after a later change can
+warn about the later value. The launch's other modes are not set again: the new conversation starts in the agent's own.
+The runtime reports the new conversation for capture by the rule above, so Restart continues it, and a run whose agent
+can continue no conversation still captures nothing.
 
 While a form waits for the user (R-FW5K0), a mode or setting change is refused and saves nothing (R-HCKBW).
 
@@ -2396,8 +2444,11 @@ When plain Restart carries a saved pair, it replaces both launch selectors. An a
 agent. After Guarded, match the model and then the deferred effort by exact choice ID alone, as on `/clear`. If either
 choice is unavailable, the agent rejects it or the RPC fails, warn in the transcript and leave the agent's setting in
 place. On such a fallback at Restart or `/clear`, update an existing pair to what the agent kept once setup finishes
-normally, even if neither option remains. A failed Guarded setup or setup cut short by lost output, broken stdin or a
-stop that gave up the clear (R-HCKBW) never makes that update. Report a new pair for storage only from a caught-up
+normally, even if neither option remains. On an ACP `/clear` set up before its switch, that pair holds only what the new
+conversation's replies said. A reply to a repeated mode request (R-3CZP5) that shows another model or effort than an
+earlier reply confirmed is such a fallback, with the same warning. A value none of them gave is absent, and a later
+update never changes the pair. A failed Guarded setup, a setup cut short by lost output, broken stdin or a stop
+(R-HCKBW), or a dropped clear (R-BWGME) never makes that update. Report a new pair for storage only from a caught-up
 runtime in `Phase::Ready`, with no cleared conversation awaiting its checkpoint. The last settled pair remains available
 during a clear, after its failure, after the run's host is gone or refused for good, and in a runtime reopened on the
 same host until it adopts that host (R-K32D7).
@@ -2484,6 +2535,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_convers
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_conversation_past_the_bound_refuses_a_cancel_and_takes_a_permission_answer,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restored_conversation_past_the_id_bound_names_its_held_prompts_in_the_transcript,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had,
+test:acp/tests/clear.rs::a_healthy_clear_always_switches_after_the_last_reply,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_carried_effort_is_chosen_after_the_model_it_depends_on,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clears_effort_is_sent_after_a_model_answer_that_lists_nothing,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::bare_user_mode_replies_do_not_guess_other_switches,
@@ -2641,13 +2693,14 @@ checkpoint starts that record over, so a name can repeat.
 
 **ACP.**
 
-Ignore `session_info_update` without checking its fields. Take `usage_update` only from a ready conversation's
-`session/update` with its exact `sessionId`, outside load replay. Replace the last reading only for a changed pair of
-unsigned 64-bit token counts with `size > 0` and `used <= size`, including decreases to zero. Both updates stay quiet,
-even for missing or invalid counts. Publishing metadata adds no activity of its own (R-R1Z4Y). Keep the reading across
-turns, ordinary settings refreshes and unsuccessful clears. Forget it on a new run, a conversation switch, a change of
-active model ID, a model change the user gave up on (R-HCKBW) or lost output. Recovery uses only that run's recovered
-metadata and ordered journal tail. A notice already in a transcript stays.
+Ignore `session_info_update` without checking its fields. Take `usage_update` only from a `session/update` with the
+exact `sessionId` of a ready conversation, the old one included until an ACP `/clear` switches, outside load replay.
+Replace the last reading only for a changed pair of unsigned 64-bit token counts with `size > 0` and `used <= size`,
+including decreases to zero. Both updates stay quiet, even for missing or invalid counts. Publishing metadata adds no
+activity of its own (R-R1Z4Y). Keep the reading across turns, ordinary settings refreshes and unsuccessful clears.
+Forget it on a new run, a conversation switch, a change of active model ID, a model change the user gave up on (R-HCKBW)
+or lost output. Recovery uses only that run's recovered metadata and ordered journal tail. A notice already in a
+transcript stays.
 
 Output on the protocol stream that is not a protocol message is noticed a few times, quoted except where R-FW5K0 forbids
 it, and otherwise skipped, except that a damaged protocol message is handled as an overlong line is, as lost output that
@@ -2666,7 +2719,9 @@ notice in its place, every time, so nothing is missing without a mark. Name an i
 Otherwise just say content. Non-text user messages the agent sends back share one neutral dim notice per run, during
 replay or outside it. Other unhandled updates share one plain dim notice per run. Log each distinct kind once as a short
 sanitized ASCII identifier until the record of 64 kinds fills. After that, log a new kind only if it needs its own first
-notice.
+notice. The text, thoughts, plan, tool messages and unknown updates of an ACP `/clear` candidate leave no notice and
+stay out of this record. Log each distinct kind of them, other than tool messages, once per clear, as the same
+identifier and within the same limit (R-BWGME).
 
 `elicitation/create` is one more unhandled request on a connection that was not offered forms, and R-FW5K0's on one that
 was. `$/cancel_request` is handled on every connection, without a notice or a reply of its own: it takes back the
@@ -2912,9 +2967,9 @@ empty result.
 The opening reply (`session/new`, `session/resume` or `session/load`) establishes the starting mode. A
 `config_option_update` during opening can be replayed history, so it neither establishes Guarded nor latches YOLO.
 Subsequent configuration updates and `session/set_config_option` replies carrying `configOptions` replace the mode list,
-even when the change was to another setting. A list without the mode option leaves no modes. If a `/clear` opening omits
-`configOptions` altogether, keep the previous choices to try a switch. Never carry over the previous conversation's
-current mode.
+even when the change was to another setting. For a `/clear` candidate only replies do until the switch (below). A list
+without the mode option leaves no modes. If a `/clear` opening omits `configOptions` altogether, keep the previous
+choices to try a switch. Never carry over the previous conversation's current mode.
 
 As a maintainer-confirmed exception to R-K9N6P, count a listed mode as unrestricted if its ID or name contains `yolo`,
 `bypass`, `skip` or `dangerous`, ignoring ASCII case. This rules it out for Guarded even if its ID otherwise qualifies.
@@ -2947,31 +3002,39 @@ leaves the current mode unknown for Guarded, even if the first choice or the req
 At launch and on `/clear`, a successful `session/set_config_option` reply to Guarded's switch must itself report a
 listed asking mode as `currentValue` in its returned `configOptions`. Even if the agent opened in an asking mode, a bare
 `{}`, a missing mode option or an unconfirmed asking mode fails setup. After an RPC error, setup can continue only if
-the agent is already in a listed asking mode. If output is lost from a Guarded clear after the new conversation opened,
-the run fails unconditionally (R-BWGME), even if an asking mode was reported before the loss or the setup step it waited
-for had not reached the agent.
+the agent is already in a listed asking mode, which on a `/clear` only a reply can show. Output lost before a `/clear`
+has switched drops its candidate (R-BWGME), even if an asking mode was confirmed before the loss or the setup step it
+waited for had not reached the agent.
 
-If Guarded cannot be established, the run fails before its first turn (R-N0Z5E). The error names the agent's mode when
-known and says that a YOLO launch runs it in that mode. The launch sends neither the initial prompt (R-JE2Q9) nor the
-model and effort. Refuse every later prompt, permission answer, question response and mode or setting change, and answer
-the agent's permission requests and forms cancelled, so nothing the user does reaches the agent. A Restart of a Guarded
-session is held to the same rule. The agent's process stays idle with its host and transcript until Stop, Restart,
-Replace or Delete ends it, as after any failed start.
+If Guarded cannot be established at launch, the run fails before its first turn (R-N0Z5E). The error names the agent's
+mode when known and says that a YOLO launch runs it in that mode. The launch sends neither the initial prompt (R-JE2Q9)
+nor the model and effort. Refuse every later prompt, permission answer, question response and mode or setting change,
+and answer the agent's permission requests and forms cancelled, so nothing the user does reaches the agent. A Restart of
+a Guarded session is held to the same rule. The agent's process stays idle with its host and transcript until Stop,
+Restart, Replace or Delete ends it, as after any failed start.
 
 Once in an asking mode, losing it during Guarded launch setup fails the run even if the agent switches back before
 answering. This applies while Guarded's own switch, the model or the effort is outstanding. A launch resumed from a
 checkpoint with setup outstanding and no asking mode recorded fails too. A switch seen during launch setup latches only
 once the run is ready. A failed start keeps no latch.
 
-A conversation clear (R-BWGME) of a Guarded launch applies the asking mode to the new conversation before anything else
-is sent to it. When that fails the same way, the run fails the same way: nothing more reaches the agent, and the error
-names the mode the new conversation runs in. So does a Guarded clear whose new conversation the agent reports switched
-to a mode that does not ask while its model or effort were being set: no prompt held for it is sent. A Guarded clear
-that loses output during its setup after opening (whether during Guarded's switch or while carried model or effort are
-being set, on the terms above) also fails the run with no held prompt sent, with an error stating that output was lost
-while Guarded setup was unconfirmed. A setup step already queued for the agent may still reach it, and its answer
-changes nothing. The latch is the run's: a clear neither sets nor clears it, and a report that repeats the mode already
-recorded is no switch and latches nothing.
+A conversation clear (R-BWGME) of a Guarded launch applies the asking mode to the candidate before anything else is sent
+to it. The candidate may open in another mode. The run switches to it only if the newest of its replies that lists
+settings shows a listed asking mode as current. Drop the candidate if that cannot be confirmed. Once such a reply
+confirmed an asking mode, a later reply to another setting, or a `config_option_update` for the candidate or for no
+named conversation, may show a mode that does not count as asking or no usable current mode. That alone drops nothing:
+set the last confirmed mode again after the other settings, and switch only if the reply to that lists an asking mode as
+current. An update never confirms a candidate. No prompt reaches a dropped candidate, and the run goes on in the old
+conversation with that conversation's own mode. A setup step already queued for the agent may still reach it, and its
+answer changes nothing.
+
+The latch and the warnings are the run's, and a clear never removes one. A report that repeats the mode already recorded
+is no switch and latches nothing. Keep what a candidate reports about unrestricted modes with the candidate, in a
+Guarded run or not. At the switch it counts for the run as if the new conversation had just opened and then reported it.
+Nothing a dropped candidate reported latches YOLO or leaves an observed or possible-bypass warning, since it never took
+a prompt.
+
+A clear that an earlier supervisor saved after its switch has no old conversation to keep (R-AE47K).
 
 enforced_by: test:claude/mod.rs::guarded_reset_waits_for_a_fresh_mode_receipt,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_working_chat_reconnected_on_refusal_keeps_a_local_yolo_latch,
@@ -2994,18 +3057,19 @@ test:codex/tests.rs::a_rejected_start_retires_the_late_interrupt,
 test:codex/tests.rs::widening_interrupts_only_the_running_root_and_latches_the_warning,
 test:runtime/tests.rs::widening_permissions_loses_the_session_and_interrupts_the_active_turn,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::giving_up_on_a_switch_that_does_not_ask_counts_it_as_made,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_guarded_clear_being_set_up_cannot_be_given_up,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_that_cannot_be_guarded_fails_the_run,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_stop_names_the_same_clear_throughout_setup,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/clear.rs::a_dropped_clear_keeps_the_old_conversation,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_refused_guarded_clear_keeps_the_old_conversation_and_allows_a_retry,
+test:acp/tests/clear.rs::a_healthy_clear_always_switches_after_the_last_reply,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::guarded_requires_an_explicit_asking_mode_in_the_switch_reply,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::both_mode_inputs_latch_on_unrestricted_switches,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::guarded_reads_the_mode_beyond_the_config_menu_bound,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_keeps_the_runs_yolo_latch,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_repeated_report_of_the_mode_a_conversation_opened_in_latches_nothing,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_that_turns_unrestricted_during_setup_fails_the_run,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_cut_short_by_lost_output_fails_whatever_mode_was_reported,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_adopted_guarded_clear_fails_on_a_gap_before_its_setup_is_written,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/clear.rs::only_a_switch_publishes_the_candidates_unrestricted_modes,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_during_adopted_setup_releases_one_prompt_to_the_old_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_refuses_an_asking_mode_id_named_as_a_bypass,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_clear_cannot_forget_a_saved_loss_of_guarded,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::interrupted_legacy_setup_stays_in_the_new_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/antigravity.rs::guarded_is_the_auto_mode_and_bypass_modes_latch_yolo,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::switching_to_an_unrestricted_mode_latches_yolo,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_supervisor_restart_can_only_clear_the_yolo_latch,
@@ -3030,14 +3094,14 @@ a prompt from the queue. A successful fresh transcript carries no old conversati
 The input is refused, naming what is in the way and how to get past it, while a turn runs, prompts wait, a permission
 request or a blocking form (R-FW5K0) is pending, a mode or setting change is unanswered, another clear is under way, or
 the session is not ready. What waits for the user goes on waiting. Taking the waiting prompts back and then stopping
-gets past all of them on a ready run (R-HCKBW), except a Guarded clear whose new conversation is being set up, a turn of
-a run whose conversation ID is too long to send (R-A6JEC), an agent that does not read or honor the stop, and a Codex
-switch check after a turn (R-A6JEC). For that check ask the user to try again shortly without suggesting Escape. A clear
-that restores permissions is refused for the same reasons, and also when the agent's list of modes is too malformed to
-show what would be restored. The refusal suggests a new session. A later usable list from the agent also ends it.
-Permission choices that are merely unavailable don't refuse it, as while background work runs or once a list of modes is
-lost. Refusing a clear does not start the two-second limit for a waiting prompt. With no prompt waiting, the refusal can
-last until the read's 60-second deadline.
+gets past all of them on a ready run (R-HCKBW), except a Guarded clear that an earlier supervisor had already switched
+(R-AE47K), a turn of a run whose conversation ID is too long to send (R-A6JEC), an agent that does not read or honor the
+stop, and a Codex switch check after a turn (R-A6JEC). For that check ask the user to try again shortly without
+suggesting Escape. A clear that restores permissions is refused for the same reasons, and also when the agent's list of
+modes is too malformed to show what would be restored. The refusal suggests a new session. A later usable list from the
+agent also ends it. Permission choices that are merely unavailable don't refuse it, as while background work runs or
+once a list of modes is lost. Refusing a clear does not start the two-second limit for a waiting prompt. With no prompt
+waiting, the refusal can last until the read's 60-second deadline.
 
 When no such condition holds, the runtime asks the agent for a new conversation (Antigravity (Farhelm): `session/new`)
 within the same process and protocol session, applying the launch's instruction policy (R-A6JEC). It never sends the
@@ -3078,62 +3142,64 @@ and commands (R-N0Z5E). Stopping a turn leaves them running.
 
 **All three protocols.**
 
-While the clear waits for the agent to name the new conversation, the runtime refuses a viewer's prompt by its ID. The
-app holds messages typed then and gives them back if the clear ends without a new conversation (R-A70GF). The snapshot
-counts the conversations clears have opened in this run, so a viewer can tell whether it is looking at a new one. Once
-the agent names the new conversation, a viewer's prompt waits for its settings. Another agent's prompt waits at the host
-and goes to whichever conversation the clear leaves, unless the run fails or Claude returns the prompt for recall on
-timeout or reset. Restart keeps any prompt the clear still holds as undelivered (`INTERNALS.md`, R-BQ832).
+Until the run switches to the new conversation, the runtime refuses a viewer's prompt by its ID. The app holds messages
+typed then and gives them back if the clear ends without a new conversation (R-A70GF). The snapshot counts the
+conversations clears have opened in this run, so a viewer can tell whether it is looking at a new one. If setup goes on
+after the switch, as on Claude, a viewer's prompt waits for it. Another agent's prompt waits at the host and goes to
+whichever conversation the clear leaves, unless the run fails or Claude returns the prompt for recall on timeout or
+reset. Restart keeps any prompt the clear still holds as undelivered (`INTERNALS.md`, R-BQ832).
 
-Once the agent names the new conversation, the transcript starts with no old conversation events or omission marker.
-Keep the prompt record. The first checkpoint of the new conversation omits the old conversation's undelivered list. Keep
-a copy until the host accepts that checkpoint, then discard it before viewers can reattach. If the host goes away first,
-Restart still has the old conversation's list. Losses in the new conversation belong on its own list (R-ACCKR). Report
-each input missing on recovery (R-650Q4) as a separate warning in the fresh snapshot. A runtime rebuilt after a lost
-connection writes those warnings into the transcript it restored. A clear that was in flight then, whose answer the
-rebuilt runtime replays or still awaits, would otherwise start the new conversation without them, and no viewer would
-learn that a message or a queued prompt may have been lost. A prompt recovered as undelivered before the clear opens
-belongs to the old list. The new conversation keeps its warning, but Up no longer recalls its text. Nothing lost is sent
-again on their account. The plan, open tool calls and advertised commands are dropped, every viewer is detached to
-attach again (R-ZE9PQ), and the new conversation is the run's: the one prompts go to and the one reported for capture
-(R-A6JEC). A clear never creates a saved pair where there was none. It never resets the YOLO latch (R-3CZP5).
+Once the run switches, the transcript starts with no old conversation events or omission marker. Keep the prompt record.
+The first checkpoint of the new conversation omits the old conversation's undelivered list. Keep a copy until the host
+accepts that checkpoint, then discard it before viewers can reattach. If the host goes away first, Restart still has the
+old conversation's list. Losses in the new conversation belong on its own list (R-ACCKR). Report each input missing on
+recovery (R-650Q4) as a separate warning in the fresh snapshot. A runtime rebuilt after a lost connection writes those
+warnings into the transcript it restored. A clear that was in flight then, whose answer the rebuilt runtime replays or
+still awaits, would otherwise start the new conversation without them, and no viewer would learn that a message or a
+queued prompt may have been lost. A prompt recovered as undelivered before the clear opens belongs to the old list. The
+new conversation keeps its warning, but Up no longer recalls its text. Nothing lost is sent again on their account. The
+plan, open tool calls and advertised commands are dropped, every viewer is detached to attach again (R-ZE9PQ), and the
+new conversation is the run's: the one prompts go to and the one reported for capture (R-A6JEC). A clear never creates a
+saved pair where there was none. It never resets the YOLO latch (R-3CZP5).
 
-**ACP.** A Guarded launch's asking mode, then the model and effort, are applied to it (R-A6JEC). Guarded failing fails
-the run (R-3CZP5), and a model or effort the new conversation does not offer or take is a warning, leaving the agent's
-own. The saved pair survives `Phase::Clearing` into `Phase::Ready`. Only a fallback followed by normal completion
-updates it (R-A6JEC). A permission request that arrives while a clear runs, or names a conversation other than the
-run's, is answered cancelled at once with a warning, never shown: the user has left that conversation, or does not have
-the new one yet.
+**ACP.** The agent's answer to `session/new` names a candidate. A Guarded launch's asking mode, then the model and
+effort, are applied to it (R-A6JEC) while the old conversation, with its transcript, settings, capture and undelivered
+list, stays the run's. Only replies settle the candidate's settings. Keep its newest settings update beside them and
+show it from the switch on. Its updates never reach the old conversation. Leave out its text, thoughts, plan and unknown
+updates without using up a notice of the run's, logging each distinct kind once (R-GB1W8). When the last step is
+answered the run switches in one step. If Guarded cannot be confirmed (R-3CZP5), drop the candidate. A model or effort
+the candidate does not offer or take (R-A6JEC) is a warning in the new conversation, leaving the agent's own. Activity
+of the candidate before the switch does not drop it: leave out its tool messages too, which engage the lost-tool-state
+guard there (R-2G0T3), and answer its permission requests and forms cancelled, with a warning shown from the switch on.
+An update or request that names no conversation counts as the old one's, except as R-3CZP5 and R-2G0T3 say, and is never
+kept for the candidate. Bound what is saved for the candidate (R-PS4ZX). Farhelm closes neither the old conversation nor
+a dropped one. The saved pair survives `Phase::Clearing` into `Phase::Ready`. Only a fallback followed by normal
+completion updates it (R-A6JEC). A permission request that arrives while a clear runs, or names a conversation other
+than the run's, is answered cancelled at once with a warning, never shown: the user may be about to leave that
+conversation, or may never see the new one.
 
 When the agent refuses, or answers without naming a conversation, with a non-text ID, naming the one it already had, or
 naming one Farhelm cannot record as the captured conversation (R-K32D7), a warning says the conversation was not
-cleared. Its transcript, settings and captured conversation remain, apart from notices. A stop that names the clear ends
-it the same way while the agent has not named the new conversation. Prompts held by the host go to the old conversation,
-with one exception. A prompt restored from an older checkpoint while the clear was opening may have been intended only
-for the new conversation. List it as undelivered if the clear opens nothing, including on a stop or lost output. A late
-answer is ignored. The agent may keep a conversation Farhelm never addresses. Once the agent has named the new
-conversation, a stop ends the clear in that conversation, with a warning about model and effort, unless the run is
-Guarded. Then the stop does nothing, and the user is told to use Restart if the setup doesn't finish, or Stop where
-Restart isn't offered (R-3XDE5), after taking back any waiting message. There is no further viewer replacement for a
-clear that was refused or given up.
+cleared. Its transcript, settings and captured conversation remain, apart from notices. A stop that names the clear
+drops the candidate at any point before the switch, in a Guarded run too. Prompts held by the host go to the old
+conversation, with one exception. A prompt restored from an older checkpoint while the clear was opening may have been
+intended only for the new conversation. List it as undelivered if the clear is dropped. A late answer is ignored. The
+agent may keep a conversation Farhelm never addresses. There is no further viewer replacement for a clear that was
+refused or given up.
 
-Output lost while a clear runs (R-2G0T3) ends it where it stood: before the agent named a conversation, the old one goes
-on, with a warning; after, a Guarded launch fails the run unconditionally (R-3CZP5) and sends no held prompt, while a
-non-Guarded launch goes on with a warning that its model or effort may not be the old ones. If the request the clear
-waits for had not yet been handed to the agent, the lost output cannot have held its answer, and the clear keeps waiting
-for it. A Guarded launch whose new conversation has opened fails even then, since the lost output may have said that the
-agent left its asking mode. When the clear keeps waiting, the answer it waits for is still read as the first whole line
-after lost output (R-2G0T3). A clear request or setup step lost to a broken stdin (R-650Q4) ends the clear the same way,
-without failing the run, since nothing can reach the agent any more, and lists the prompts held for it as undelivered
-(R-ACCKR).
+Output lost before the switch (R-2G0T3) drops the candidate, whether or not the agent had been handed the request the
+clear waited for. So does a clear request or setup step lost to a broken stdin (R-650Q4). Neither fails the run. After a
+broken stdin nothing can reach the agent any more, so list the prompts held for the clear as undelivered (R-ACCKR).
+
+For a clear that an earlier supervisor saved after its switch, see R-AE47K.
 
 **Publication.** The request is written ahead like a prompt (R-650Q4), and a clear in progress is saved in the
 checkpoint (from format 2 on, R-AE47K), so a supervisor that adopts the host mid-clear finishes it.
 
 The switch to the new conversation is published only once the host has accepted a checkpoint holding it, which the step
-naming it asks for at once. Before that, a runtime rebuilt from the older checkpoint needs the agent's answer from the
-host's journal, which may have trimmed it (agent host R-G7KCV), and would then end the clear in the old conversation as
-lost output does. So until then the viewers keep the old conversation and stay attached, a new attach is refused to
+that switches asks for at once. Before that, a runtime rebuilt from the older checkpoint needs the agent's answer from
+the host's journal, which may have trimmed it (agent host R-G7KCV), and would then end the clear in the old conversation
+as lost output does. So until then the viewers keep the old conversation and stay attached, a new attach is refused to
 retry (R-ZE9PQ), nothing is reported for capture (R-K32D7), and an unnamed Restart is refused as one whose agent moved
 to a conversation Farhelm has not recorded yet, to try again shortly (R-BQ832). A rebuild that ends the clear in the old
 conversation in that window warns that the conversation was not cleared, as above, and nobody was shown otherwise. On
@@ -3156,10 +3222,9 @@ test:claude/mod.rs::unexpected_reset_retires_callbacks_without_copying_history,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::isolated_claude_driver,
 test:codex/open.rs::early_candidate_widening_prevents_a_clear,
 test:runtime/tests/codex.rs::a_candidate_and_its_first_prompt_survive_both_commit_boundaries,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_over_a_guarded_one_being_set_up_names_the_way_out,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_second_clear_during_guarded_setup_suggests_escape,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::giving_up_on_a_clear_before_it_opens_keeps_the_conversation,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::giving_up_on_a_clear_being_set_up_goes_on_in_the_new_conversation,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_guarded_clear_being_set_up_cannot_be_given_up,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_stop_names_the_same_clear_throughout_setup,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_is_refused_unless_the_session_is_idle_and_ready,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_waiting_at_a_refused_clear_still_goes_to_the_agent,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_waiting_form_keeps_its_conversation_and_settings,
@@ -3171,9 +3236,10 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_opening_cle
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_keeps_a_prompt_a_clear_still_holds,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_the_agent_does_not_complete_keeps_the_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::output_lost_while_clearing_never_leaves_it_half_done,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::output_lost_before_a_clear_is_sent_keeps_it_waiting_guarded_or_not,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_cut_short_by_lost_output_fails_whatever_mode_was_reported,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/clear.rs::a_dropped_clear_keeps_the_old_conversation,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_refused_guarded_clear_keeps_the_old_conversation_and_allows_a_retry,
+test:acp/tests/clear.rs::a_healthy_clear_always_switches_after_the_last_reply,
+test:runtime/tests.rs::replay_can_finish_an_unpublished_switch,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_agent_ending_while_clearing_is_an_ordinary_end,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_clear_finishes_where_the_saved_one_stood,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
@@ -3182,9 +3248,9 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_attach_wait
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_cleared_conversation_lost_with_its_host_lets_restart_go_on,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_that_does_not_happen_keeps_the_transcript_and_its_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_the_host_discards_ends_in_the_old_conversation,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_before_the_clear_reaches_the_agent_keeps_the_clear,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_adopted_clear_setup_unwritten_through_a_gap_keeps_waiting,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_adopted_guarded_clear_fails_on_a_gap_before_its_setup_is_written,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_drops_even_an_unsent_clear,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_drops_an_adopted_clear_even_before_the_write,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_during_adopted_setup_releases_one_prompt_to_the_old_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_whole_message_right_after_a_gap_is_kept,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clears_setup_is_told_apart_from_other_protocol_messages,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_to_a_conversation_farhelm_cannot_record_keeps_the_old_one,
@@ -3330,14 +3396,16 @@ A retraction reaches viewers as a queue update without itself detaching them.
 
 The pending change with no turn open is snapshot state in the same way: the user's stoppable unanswered ACP mode and
 setting changes, or a conversation clear that is still opening or setting up its new conversation, and then whether a
-stop can still end it (R-HCKBW). It is shown under the highest ID among the requests it stands for. Those IDs only grow
-while the runtime keeps its state. One rebuilt from a checkpoint can use an ID again that the checkpoint did not hold
-yet, but input from an attachment made before the rebuild is refused (R-HCKBW), so a stop never reaches a later change
-than the one shown. A `PendingChanged` tells each change of it live, after the events of the step that made it. A change
-sent during a turn shows once the turn is over. A pending clear says whether the agent has named the new conversation.
-The opening itself reaches viewers only in a fresh snapshot (R-BWGME). If setup continues after that snapshot, each
-later setup step reports its own request ID with `named` still true, so a stop aimed at the previous step cannot give up
-the new one. A Codex switch check after a turn (R-A6JEC) has no stop target and never counts as a `PendingChange`.
+stop can still end it (R-HCKBW). Setting changes are shown under the highest ID among the requests they stand for. An
+ACP clear keeps the ID of its `session/new` until the switch, so a stop names the same clear at every step. Those IDs
+only grow while the runtime keeps its state. One rebuilt from a checkpoint can use an ID again that the checkpoint did
+not hold yet, but input from an attachment made before the rebuild is refused (R-HCKBW), so a stop never reaches a later
+change than the one shown. A `PendingChanged` tells each change of it live, after the events of the step that made it. A
+change sent during a turn shows once the turn is over. A pending clear says whether the run has switched to the new
+conversation. The opening itself reaches viewers only in a fresh snapshot (R-BWGME). If setup continues after that
+snapshot, each later setup step reports its own request ID with `named` still true, so a stop aimed at the previous step
+cannot give up the new one. A Codex switch check after a turn (R-A6JEC) has no stop target and never counts as a
+`PendingChange`.
 
 The questions waiting for the user are snapshot state in the same way. `QuestionRequested` and `QuestionResponseRefused`
 are live only and never enter the transcript. `QuestionResolved` does, and is what later snapshots show of a question.
@@ -3354,22 +3422,22 @@ while the run is starting, an unterminated last line on stdout goes unread, so a
 reply without a newline (an error answering the opening, say) fails its start as one that ended before its session
 opened, or, if it keeps running, with the closed-output error (R-8SQ2T), each quoting stderr's excerpt rather than its
 own reply, and a Restart that fails so does not name its conversation (R-A6JEC). A conversation clear in progress stays
-ready, since the agent is not starting again. An ACP clear that fails the run (R-3CZP5) reads failed: it fails only once
-the agent named the new conversation, whose transcript is the only one its viewers then hold, and that conversation
-never took a prompt. The agent's exit is an event of its own and changes the phase only of a run whose session never
-opened, which then failed. Nothing on stdout comes after it: stdout after the exit, which only a descendant that kept
-the pipe or the end of what the agent wrote as it exited can be (agent host R-W8GJX), is passed over, neither shown, nor
-answered, nor counted as the agent's activity, so later stdout never pushes the exit out of a snapshot. A gap after the
-exit, or after the protocol stream closed or was given up on (R-FW5K0) and the run read Error for it, shows no
-output-gap notice, an exception to R-VVYHG: a gap that covers output from before the exit comes before the exit in the
-journal, so it is still shown. Stderr after the exit still feeds a failed run's excerpt (R-8SQ2T). Each change reaches
-the viewers attached at the time as a live phase change, ahead of the events of the step that made it, except the move
-to ready, which comes after them: that step can send a prompt (the launch's initial prompt, or one held while the agent
-started), and a viewer gets the turn's start before it reads ready. ACP echoes the prompt before the turn starts. Codex
-echoes it only on acceptance (R-6A50T). Every later step's events come after the change. A step that detaches the
-viewers (see above) leaves the change to the snapshot they attach again with. It never enters the transcript, so no
-checkpoint, Restart or later snapshot holds one; the phase is derived from what a checkpoint already holds, so a runtime
-that re-adopts the host serves the same phase.
+ready, since the agent is not starting again. An ACP clear can fail the run only if an earlier supervisor saved it after
+its switch (R-AE47K). It then reads failed: its viewers hold only the new conversation's transcript, and that
+conversation never took a prompt. The agent's exit is an event of its own and changes the phase only of a run whose
+session never opened, which then failed. Nothing on stdout comes after it: stdout after the exit, which only a
+descendant that kept the pipe or the end of what the agent wrote as it exited can be (agent host R-W8GJX), is passed
+over, neither shown, nor answered, nor counted as the agent's activity, so later stdout never pushes the exit out of a
+snapshot. A gap after the exit, or after the protocol stream closed or was given up on (R-FW5K0) and the run read Error
+for it, shows no output-gap notice, an exception to R-VVYHG: a gap that covers output from before the exit comes before
+the exit in the journal, so it is still shown. Stderr after the exit still feeds a failed run's excerpt (R-8SQ2T). Each
+change reaches the viewers attached at the time as a live phase change, ahead of the events of the step that made it,
+except the move to ready, which comes after them: that step can send a prompt (the launch's initial prompt, or one held
+while the agent started), and a viewer gets the turn's start before it reads ready. ACP echoes the prompt before the
+turn starts. Codex echoes it only on acceptance (R-6A50T). Every later step's events come after the change. A step that
+detaches the viewers (see above) leaves the change to the snapshot they attach again with. It never enters the
+transcript, so no checkpoint, Restart or later snapshot holds one; the phase is derived from what a checkpoint already
+holds, so a runtime that re-adopts the host serves the same phase.
 
 The snapshot (R-6A50T) must fit the stream's bound (R-7KWMV) with room for recent transcript. While the phase is
 starting or failed, the snapshot reserves a bounded prefix within that bound for the current run's checkout-preparation
@@ -3424,7 +3492,7 @@ test:codex/projection/tests.rs::orphan_commands_keep_exit_code_without_an_invent
 test:codex/projection/tests.rs::tool_details_do_not_dump_opaque_results,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unanswered_change_reaches_viewers_through_snapshots_and_live_changes_alone,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_prompt_record_follows_a_full_snapshot,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_named_clear_keeps_its_name_through_setup,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_keeps_one_stop_target_until_the_switch,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_change_sent_during_a_turn_is_pending_once_the_turn_is_over,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_viewer_attaches_a_direct_agent_and_drives_it,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reattach_sees_input_accepted_while_waiting_to_take_over,
@@ -3453,7 +3521,7 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_loads_replay
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_stdout_after_ready_reads_session_lost,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_opening_cut_off_by_a_closed_stdout_never_reads_ready,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_start_reads_failed,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_stays_ready_unless_it_fails_the_run
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_stays_ready_even_when_guarded_setup_fails
 
 ### R-HCKBW: Viewer input
 
@@ -3470,9 +3538,9 @@ writes cannot change live permissions.
 The ownership check and the delivery happen under one hold of the attachments lock, so a viewer displaced by a takeover
 cannot answer the winner's permission request. Input from an attachment made before the runtime last rebuilt its state
 from a checkpoint is refused under that same hold, even when the run is the same, since the viewer acted on what the
-earlier state showed. A clear that opens a conversation makes an attachment old in the same way, in the step that takes
-the agent's answer, even before the checkpoint that allows viewers to see the new conversation (R-BWGME). A stop aimed
-at a queued prompt from such an attachment does nothing, silently. Any other stop from one is refused.
+earlier state showed. A clear that opens a conversation makes an attachment old in the same way, in the step that
+switches to it, even before the checkpoint that allows viewers to see the new conversation (R-BWGME). A stop aimed at a
+queued prompt from such an attachment does nothing, silently. Any other stop from one is refused.
 
 For Codex, check every file against the completed uploads of this session (R-MQ6EB). Refuse the whole prompt on a
 missing or foreign file. Check the original paths again before handing over a write, even after adoption. Use the
@@ -3591,12 +3659,12 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retraction_i
 ### R-D4659: Prompts from other agents
 
 Such a prompt is a `PromptDelivery::Direct`. It names no observed turn, so on Codex it waits for a new one. It waits
-through a clear even before the new conversation is named (R-BWGME). Manual compaction refuses it before queueing
-(R-HCKBW). Otherwise it goes the way a viewer's prompt does: one the agent cannot take yet waits in the runtime's prompt
-queue (R-ACCKR), with its bounds, its refusals and its drops, and goes in order as the agent becomes able to take it
-unless a viewer takes it back (R-HCKBW). This queue is the one exception to R-E4NJS's "no queue", which covers prompts
-typed into a terminal. Delivery holds the session's lifecycle claim (R-5AZYG) and, as R-E4NJS says, has no receipt store
-or idempotency key, so a retry is a new prompt.
+through a clear even before the run switches to the new conversation (R-BWGME). Manual compaction refuses it before
+queueing (R-HCKBW). Otherwise it goes the way a viewer's prompt does: one the agent cannot take yet waits in the
+runtime's prompt queue (R-ACCKR), with its bounds, its refusals and its drops, and goes in order as the agent becomes
+able to take it unless a viewer takes it back (R-HCKBW). This queue is the one exception to R-E4NJS's "no queue", which
+covers prompts typed into a terminal. Delivery holds the session's lifecycle claim (R-5AZYG) and, as R-E4NJS says, has
+no receipt store or idempotency key, so a retry is a new prompt.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed,
@@ -3668,8 +3736,8 @@ turn either: the turn must end as cancelled when the agent says so, not as super
 go when it has. An uncertain turn (R-2G0T3) takes a prompt like any other: ending it locally is what a cancel already
 does to one, and either way its late answer can count only as evidence of a read (R-ACCKR). Prompts that arrive while
 the session starts are held and go, oldest first, right after the initial prompt or as soon as the session is ready. A
-viewer's prompt is refused while a clear waits for its new conversation. One that arrives after that waits until the new
-conversation is ready. Another agent's waits and goes to whichever conversation the clear leaves (R-BWGME).
+viewer's prompt is refused until a clear switches to its new conversation (R-BWGME). If setup goes on after the switch,
+a later one waits for it. Another agent's waits and goes to whichever conversation the clear leaves (R-BWGME).
 
 Whether a request is pending is decided on what the runtime has read when it takes the prompt. The agent may ask in the
 moment before the prompt reaches it (the request is on its way, or arrives while the prompt waits for its checkpoint to
@@ -3771,8 +3839,8 @@ During manual compaction keep editing available but refuse desktop sends, steeri
 the wait and retain drafts, files and recordings. The command itself never enters the queue or prompt record.
 
 A prompt the agent cannot take yet, a viewer's (R-HCKBW) or another agent's (R-D4659), waits in the runtime's one queue:
-one sent while the session starts, while a conversation clear runs (a viewer's only once the new conversation is named,
-R-BWGME), while a root permission request waits on the user, with or without a turn open (R-S4ME6,
+one sent while the session starts, while a conversation clear runs (a viewer's only once the run has switched, R-BWGME),
+while a root permission request waits on the user, with or without a turn open (R-S4ME6,
 `CONTRACT/harness-antigravity.md`, R-7SXR6), while a blocking form does (R-FW5K0), during a turn the agent cannot take a
 prompt in, or behind earlier prompts for the same destination. List them in arrival order and send the oldest eligible
 one. During a Codex turn only a steer for that turn can go, even past an earlier Queue. Count intent and target in the
@@ -3846,11 +3914,11 @@ checkpoint holds it (R-650Q4).
 
 When the run ends or Restart closes it, list every undelivered or uncertain prompt, including the launch's first prompt
 and any a clear still holds. Never list a prompt the user took back. This applies on a failed start, a clear's Guarded
-setup failing the run (R-3CZP5), an exit, stdout closing, a lost session or a start whose input broke (R-650Q4). Also
-list individual losses on a continuing run, including a local refusal or host discard, an unsaved prompt lost on
-reconnect (R-650Q4), prompts held for a clear whose request or setup step is lost to a broken stdin, older prompts held
-for a clear that opens nothing (R-BWGME), and prompts the run's conversation ID prevents it sending (R-A6JEC). A ready
-run whose stdin breaks outside a clear keeps its queue. Each prompt lost as it leaves that queue is listed as
+setup failing the run (R-3CZP5, R-AE47K), an exit, stdout closing, a lost session or a start whose input broke
+(R-650Q4). Also list individual losses on a continuing run, including a local refusal or host discard, an unsaved prompt
+lost on reconnect (R-650Q4), prompts held for a clear whose request or setup step is lost to a broken stdin, older
+prompts held for a clear that is dropped (R-BWGME), and prompts the run's conversation ID prevents it sending (R-A6JEC).
+A ready run whose stdin breaks outside a clear keeps its queue. Each prompt lost as it leaves that queue is listed as
 undelivered, with a warning.
 
 Keep the whole text and attachment paths, whether the agent might have read it, and its place under Up. Place it after
@@ -3927,7 +3995,7 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::undelivered_pr
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_idless_echo_survives_the_write_of_a_migrated_prompt,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_after_a_killed_agent_keeps_waiting_prompts_for_a_new_viewer,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_prompt_held_while_starting_is_dropped_with_a_warning_when_the_session_fails,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_adopted_guarded_clear_fails_on_a_gap_before_its_setup_is_written,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_during_adopted_setup_releases_one_prompt_to_the_old_conversation,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_queue_behind_the_running_turn,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_prompt_queue_has_a_byte_budget,

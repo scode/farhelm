@@ -7,6 +7,17 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Antigravity (Farhelm) sets up a new conversation before switching
+
+- 2027-01-02 (R-ATSYP, R-QHC43, R-0STE1, R-X3YRS): The maintainer decided that Antigravity (Farhelm) opens the new
+  conversation of a `/clear` only once it is set up, as Codex (Farhelm) does. A Guarded `/clear` that fails goes on in
+  the old conversation, and Escape can give up on it. The condition was that this happens only if something is actually
+  broken, and never under reasonable circumstances. The conversation it dropped leaves no Skip permissions mark, since
+  it never took a prompt. Codex (Farhelm) does mark the session then. The maintainer also accepted that the app holds
+  messages during the setup too, so that closing the app loses them, and that without a time limit this can last until
+  Escape. On 2026-12-24 that was accepted only until the agent named the new conversation. For the setup this replaces
+  the 2026-12-13 decision to send them to the host at once. See plan `antigravity-background-clear`.
+
 ## Claude's model and effort above the prompt
 
 - 2027-01-01 (R-QHC43, R-A6JEC) The strip showed neither for Claude (Farhelm). Claude's messages name its model but not

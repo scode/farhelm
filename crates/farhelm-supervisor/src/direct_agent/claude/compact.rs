@@ -1691,7 +1691,7 @@ pub(super) mod tests {
             if let Some(frame) = receipt {
                 assert!(step(&mut q, &plan, frame).outbound.is_empty());
             } else {
-                q.on_undelivered(OutboundKind::Cancel, &mut Effects::default());
+                q.on_undelivered(OutboundKind::Cancel, &plan, &mut Effects::default());
             }
             let mut q = adopt(&plan, &q);
             assert_eq!(q.deadline(), deadline);

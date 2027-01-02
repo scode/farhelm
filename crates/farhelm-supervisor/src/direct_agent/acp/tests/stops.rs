@@ -555,8 +555,8 @@ fn giving_up_on_a_clear_before_it_opens_keeps_the_conversation() {
         assert_eq!(
             warnings(&agent),
             [
-                "The conversation was not cleared: Farhelm stopped waiting for the agent to start \
-                 a new one. This conversation continues."
+                "The conversation was not cleared: Farhelm stopped waiting for the agent to set up \
+                 a new conversation. This conversation continues."
             ],
             "guarded {guarded}"
         );
@@ -575,120 +575,48 @@ fn giving_up_on_a_clear_before_it_opens_keeps_the_conversation() {
     }
 }
 
-/// Why: once the agent has named the new conversation there is no way
-/// back, and only its settings are still open. Without Guarded nothing
-/// about them is a promise, so the user can go on at once, told that they
-/// may differ (R-BWGME).
-///
-/// Spec: with `s2` open and its model being set again, a stop naming the
-/// clear's opening, which is over, changes nothing; one of the step shown
-/// warns about model and effort, leaves the session ready in `s2`, and
-/// sends it the prompt held meanwhile. The setup's late answer is ignored.
+/// Escape names the opening even when a later setting is out. The
+/// setting's own ID must have no effect, and its late answer must not
+/// revive the clear. This holds after Guarded was confirmed too.
 #[test]
-fn giving_up_on_a_clear_being_set_up_goes_on_in_the_new_conversation() {
-    let mut agent = idle(LaunchPlan {
-        model: Some("pro".to_string()),
-        ..plan()
-    });
-    agent
-        .input(DirectAgentInput::NewConversation)
-        .expect("an idle session clears");
-    let opening = pending_id(
-        &agent,
-        PendingKind::Clear {
-            can_give_up: true,
-            named: false,
-        },
-    );
-    agent.answer(
-        "session/new",
-        json!({ "sessionId": "s2", "configOptions": config() }),
-    );
-    let late = agent.expect_request("session/set_config_option");
-    agent.input(prompt("held")).expect("held");
-    let setup = pending_id(
-        &agent,
-        PendingKind::Clear {
-            can_give_up: true,
-            named: true,
-        },
-    );
-    assert_ignored(&mut agent, stop_pending(opening), "it has opened");
-    agent.events.clear();
-
-    agent.input(stop_pending(setup)).expect("stop");
-    assert_eq!(
-        warnings(&agent),
-        [
-            "Farhelm stopped waiting for the agent to finish setting up the new conversation. Its \
-             model or effort may not match the previous conversation."
-        ]
-    );
-    assert_eq!(agent.driver.state.phase, Phase::Ready);
-    assert_eq!(
-        conversation_prompts(&agent),
-        [("s2".to_string(), "held".to_string())]
-    );
-    agent.events.clear();
-    agent.line(json!({ "jsonrpc": "2.0", "id": late, "result": { "configOptions": [] } }));
-    assert_eq!(agent.events, [], "the late answer is ignored");
-}
-
-/// Why: a Guarded conversation goes on only once the agent has confirmed
-/// its asking mode, and an answer about the model or effort can still
-/// report that the mode changed (R-3CZP5). Given up in the middle, nobody
-/// would read it. So there is no giving up from the moment the new
-/// conversation has a name, and viewers are told, since they then point
-/// the user at Restart instead.
-///
-/// Spec: in a Guarded run with a model of its own, each step of the setup
-/// (the mode, the model, then the effort) shows a pending clear that can't be given up;
-/// a stop of it is accepted and changes nothing, a held prompt stays held,
-/// and the clear then finishes on the agent's answers.
-#[test]
-fn a_guarded_clear_being_set_up_cannot_be_given_up() {
-    let mut agent = idle(LaunchPlan {
-        guarded: true,
-        model: Some("pro".to_string()),
-        ..plan()
-    });
-    agent
-        .input(DirectAgentInput::NewConversation)
-        .expect("an idle session clears");
-    agent.answer(
-        "session/new",
-        json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }),
-    );
-    agent.input(prompt("held")).expect("held");
-    refuses_to_give_up(&mut agent, "mode");
-    confirm_auto(&mut agent);
-    for setting in ["model", "thinking"] {
-        refuses_to_give_up(&mut agent, setting);
-        agent.answer("session/set_config_option", json!({}));
+fn a_stop_names_the_same_clear_throughout_setup() {
+    for guarded in [true, false] {
+        for step in ["mode", "model", "thinking"] {
+            if step == "mode" && !guarded {
+                continue;
+            }
+            let mut agent = idle(LaunchPlan {
+                guarded,
+                model: Some("pro".into()),
+                ..plan()
+            });
+            agent.input(DirectAgentInput::NewConversation).unwrap();
+            let kind = PendingKind::Clear {
+                can_give_up: true,
+                named: false,
+            };
+            let opening = pending_id(&agent, kind);
+            agent.answer("session/new",json!({"sessionId":"s2","configOptions":with_mode(config(),mode_option("default"))}));
+            agent.input(prompt("held")).unwrap();
+            if guarded && step != "mode" {
+                confirm_auto(&mut agent);
+            }
+            if step == "thinking" {
+                agent.answer("session/set_config_option", json!({}));
+            }
+            assert_eq!(agent.sent.last().unwrap()["params"]["configId"], step);
+            let late = agent.expect_request("session/set_config_option");
+            assert_eq!(pending_id(&agent, kind), opening);
+            assert_ignored(&mut agent, stop_pending(late.as_u64().unwrap()), step);
+            assert!(prompts_sent(&agent).is_empty());
+            agent.input(stop_pending(opening)).unwrap();
+            assert_eq!(pending(&agent), None);
+            assert_eq!(agent.driver.state.phase, Phase::Ready);
+            assert_eq!(conversation_prompts(&agent), [("s1".into(), "held".into())]);
+            agent.events.clear();
+            agent.line(json!({"jsonrpc":"2.0","id":late,"result":{"configOptions":[]}}));
+            assert!(agent.events.is_empty());
+            assert_eq!(agent.fresh_transcripts, 0);
+        }
     }
-    assert_eq!(
-        conversation_prompts(&agent),
-        [("s2".to_string(), "held".to_string())]
-    );
-    assert_eq!(pending(&agent), None);
-}
-
-/// Check that a Guarded clear waiting for the agent to set `setting` can't
-/// be given up: viewers are told so, a stop changes nothing, and the
-/// prompts stay held.
-fn refuses_to_give_up(agent: &mut Agent, setting: &str) {
-    assert_eq!(
-        agent.sent.last().expect("a setup step")["params"]["configId"],
-        setting,
-        "premise: the step under way"
-    );
-    let id = pending_id(
-        agent,
-        PendingKind::Clear {
-            can_give_up: false,
-            named: true,
-        },
-    );
-    assert_ignored(agent, stop_pending(id), setting);
-    assert!(prompts_sent(agent).is_empty(), "{setting}: still held");
 }

@@ -169,7 +169,8 @@ impl FakeAcp {
     }
 
     /// The `sessionId` of each message calling `method` the agent has
-    /// received, in order: the conversations it was asked to open.
+    /// received, in order. This distinguishes a prompt to the original
+    /// conversation from one to a conversation opened during a clear.
     fn session_ids(&self, method: &str) -> Vec<String> {
         self.received()
             .lines()
@@ -580,9 +581,9 @@ fn config_values_sent(fake: &FakeAcp, config_id: &str) -> Vec<String> {
 /// Spec (R-BWGME, R-05KGH, R-N0Z5E): a viewer's `NewConversation` on an
 /// idle direct agent opens a fresh conversation on the running agent: one
 /// more `session/new`, in the same agent process, with no second
-/// `initialize` and the initial prompt not sent again; Guarded is applied
-/// again and the model the user had picked is set on the new conversation;
-/// the viewer attached before is ended, and a viewer attaching afterwards
+/// `initialize` and the initial prompt not sent again. Guarded is applied
+/// again and the picked model is already set in the first snapshot.
+/// The viewer attached before is ended, and a viewer attaching afterwards
 /// sees the next conversation number and none of the old transcript.
 /// The session lists Idle. The next prompt goes to the new conversation,
 /// and a Restart resumes it.
@@ -633,16 +634,10 @@ async fn a_clear_opens_a_fresh_conversation_on_the_running_agent() {
     assert_eq!(viewer.snapshot_at_attach(2).conversation, 0);
     assert_eq!(fresh.run_at_attach(3), viewer.run_at_attach(2));
     assert_eq!(fresh.snapshot_at_attach(3).conversation, 1);
-    // The new conversation starts on the agent's default model; the clear
-    // sets the one picked before once the agent has named it.
-    fresh
-        .until("the picked model on the new conversation", |viewer| {
-            viewer
-                .on(3)
-                .iter()
-                .any(|event| model_shown(event) == Some("pro"))
-        })
-        .await;
+    // The fake opens on flash. Setup must be done by the first snapshot,
+    // so waiting for a later model update would hide an early switch.
+    assert_eq!(model_shown(&fresh.on(3)[0]), Some("pro"));
+    assert!(fresh.snapshot_at_attach(3).pending.is_none());
     wait_for_status(&h, &session.id, SessionStatus::Idle).await;
     assert_eq!(fake.calls("initialize"), 1, "{}", fake.received());
     assert_eq!(fake.calls("session/new"), 2, "{}", fake.received());
@@ -676,6 +671,88 @@ async fn a_clear_opens_a_fresh_conversation_on_the_running_agent() {
     );
     let text = restarted.text(5);
     assert!(!text.contains("first-answer"), "{text}");
+}
+
+/// A Guarded clear that cannot establish an asking mode leaves the
+/// viewer attached to the old conversation. A second clear can still
+/// switch on the same agent (R-BWGME, R-3CZP5).
+///
+/// The viewer could keep showing the old settings even if prompts went
+/// elsewhere. Check both the IDs on the wire and the settings the fake
+/// reads in the conversation that actually got each prompt.
+#[farhelm_testtrace::test]
+async fn a_refused_guarded_clear_keeps_the_old_conversation_and_allows_a_retry() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let launch = fake.launch(&["--refuse-first-clear-mode"]);
+    let session = create(&h, &fake, launch, "text first-answer").await;
+    let mut viewer = pick_pro_high(&h, &session.id).await;
+    assert_eq!(said(viewer.on(2)), "first-answer");
+    assert_eq!(config_values_sent(&fake, "mode"), ["auto"]);
+
+    viewer.input(2, &DirectAgentInput::NewConversation).await;
+    viewer
+        .until("the result of the first clear", |v| {
+            v.detached.contains_key(&2)
+                || warnings(v.on(2))
+                    .iter()
+                    .any(|text| text.starts_with("The conversation was not cleared:"))
+                || clears_refused(v.on(2)).next().is_some()
+        })
+        .await;
+    assert!(!viewer.detached.contains_key(&2), "{}", fake.received());
+    assert_eq!(clears_refused(viewer.on(2)).next(), None);
+    assert_eq!(config_values_sent(&fake, "mode"), ["auto", "auto"]);
+    assert_eq!(
+        fake.session_ids("session/set_config_option").last(),
+        Some(&format!("{}-2", fake.marker)),
+        "{}",
+        fake.received()
+    );
+    assert_settings(&viewer, 2, "pro", Some("high"));
+    viewer
+        .input(2, &prompt_input("text old:\nsettings", &[]))
+        .await;
+    viewer
+        .until("the old conversation's answer", |v| {
+            v.turns_finished(2) == 1
+        })
+        .await;
+    assert!(said(viewer.on(2)).ends_with("old:auto pro high"));
+    assert_eq!(
+        fake.session_ids("session/prompt"),
+        [fake.marker.as_str(); 2]
+    );
+
+    viewer.input(2, &DirectAgentInput::NewConversation).await;
+    viewer
+        .until("the retry to replace the viewer", |v| {
+            v.detached.contains_key(&2)
+        })
+        .await;
+    let mut fresh = DirectViewer::connect(&h.sup).await;
+    fresh.attach(&session.id, 3).await;
+    assert_eq!(fresh.run_at_attach(3), viewer.run_at_attach(2));
+    assert_eq!(fresh.snapshot_at_attach(3).conversation, 1);
+    assert!(said(fresh.on(3)).is_empty());
+    assert_settings(&fresh, 3, "pro", Some("high"));
+    fresh.input(3, &prompt_input("settings", &[])).await;
+    fresh
+        .until("the new conversation's answer", |v| {
+            v.turns_finished(3) == 1
+        })
+        .await;
+    assert_eq!(said(fresh.on(3)), "auto pro high");
+    assert_eq!(fake.calls("initialize"), 1);
+    assert_eq!(fake.calls("session/new"), 3);
+    assert_eq!(
+        fake.session_ids("session/prompt"),
+        [
+            fake.marker.clone(),
+            fake.marker.clone(),
+            format!("{}-3", fake.marker)
+        ]
+    );
 }
 
 /// Spec (R-BWGME, R-QHC43): a viewer's `NewConversation` on the first run
@@ -1029,8 +1106,8 @@ async fn restart_and_clear_forget_an_unavailable_effort_after_warning_once() {
             .await;
         assert_settings(&fresh, 5, "pro", None);
         if clear {
-            // The warning can arrive before setup finishes. Exercise the
-            // chosen model in the new conversation before restarting it.
+            // Exercise the chosen model in the new conversation before
+            // restarting it.
             fresh.input(5, &prompt_input("text after-clear", &[])).await;
             fresh
                 .until("delivery after the clear", |v| v.turns_finished(5) == 1)

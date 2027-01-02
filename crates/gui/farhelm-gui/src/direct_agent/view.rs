@@ -2179,7 +2179,8 @@ struct CatchUp {
     undelivered: Vec<UndeliveredPrompt>,
 }
 
-/// Once the conversation has a name, the host can queue prompts while setting it up.
+/// Identify the clear whose prompts the app must hold. Only after the switch can
+/// the host queue them for the new conversation, even if setup continues (R-BWGME).
 fn opening(pending: Option<&PendingChange>) -> Option<u64> {
     pending
         .filter(|p| matches!(p.kind, PendingKind::Clear { named: false, .. }))
@@ -4898,9 +4899,10 @@ impl DirectAgentView {
 
     /// Note what the supervisor waits for now. A change keeps its time while it stays the same one.
     ///
-    /// A `/clear` is one wait to the user, but each request it makes of the agent has an ID of its own, and the
-    /// supervisor attaches every viewer again once the new conversation opens. So it keeps its time, and that the user
-    /// pressed Escape on it, from one `/clear` step to the next.
+    /// A `/clear` is one wait to the user. ACP keeps one ID until the switch, but a clear an older
+    /// supervisor already switched can still have setup steps with IDs of their own (R-BWGME). Keep
+    /// the elapsed time and any Escape press across reattachment and those steps so the advice for
+    /// a stuck clear stays visible.
     fn follow_unanswered(&mut self, change: Option<PendingChange>, cx: &App) {
         let clears = |change: &PendingChange| matches!(change.kind, PendingKind::Clear { .. });
         self.unanswered = change.map(|change| match self.unanswered.take() {
@@ -6338,9 +6340,9 @@ impl DirectAgentView {
         true
     }
 
-    /// Claude can already have read Clear. Antigravity may still be setting up
-    /// a Guarded conversation (R-3CZP5). When cancellation is unavailable,
-    /// the press makes the activity line name the way out at once.
+    /// Stop the displayed change by ID. If Claude may already have read Clear, or an older supervisor
+    /// already switched a Guarded ACP run (R-BWGME), Escape can't cancel it. Show the way out on the
+    /// activity line as soon as the user tries.
     fn give_up(&mut self, id: u64, cx: &App) {
         let Some(unanswered) = self
             .unanswered

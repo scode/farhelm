@@ -674,14 +674,6 @@ consequences.
   can show an earlier edit instead of the latest one the agent described if Farhelm cancelled the intervening request
   because its answers were too long or numerous.
 
-- [`trailing-interleaved-stderr-aborts-clear.md`](trailing-interleaved-stderr-aborts-clear.md) — After reconnecting,
-  Farhelm can abandon a clear because of output damaged before the agent received the request. Prompts held by the agent
-  can then go to the old conversation.
-
-- [`trailing-adoption-damaged-reply-blocks-clear.md`](trailing-adoption-damaged-reply-blocks-clear.md) — When the
-  supervisor reconnects while the host has accepted a clear but has not yet written it, a damaged reply can leave the
-  session waiting forever despite the new recovery.
-
 - [`trailing-unusable-manager-passes-setup.md`](trailing-unusable-manager-passes-setup.md) — Likely, based on source
   inspection. Setup or Update can finish successfully even though the account cannot start a session.
 
@@ -1297,8 +1289,8 @@ consequences.
   attached files without saying so, and a replayed attachment reads 'unhandled user_message_chunk content'.
 
 - [`guarded-failure-recommends-yolo-misleadingly.md`](guarded-failure-recommends-yolo-misleadingly.md) — When Guarded
-  can't be applied, a chat agent's error names only a YOLO launch as the way on and says it runs the agent 'in that
-  mode', for example plan, although YOLO starts it with permission checks off.
+  fails at launch or after an older Farhelm already switched conversations on `/clear`, the Antigravity (Farhelm) error
+  suggests that YOLO keeps the same mode, although it turns permission checks off.
 
 - [`first-prompt-runs-on-other-model.md`](first-prompt-runs-on-other-model.md) — If a chat agent does not offer the
   model chosen in the launcher, Farhelm shows one line that doesn't name the model in use and sends the first prompt at
@@ -1311,10 +1303,6 @@ consequences.
 - [`user-stop-shown-as-failed-turn.md`](user-stop-shown-as-failed-turn.md) — After the user stops a working Antigravity
   (Farhelm) session, the chat ends with 'the agent ended before it finished the turn' and 'The turn failed' in red, and
   nothing there says that the user stopped it.
-
-- [`failed-clear-sends-waiting-prompt.md`](failed-clear-sends-waiting-prompt.md) — If the agent can't open a new
-  conversation, a prompt typed right after /clear is sent to the old conversation in the same step that reports the
-  failure, so the user can't take it back first.
 
 - [`restart-help-cites-missing-conversation-id.md`](restart-help-cites-missing-conversation-id.md) — When a new
   Antigravity (Farhelm) session never started, the greyed-out Restart sends the user to Restart with… for a conversation
@@ -3023,9 +3011,6 @@ consequences.
 - [`trailing-unreported-model-shown-active.md`](trailing-unreported-model-shown-active.md) — Users can see a model or
   effort the agent offered but never said it was using.
 
-- [`trailing-clear-refused-model-display.md`](trailing-clear-refused-model-display.md) — A user can read a warning that
-  the agent refused a model change yet see that very model beside the new draft.
-
 - [`trailing-resize-link-test-noop.md`](trailing-resize-link-test-noop.md) — The test can miss a link that stops opening
   after the pane narrows or widens again.
 
@@ -3890,8 +3875,8 @@ consequences.
 - [`trailing-unreadable-repeat-old-edit.md`](trailing-unreadable-repeat-old-edit.md) — The transcript can attribute an
   earlier edit or path to a new report, even marking it completed, when the replacement details could not be read.
 
-- [`trailing-first-effort-after-model-change.md`](trailing-first-effort-after-model-change.md) — A launch, Restart or
-  clear can skip sending the chosen effort and show it as active when the agent only listed it first.
+- [`trailing-first-effort-after-model-change.md`](trailing-first-effort-after-model-change.md) — A launch or Restart can
+  skip sending the chosen effort and show it as active when the agent only listed it first.
 
 - [`trailing-upgraded-allow-cancels.md`](trailing-upgraded-allow-cancels.md) — After an update, a pending permission
   request with only allowing choices can look like an ordinary approval even though clicking one cancels it. The

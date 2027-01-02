@@ -20,11 +20,13 @@ mode such as plan, because the text then talks the user out of the permission ch
 From the whole-product user-experience review at `a81241ccde7526f6b3020e5624c9e9c6accffef9`. Source analysis only:
 nothing was run.
 
-`guard_not_applied` (`crates/farhelm-supervisor/src/direct_agent/acp.rs:2465-2486`) builds the text for a start and for
-`/clear`, whatever the cause: no asking mode offered, a refused switch, no confirmation, or a mode lost during setup. A
-YOLO launch adds `--dangerously-skip-permissions` (`crates/farhelm-helm/src/launches.rs:849`;
-`CONTRACT/harness-antigravity.md`, `R-X38P6`), so it is not the same agent in the same mode. Tests in
-`direct_agent/acp/tests.rs` (from about line 1457) pin the sentence.
+`guard_not_applied` (`crates/farhelm-supervisor/src/direct_agent/acp.rs`) builds the text for a start. A `/clear` can
+still show it if an older Farhelm saved the session after switching conversations but before finishing setup (R-AE47K).
+New clears keep the old conversation if Guarded fails and give a different warning.
+
+A YOLO launch adds `--dangerously-skip-permissions` (`yolo_flag` in `crates/farhelm-helm/src/launches.rs`,
+`CONTRACT/harness-antigravity.md`, `R-X38P6`). The test
+`a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn` in `direct_agent/acp/tests.rs` pins the sentence.
 
 Verify by letting a driver test's agent report mode `plan` and refuse the switch, and reading the error.
 

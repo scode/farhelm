@@ -1,0 +1,111 @@
+{
+  "snapshot": {
+    "conversation": 0,
+    "meta": {
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [],
+          "current": "first",
+          "id": "model",
+          "name": "Model"
+        },
+        {
+          "category": "effort",
+          "choices": [],
+          "current": "low",
+          "id": "effort",
+          "name": "Effort"
+        }
+      ],
+      "current_mode": "Guarded",
+      "mid_turn_behavior": "steer",
+      "modes": [
+        {
+          "id": "Guarded",
+          "name": "Guarded"
+        }
+      ]
+    },
+    "phase": "ready",
+    "queued_prompts": [
+      {
+        "attachments": [
+          "/uploads/accepted"
+        ],
+        "checkpoint_bytes": 101,
+        "prompt_id": "accepted",
+        "text": "message accepted",
+        "wait": {
+          "on": "current_step",
+          "since_ms": 1300
+        }
+      },
+      {
+        "checkpoint_bytes": 66,
+        "prompt_id": "held",
+        "text": "go",
+        "wait": {
+          "on": "turn_end",
+          "since_ms": 1000
+        }
+      },
+      {
+        "attachments": [
+          "/uploads/queued"
+        ],
+        "checkpoint_bytes": 97,
+        "prompt_id": "queued",
+        "text": "message queued",
+        "wait": {
+          "on": "turn_end",
+          "since_ms": 1500
+        }
+      }
+    ],
+    "run": "unknown",
+    "t": "snapshot",
+    "transcript": [
+      {
+        "started_at_ms": 1000,
+        "t": "turn_started",
+        "turn": 1
+      },
+      {
+        "prompt_id": "switch",
+        "t": "user_prompt",
+        "text": "go"
+      },
+      {
+        "kind": "info",
+        "t": "notice",
+        "text": "This message includes a file path. Codex may not be able to read the file inside its sandbox."
+      },
+      {
+        "attachments": [
+          "/uploads/read"
+        ],
+        "prompt_id": "read",
+        "t": "user_prompt",
+        "text": "message read"
+      },
+      {
+        "kind": "info",
+        "t": "notice",
+        "text": "This message includes a file path. Codex may not be able to read the file inside its sandbox."
+      },
+      {
+        "kind": "info",
+        "t": "notice",
+        "text": "This message includes a file path. Codex may not be able to read the file inside its sandbox."
+      }
+    ],
+    "turn": {
+      "started_at_ms": 1000,
+      "turn": 1,
+      "uncertain": false
+    },
+    "unexpected_reset": false
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 1000, uncertain: false }), waiting: false, exit: None, error: None, last_activity_ms: 1350, conversation: Some(\"019435b7-ae5c-7be2-b081-dc2e37731aa7\"), yolo_latched: false, permission_summary: None, ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false, compacting: false }"
+}

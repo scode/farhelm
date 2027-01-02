@@ -283,17 +283,18 @@ text they describe. A local fallback for an omitted list field expires with that
 | Missing otherwise, including an unknown count at send      | Keep its text in history and say it may have been delivered.                        |
 | No further answer because the run closed                   | Keep its text in history as possibly delivered and settle it by ID after Restart.   |
 
-The app holds prompts from the moment it asks for a `/clear` and while the supervisor reports a clear waiting for the
-agent to name the new conversation. They show as `sending…`. Escape can take one back locally. Only a snapshot with
-exactly one advance in the same known run and no unexpected reset identifies the new conversation. If a reset doesn't
-match the requested clear, give the held prompts back even on a single advance. If the number skips ahead, give the
-prompts back as unsent and explain that the conversation changed again. Send the held prompts to it in order once the
-surface is live and no longer inert, even during setup. Give them back instead if another Farhelm installation takes
-over the host (leaving ordinary network disconnects holding them), if the run closes, if the run or conversation changes
-again, if another clear is already waiting for a conversation or starts before they go out, or if manual compaction is
-outstanding when they would go out (R-KYVNC). Prompts typed during that setup go straight to the host too. Keep them
-held on the same run and number while the clear still waits. Give them back in every other case, including a refused
-clear or one that ends without a new snapshot. A prompt the host has no room for comes back too.
+The app holds prompts from the moment it asks for a `/clear` and while the supervisor reports a clear that has not
+switched to its new conversation yet (`named` is false, R-6A50T). They show as `sending…`. Escape can take one back
+locally. Only a snapshot with exactly one advance in the same known run and no unexpected reset identifies the new
+conversation. If a reset doesn't match the requested clear, give the held prompts back even on a single advance. If the
+number skips ahead, give the prompts back as unsent and explain that the conversation changed again. Send the held
+prompts to it in order once the surface is live and no longer inert, even during setup. Give them back instead if
+another Farhelm installation takes over the host (leaving ordinary network disconnects holding them), if the run closes,
+if the run or conversation changes again, if another clear is already waiting for a conversation or starts before they
+go out, or if manual compaction is outstanding when they would go out (R-KYVNC). Prompts typed during that setup go
+straight to the host too. Keep them held on the same run and number while the clear still waits. Give them back in every
+other case, including a refused clear or one that ends without a new snapshot. A prompt the host has no room for comes
+back too.
 
 Giving prompts back puts the oldest into the open surface's empty, editable box, including its chips under the names
 they showed and its recordings (R-Q6JN1). For a take-back from a queue listing, use the retained chip names for the

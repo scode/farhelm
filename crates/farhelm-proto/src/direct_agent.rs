@@ -248,7 +248,8 @@ pub enum ClearObstacle {
     ConfirmingSetting,
     /// An earlier `/clear` still waits for its new conversation, and a stop can give up on it.
     Clearing,
-    /// An earlier `/clear` got as far as setting up a Guarded conversation, which no stop gives up on (R-BWGME).
+    /// Escape can't cancel the earlier clear. Claude may already have read it, or an older supervisor
+    /// switched a Guarded ACP run before it finished setup (R-BWGME, R-AE47K).
     SettingUp {
         /// Whether Restart is offered. Where it isn't, Stop is the way out (R-3XDE5).
         restart: bool,
@@ -809,12 +810,13 @@ pub struct PendingChange {
 pub enum PendingKind {
     /// The agent's answer to one or more mode or setting changes. Every one up to the shown ID is given up together.
     Settings,
-    /// A conversation clear that is still opening or setting up its new conversation (R-BWGME).
+    /// A clear can still be pending on either side of the switch to the new conversation (R-BWGME).
     Clear {
-        /// Whether a stop can end it. False once a Guarded run's new conversation is being set up: going on there
-        /// without the agent's confirmation could leave it acting without asking (R-3CZP5).
+        /// Whether a stop can end the wait. Claude and a Guarded ACP clear already switched by an
+        /// older supervisor can require Restart or Stop instead (R-AE47K).
         can_give_up: bool,
-        /// Once the agent names the new conversation, a prompt can safely wait for its settings there.
+        /// True once the run has switched. The agent may have supplied the new ID earlier
+        /// (R-6A50T). For the viewer's prompt hold see R-A70GF.
         named: bool,
     },
 }

@@ -442,7 +442,7 @@ fn directives_run_in_order_and_settings_echo() {
     assert_eq!(texts(&agent.until_answer(3)), ["echo: just a question"]);
     agent.send(
         json!({ "jsonrpc": "2.0", "id": 4, "method": "session/set_config_option",
-                       "params": { "configId": "model", "value": "pro" } }),
+                       "params": { "sessionId": "fake-session-1", "configId": "model", "value": "pro" } }),
     );
     let reply = agent.message();
     assert_eq!(reply["result"]["configOptions"][0]["currentValue"], "pro");
@@ -456,13 +456,15 @@ fn directives_run_in_order_and_settings_echo() {
 /// Specified: a second `session/new` answers `<session-id>-2`, with the
 /// model and mode back at their defaults. The client sees a mode update
 /// before the reply confirming its switch in the first conversation.
+/// Until Farhelm commits the clear, it can still need that conversation.
+/// A prompt addressed to it must find its own settings intact.
 #[test]
 fn a_second_session_new_is_a_fresh_conversation() {
     let mut agent = FakeAcp::start(&[]);
     agent.open();
     agent.send(
         json!({ "jsonrpc": "2.0", "id": 2, "method": "session/set_config_option",
-                       "params": { "configId": "model", "value": "pro" } }),
+                       "params": { "sessionId": "fake-session-1", "configId": "model", "value": "pro" } }),
     );
     assert_eq!(
         agent.message()["result"]["configOptions"][0]["currentValue"],
@@ -470,7 +472,7 @@ fn a_second_session_new_is_a_fresh_conversation() {
     );
     agent.send(
         json!({ "jsonrpc": "2.0", "id": 3, "method": "session/set_config_option",
-                       "params": { "configId": "mode", "value": "auto" } }),
+                       "params": { "sessionId": "fake-session-1", "configId": "mode", "value": "auto" } }),
     );
     let notification = agent.message();
     assert_eq!(notification["method"], "session/update");
@@ -486,6 +488,10 @@ fn a_second_session_new_is_a_fresh_conversation() {
     assert_eq!(new["result"]["sessionId"], "fake-session-1-2");
     assert_eq!(new["result"]["configOptions"][0]["currentValue"], "flash");
     assert_eq!(mode_option(&new["result"])["currentValue"], "default");
+    agent.prompt(5, "settings");
+    let seen = agent.until_answer(5);
+    assert_eq!(seen[0]["params"]["sessionId"], "fake-session-1");
+    assert_eq!(texts(&seen), ["auto pro low"]);
 }
 
 /// Why: a process started by Restart resumes or loads the conversation it

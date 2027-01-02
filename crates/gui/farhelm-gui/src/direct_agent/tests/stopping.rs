@@ -1261,13 +1261,12 @@ fn a_change_shows_and_can_be_given_up_after_a_second(cx: &mut TestAppContext) {
     }
 }
 
-/// Why: R-3CZP5, R-BWGME. A Guarded agent whose new conversation is being set up could act without asking if the user
-/// gave up on the wait, so Escape can't end that state. It has to say what can, or the key looks dead.
+/// Escape can't cancel a clear Claude may already have read, or a Guarded ACP clear an older supervisor
+/// already switched (R-BWGME). Without advice on how to end the wait the key would look dead.
 ///
-/// Spec: such a `/clear` reads `Starting a new conversation` once it has lasted a second, and at ten seconds names
-/// Restart as the way out if it is stuck. An Escape before that sends nothing and adds the words at once. All steps of a `/clear` count as
-/// one wait, each with an ID of its own: from one that could still be given up, over the new conversation's reattach,
-/// to a later one. A change of another run under a known ID is a new one.
+/// Count one wait across reattachment and changes of step ID. Show Restart after ten seconds or on Escape,
+/// whichever comes first, without sending a stop. Show Stop if Restart becomes unavailable. Reusing an ID
+/// in a different run starts a new wait.
 #[gpui::test]
 fn a_clear_that_cannot_be_given_up_names_the_way_out(cx: &mut TestAppContext) {
     let waiting = "Starting a new conversation";

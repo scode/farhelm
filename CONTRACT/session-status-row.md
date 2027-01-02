@@ -422,6 +422,9 @@ user asked for that was still unanswered when output was lost (R-2G0T3) or when 
 (R-HCKBW). Its hover and screen-reader text say only that the agent may have run without permission checks, since the
 old flag cannot say which case applies, and keep the launch description.
 
+In Antigravity (Farhelm) a new conversation that a `/clear` dropped before switching to it never was the root. Nothing
+it reported leaves any of these warnings, since it never took a prompt (R-3CZP5).
+
 For Codex (Farhelm), the opening reply or a root settings update reporting unrestricted access latches the warning even
 though it also fails a Guarded run (R-072SE). A child's update or an inability to verify Guarded alone gives no such
 evidence.

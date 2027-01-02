@@ -637,12 +637,12 @@ starting to ready is the visible transition: `◐ Starting…` goes and the elbo
 already runs at that move, the activity line shows that turn instead. After a Restart the new run starts again from
 `◐ Starting…`.
 
-A `/clear` that opens a fresh conversation (R-BWGME) but fails the run during setup (R-3CZP5) reads as failed in the
-same words, which say that the setup failed rather than naming startup. A failed agent keeps its transcript and takes no
-prompts (R-0HQSX). An agent that had set up its protocol session reads as having lost its connection, in red, and not as
-a failed start, when its protocol stream ends or Farhelm gives up on the session
-(`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-FW5K0) while its process still runs. Once the agent exits,
-the activity line reads `Ended` whatever its startup did.
+In Antigravity (Farhelm), a Guarded `/clear` that had already left the old conversation when Farhelm was updated can
+still fail the run during setup (R-AE47K). It reads as failed in the same words, which say that the setup failed rather
+than naming startup. A failed agent keeps its transcript and takes no prompts (R-0HQSX). An agent that had set up its
+protocol session reads as having lost its connection, in red, and not as a failed start, when its protocol stream ends
+or Farhelm gives up on the session (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-FW5K0) while its process
+still runs. Once the agent exits, the activity line reads `Ended` whatever its startup did.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_change_shows_and_can_be_given_up_after_a_second,
@@ -1011,10 +1011,12 @@ is no separate stop button for each task. To end the session and its commands, u
 
 The built-in `/clear` leaves the queue alone (R-QHC43). While it waits for a new conversation, the app holds the user's
 messages, shown as `sending…`. Escape can take them back here too. They go to the new conversation in order or come
-back, never to the old one. Closing the app loses them. Once the agent names the new conversation, messages can wait on
-the host for its settings. A prompt from another agent waits on the host throughout and goes to whichever conversation
-the clear leaves. Claude (Farhelm) returns those waiting prompts for recall on timeout or reset. If Claude resets the
-conversation independently of the requested clear, the app gives back the prompts it held for that request.
+back, never to the old one. Closing the app loses them. Antigravity (Farhelm) opens the new conversation only once its
+model and effort are settled and, in a Guarded session, its permission mode is confirmed. In Claude (Farhelm) messages
+can wait on the host while setup goes on after the switch. A prompt from another agent waits on the host throughout and
+goes to whichever conversation the clear leaves. Claude (Farhelm) returns those waiting prompts for recall on timeout or
+reset. If Claude resets the conversation independently of the requested clear, the app gives back the prompts it held
+for that request.
 
 While a blocking form waits (R-YC4WY), open or put away, Enter keeps the draft and says to answer the question first.
 `/clear` is refused the same way (R-QHC43). Prompts the host already holds stay held. Escape puts an open form away,
@@ -1482,11 +1484,11 @@ because of work, a message, a permission request, a question, a setting change o
 once its reason changes or ends, even if something else still blocks the command. Leave other warnings alone and never
 retry the command. Escape ends a turn, takes back a waiting message, refuses a request, puts away a form, and gives up
 on an unanswered setting change or on a clear when the agent allows it (R-ATSYP). Escape shows how to stop the session
-instead during a Claude (Farhelm) clear or when Antigravity (Farhelm) is setting up a new Guarded conversation. In Codex
-(Farhelm) also refuse `/clear` while checking a model or effort switch after a turn. Ask the user to try again shortly.
-Escape cannot cancel that check. It can hold a waiting start for at most two seconds (R-H7VBZ). Without a waiting start,
-`/clear` can remain unavailable until the settings read times out after 60 seconds. Otherwise the running agent is asked
-for a fresh conversation. Only once it names a valid new one does Farhelm clear the transcript and update the
+instead during a Claude (Farhelm) clear. In Codex (Farhelm) also refuse `/clear` while checking a model or effort switch
+after a turn. Ask the user to try again shortly. Escape cannot cancel that check. It can hold a waiting start for at
+most two seconds (R-H7VBZ). Without a waiting start, `/clear` can remain unavailable until the settings read times out
+after 60 seconds. Otherwise the running agent is asked for a fresh conversation. Only once it names a valid new one,
+which Antigravity (Farhelm) must also have finished setting up, does Farhelm clear the transcript and update the
 conversation Restart resumes when the agent supports continuing. Opening a new conversation also removes from Up the
 messages the old conversation's agent didn't get or may not have got (R-ATSYP). A refused or failed clear that opens
 nothing removes none. Farhelm never retries the command on a guess. Uploaded files stay on the host, and chips still in
@@ -1494,8 +1496,8 @@ the editor stay there. If a reconnect leaves a message's fate unknown, the app s
 (R-A70GF).
 
 Background work alone does not prevent `/clear`. The new conversation opens with a warning that names what keeps running
-and says that Restart ends it, or Stop where Restart isn't offered. In Codex (Farhelm) only the committed switch counts
-as opening a new conversation (R-FWH6F).
+and says that Restart ends it, or Stop where Restart isn't offered. In Codex (Farhelm, R-FWH6F) and Antigravity
+(Farhelm) only the committed switch counts as opening a new conversation.
 
 When a reconnect cuts off a `/clear` or a setting change before its outcome is known, and the refreshed session shows it
 neither done nor pending, a note outside the transcript says that it may not have gone through, or gives the refusal

@@ -244,17 +244,17 @@ pub(crate) fn mid_turn_core() -> Core {
 }
 
 /// A core whose user cleared the conversation (`/clear`) after its first
-/// turn, with the fresh conversation not yet ready: format 2's own state.
+/// turn. The old conversation owns the transcript through both steps.
 ///
 /// The launch is Guarded with model `pro` and an initial prompt, answered
 /// in conversation `conv-1` and done. With `configuring` false, the clear's
 /// `session/new` is out, given a position and not yet written (the
 /// driver's clearing phase and its `new_conversation` request, and an
 /// intent of the `new_conversation` kind). With `configuring` true, the
-/// agent has named the new conversation `conv-2` (transcript cleared), the
+/// agent has named the candidate `conv-2`, the
 /// switch to Guarded's `auto` is out and unwritten, the step carrying the
-/// model `pro` waits behind it (resolved only when due), and a prompt sent
-/// meanwhile is held.
+/// model `pro` waits behind it (resolved only when due), and a prompt
+/// delivered by another agent waits for whichever conversation survives.
 ///
 /// The golden checkpoints are encoded from this core, so its messages, IDs
 /// and positions must not change.
@@ -341,7 +341,7 @@ pub(crate) fn clearing_core_of(guarded: bool, configuring: bool) -> Core {
             },
             1_012,
         )
-        .expect("held for the new conversation");
+        .expect("held until the clear finishes");
         core.assign(8_192);
     }
     core.take_fresh();
@@ -434,19 +434,15 @@ fn base_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// The states format 2 added: a clear in flight ([`clearing_core`]),
-/// waiting for the agent's `session/new` answer and setting up the new
-/// conversation.
+/// The same two points in an ACP clear have been pinned since format 2.
+/// From format 20 on, both still have the old conversation.
 fn clear_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     vec![
         (
             "clear-opening",
             encode(clearing_core(false).checkpoint_body()),
         ),
-        (
-            "clear-configuring",
-            encode(clearing_core(true).checkpoint_body()),
-        ),
+        ("clear-configuring", configuring_fixture(false)),
     ]
 }
 
@@ -832,8 +828,77 @@ pub(crate) fn codex_steers() -> Core {
     core
 }
 
-/// Format 19's own state beside everything the earlier formats pin.
+/// Record Guarded's confirmation while the model is still outstanding.
+/// In the second case the agent kept a different asking mode, then
+/// contradicted it in a notification. The adopter owes both a warning
+/// and another request, even if the model reply says nothing about mode.
+fn configuring_fixture(doubt: bool) -> Vec<u8> {
+    let mut core = clearing_core(true);
+    let (start, bytes) = core.next_unsent().unwrap();
+    let mode: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(mode["params"]["value"], "auto");
+    core.acknowledged(start + bytes.len() as u64, InputOutcome::Written);
+    let confirmed = if doubt { "default" } else { "auto" };
+    stdout(
+        &mut core,
+        &line(json!({"id":mode["id"],"result":{"configOptions":fixture_options(confirmed)}})),
+        1_013,
+    );
+    assert!(core.assign(12_288));
+    let model: Value = serde_json::from_slice(&core.next_unsent().unwrap().1).unwrap();
+    assert_eq!(model["id"], 7);
+    assert_eq!(model["params"]["configId"], "model");
+    if doubt {
+        let mut options = fixture_options("accept-edits");
+        options[0]["options"][0] = json!({"value":"accept-edits","name":"Accept edits"});
+        for update in [
+            json!({"sessionUpdate":"config_option_update","configOptions":options}),
+            json!({"sessionUpdate":"available_commands_update",
+                "availableCommands":[{"name":"review","description":"Review"}]}),
+            json!({"sessionUpdate":"tool_call","toolCallId":"hook","title":"Hook","status":"completed"}),
+        ] {
+            stdout(
+                &mut core,
+                &line(json!({"method":"session/update",
+                "params":{"sessionId":"conv-2","update":update}})),
+                1_014,
+            );
+        }
+    }
+    let body = core.checkpoint_body();
+    let candidate = &body.driver["clear"]["candidate"];
+    assert_eq!(candidate["confirmed_mode"], confirmed);
+    if doubt {
+        assert_eq!(candidate["doubt"], true);
+        assert!(candidate["update"].is_object());
+        assert_eq!(candidate["tool_state_lost"], "clear_setup");
+        assert_eq!(candidate["commands"].as_array().unwrap().len(), 1);
+        assert!(!candidate["warnings"].as_array().unwrap().is_empty());
+    }
+    encode(body)
+}
+
+/// Format 19's two clears straddle the old switch. Adopting the actual
+/// bytes keeps these distinct even after a second supervisor takes over.
+fn legacy_clear(name: &str) -> Vec<u8> {
+    std::fs::read(golden_dir(FORMAT_V19).join(format!("{name}.blob"))).unwrap()
+}
+
+/// Pin conversions as well as clears this build can start itself.
 fn written_fixtures() -> Vec<(&'static str, Vec<u8>)> {
+    let mut fixtures = format_nineteen_fixtures();
+    fixtures.push(("clear-doubt", configuring_fixture(true)));
+    for (old, new) in [
+        ("clear-opening", "clear-converted"),
+        ("clear-configuring", "clear-switched"),
+    ] {
+        fixtures.push((new, encode(adopted(&legacy_clear(old)).checkpoint_body())));
+    }
+    fixtures
+}
+
+/// Format 19 added the Claude adapter that reports effort.
+fn format_nineteen_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut fixtures = format_eighteen_fixtures();
     let [ready, compact] = crate::direct_agent::claude::tests::compact_fixtures(4);
     fixtures.push(("claude-v4-ready", ready));
@@ -1227,7 +1292,7 @@ const STREAM_TYPED: [(&str, &str); 4] = [
     ("driver", "plan"),
 ];
 
-/// A format 1 blob's header and body without its [`STREAM_TYPED`] parts:
+/// A blob's header and body without its [`STREAM_TYPED`] parts:
 /// the checkpoint format's own fields, which never change once shipped.
 ///
 /// A delivery intent's `bytes` is compared as the JSON message it
@@ -1247,6 +1312,21 @@ fn frozen_part(blob: &[u8]) -> (Vec<u8>, serde_json::Value) {
             .as_object_mut()
             .unwrap_or_else(|| panic!("a {section} section"))
             .remove(field);
+    }
+    // Candidate menus and commands use the same stream types as meta.
+    // The confirmation, setup steps and other driver fields stay frozen.
+    if let Some(candidate) = body
+        .pointer_mut("/driver/clear/candidate")
+        .and_then(Value::as_object_mut)
+    {
+        candidate.remove("commands");
+        for key in ["settings", "update"] {
+            if let Some(menu) = candidate.get_mut(key).and_then(Value::as_object_mut) {
+                for field in ["modes", "current_mode", "config_options"] {
+                    menu.remove(field);
+                }
+            }
+        }
     }
     if let Some(intents) = body["runtime"]["intents"].as_array_mut() {
         for intent in intents {
@@ -1783,20 +1863,29 @@ fn format_eighteen_blobs_match_the_golden_fixtures() {
     check_adopted(FORMAT_V18, &names);
 }
 
-/// Pin the writer as well as adoption. Renaming a saved field could
-/// strand a host in mid-compaction or lose a steer Codex still holds.
+/// An upgrade from format 19 can still find a clear past its switch,
+/// or a Claude session that already reported an effort.
 #[test]
-fn format_19_writes_and_adopts_its_goldens() {
+fn format_nineteen_blobs_match_the_golden_fixtures() {
+    let written = format_nineteen_fixtures();
+    let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+    check_adopted(FORMAT_V19, &names);
+}
+
+/// Pin the writer as well as adoption. The pending clear and candidate
+/// have no representation in the old conversation's visible settings.
+#[test]
+fn format_20_writes_and_adopts_its_goldens() {
     let written = written_fixtures();
     let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-    let goldens = check_adopted(FORMAT_V19, &names);
+    let goldens = check_adopted(FORMAT_V20, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
         let (_, golden_body) = frozen_part(&golden);
         assert_eq!(
             written_header,
-            header(FORMAT_V19),
-            "this build writes format 19"
+            header(FORMAT_V20),
+            "this build writes format 20"
         );
         assert_eq!(
             written_body, golden_body,
@@ -1829,7 +1918,7 @@ fn claude_adoption_requires_the_matching_launch_kind() {
     ));
 }
 
-/// Writes format 19's golden fixtures that do not exist yet. Run by hand
+/// Writes format 20's golden fixtures that do not exist yet. Run by hand
 /// when adding a fixture or a format; never to make a failing comparison
 /// pass. It only creates files: an existing fixture is the record of bytes
 /// that running hosts hold. It never writes an older format's directory:
@@ -1839,7 +1928,7 @@ fn claude_adoption_requires_the_matching_launch_kind() {
 #[ignore = "writes tests/fixtures/direct-agent-checkpoint; run by hand only when adding fixtures"]
 fn write_golden_fixtures() {
     use std::io::Write as _;
-    let dir = golden_dir(FORMAT_V19);
+    let dir = golden_dir(FORMAT_V20);
     std::fs::create_dir_all(&dir).expect("fixture directory");
     for (name, blob) in written_fixtures() {
         let mut view = serde_json::to_vec_pretty(&restored_view(name, &blob)).expect("encodes");
@@ -2051,9 +2140,9 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
 ///
 /// Specified: a core setting up a fresh conversation checkpoints in the
 /// format this build writes, and that blob decodes and restores to a core
-/// whose own checkpoint is the same blob, still in the new conversation
-/// with the held prompt
-/// waiting. Under format 1's header, that body, the body of a clear whose
+/// whose own checkpoint is the same blob, still in the old conversation
+/// with the held prompt waiting. Under format 1's header, a setup saved
+/// after the switch by an older supervisor, the body of a clear whose
 /// `session/new` is still unwritten, and a body whose driver is idle but
 /// whose record still holds that `session/new`, each with its driver state
 /// in format 1's shape otherwise, are refused as an unreadable body, never
@@ -2062,7 +2151,7 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
 fn a_clear_in_flight_restores_to_the_same_checkpoint() {
     let mut core = clearing_core(true);
     let blob = encode(core.checkpoint_body());
-    assert_eq!(blob[..6], header(FORMAT_V19)[..], "written in format 19");
+    assert_eq!(blob[..6], header(FORMAT_V20)[..], "written in format 20");
     let restored = decode(&blob).expect("decodes");
     let (driver, protocol) = restore_driver(
         AgentKind::AntigravityAcp,
@@ -2074,7 +2163,7 @@ fn a_clear_in_flight_restores_to_the_same_checkpoint() {
         Core::restore(restored, core.offset(), driver, protocol).expect("consistent prompt state");
     assert_eq!(encode(again.checkpoint_body()), blob);
     let status = again.status();
-    assert_eq!(status.conversation.as_deref(), Some("conv-2"));
+    assert_eq!(status.conversation.as_deref(), Some("conv-1"));
     let DirectAgentOutput::Snapshot(snapshot) = again.snapshot() else {
         panic!("a snapshot")
     };
@@ -2084,12 +2173,15 @@ fn a_clear_in_flight_restores_to_the_same_checkpoint() {
         "the prompt held through the clear"
     );
 
-    let opening = encode(clearing_core(false).checkpoint_body());
+    let opening = legacy_clear("clear-opening");
     let mut idle_driver = body_of(&opening);
     idle_driver["driver"] = body_of(&encode(mid_turn_core().checkpoint_body()))["driver"].clone();
     let older = |blob: &[u8]| with_older_driver(body_of(blob));
     for (what, v1) in [
-        ("a clear setting up", blob_in(FORMAT_V1, &older(&blob))),
+        (
+            "a clear setting up",
+            blob_in(FORMAT_V1, &older(&legacy_clear("clear-configuring"))),
+        ),
         ("a clear opening", blob_in(FORMAT_V1, &older(&opening))),
         (
             "a clear's message alone",
@@ -2128,8 +2220,10 @@ fn a_clear_in_flight_restores_to_the_same_checkpoint() {
 #[test]
 fn format_one_refuses_a_clears_driver_state_without_its_message() {
     let ready = json!({ "t": "ready" });
-    let older_without_messages = |mut core: Core| {
-        let mut body = with_older_driver(body_of(&encode(core.checkpoint_body())));
+    // Start from format 19 so the carried model is in the run's own
+    // startup steps, where format 2 kept it.
+    let older_without_messages = |name| {
+        let mut body = with_older_driver(body_of(&legacy_clear(name)));
         body["runtime"]["intents"] = json!([]);
         body
     };
@@ -2140,7 +2234,7 @@ fn format_one_refuses_a_clears_driver_state_without_its_message() {
     let reads = |body: &serde_json::Value| decode(&blob_in(FORMAT_V1, body)).is_ok();
 
     // The clear's `session/new` is written and its answer pending.
-    let opening = older_without_messages(clearing_core(false));
+    let opening = older_without_messages("clear-opening");
     assert_eq!(opening["driver"]["phase"], json!({ "t": "clearing" }));
     let is_new_conversation =
         |request: &serde_json::Value| request["call"] == json!({ "t": "new_conversation" });
@@ -2178,7 +2272,7 @@ fn format_one_refuses_a_clears_driver_state_without_its_message() {
     assert!(reads(&answered), "premise: only the request refused it");
 
     // The agent named the new conversation; the model waits to be carried.
-    let mut carrying = older_without_messages(clearing_core(true));
+    let mut carrying = older_without_messages("clear-configuring");
     carrying["driver"]["phase"] = ready;
     assert!(
         !carrying["driver"]["requests"]
@@ -2213,6 +2307,322 @@ fn format_one_refuses_a_clears_driver_state_without_its_message() {
     );
 }
 
+// ---- ACP clears across the switch to format 20 ------------------------------------
+
+/// Consume the one saved setup request as written, then feed its answer.
+/// Checking the request first catches an adoption that repeats an earlier
+/// step or applies a carried setting to the old conversation.
+fn answer_clear(core: &mut Core, id: u64, option: Option<&str>, result: Value) {
+    core.assign(16_384 + id * 1_024);
+    let (start, bytes) = core.next_unsent().expect("a clear request");
+    let request: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(request["id"], id);
+    if let Some(option) = option {
+        assert_eq!(request["method"], "session/set_config_option");
+        assert_eq!(request["params"]["sessionId"], "conv-2");
+        assert_eq!(request["params"]["configId"], option);
+    } else {
+        assert_eq!(request["method"], "session/new");
+    }
+    core.acknowledged(start + bytes.len() as u64, InputOutcome::Written);
+    assert!(core.delivered());
+    stdout(core, &line(json!({"id":id,"result":result})), 2_000 + id);
+}
+
+/// A second adoption must preserve whether the clear can still go back.
+/// In either case the same mode and model requests finish the setup,
+/// and the conversation counter advances exactly once across both saves.
+#[test]
+fn older_clears_finish_on_their_own_side_of_the_switch() {
+    for (name, switched) in [("clear-opening", false), ("clear-configuring", true)] {
+        let mut first = adopted(&legacy_clear(name));
+        let saved = first.checkpoint_body();
+        assert_eq!(saved.driver.get("clear").is_none(), switched);
+        let mut core = adopted(&encode(saved));
+        if !switched {
+            assert_eq!(snapshot_of(&core).pending.unwrap().id, 5);
+            answer_clear(
+                &mut core,
+                5,
+                None,
+                json!({
+                    "sessionId":"conv-2","configOptions":fixture_options("default")
+                }),
+            );
+        }
+        answer_clear(
+            &mut core,
+            6,
+            Some("mode"),
+            json!({"configOptions":fixture_options("auto")}),
+        );
+        assert_eq!(snapshot_of(&core).conversation, u64::from(switched));
+        assert_eq!(
+            core.status().conversation.as_deref(),
+            Some(if switched { "conv-2" } else { "conv-1" })
+        );
+        answer_clear(&mut core, 7, Some("model"), json!({}));
+        core.recorded_through(core.input_mark());
+        assert_eq!(core.status().conversation.as_deref(), Some("conv-2"));
+        let snapshot = snapshot_of(&core);
+        assert_eq!(snapshot.conversation, 1);
+        assert!(snapshot.pending.is_none());
+        assert_eq!(snapshot.meta.config_options[0].current, "pro");
+        if switched {
+            let prompt = write_one(&mut core);
+            assert_eq!(prompt["method"], "session/prompt");
+            assert_eq!(prompt["params"]["sessionId"], "conv-2");
+        }
+    }
+}
+
+/// A format 19 supervisor already discarded the old conversation.
+/// Interrupting the unwritten model step must fail a Guarded run without
+/// sending the held prompt. Other launches can still use the new one.
+#[test]
+fn interrupted_legacy_setup_stays_in_the_new_conversation() {
+    use crate::direct_agent::driver::DriverPhase;
+    use farhelm_proto::direct_agent::StopTarget;
+
+    let mut core = adopted(&legacy_clear("clear-configuring"));
+    answer_clear(
+        &mut core,
+        6,
+        Some("mode"),
+        json!({"configOptions":fixture_options("auto")}),
+    );
+    assert!(core.assign(12_288));
+    let mut saved = body_of(&encode(core.checkpoint_body()));
+    assert_eq!(saved["driver"]["requests"][0]["call"]["option_id"], "model");
+    for guarded in [true, false] {
+        // The golden starts Guarded. After the mode step both launches
+        // can have the same outstanding call and the same reported mode.
+        saved["plan"]["guarded"] = json!(guarded);
+        for interruption in ["gap", "closed", "stop"] {
+            let mut core = adopted(&blob_of(&saved));
+            let pending = snapshot_of(&core).pending.unwrap();
+            assert_eq!(pending.id, 7);
+            assert_eq!(snapshot_of(&core).queued_prompts.len(), 1);
+            let (start, bytes) = core.next_unsent().unwrap();
+            match interruption {
+                "gap" => core.on_gap(0, 1, 3_000),
+                "closed" => {
+                    core.reconcile(&info(start + bytes.len() as u64, start, StdinState::Closed))
+                }
+                "stop" => {
+                    core.on_input(
+                        DirectAgentInput::Stop {
+                            target: StopTarget::Pending { id: pending.id },
+                        },
+                        3_000,
+                    )
+                    .unwrap();
+                    if guarded {
+                        assert_eq!(snapshot_of(&core).pending, Some(pending));
+                        assert_eq!(snapshot_of(&core).queued_prompts.len(), 1);
+                        continue;
+                    }
+                }
+                _ => unreachable!(),
+            }
+            let body = core.checkpoint_body();
+            assert_eq!(body.driver["session_id"], "conv-2");
+            assert!(snapshot_of(&core).pending.is_none());
+            if guarded {
+                assert!(
+                    matches!(core.status().phase, DriverPhase::Failed(_)),
+                    "{interruption}"
+                );
+                assert!(body.runtime.intents.iter().all(|i| i.prompt_id.is_none()));
+            } else {
+                assert_eq!(core.status().phase, DriverPhase::Ready);
+                assert!(
+                    core.take_fresh().iter().any(|event| matches!(event,
+                        DirectAgentOutput::Notice { text, .. } if text.contains("model or effort")
+                    )),
+                    "{interruption}"
+                );
+            }
+        }
+    }
+}
+
+/// Exercise both halves of admission. A driver can reject an impossible
+/// combination of fields even when the header admits each separately.
+fn accepts_driver(kind: AgentKind, blob: &[u8]) -> bool {
+    decode(blob)
+        .and_then(|saved| restore_driver(kind, &saved.protocol, saved.driver))
+        .is_ok()
+}
+
+/// Even an explicit null belongs to the format that introduced the key.
+/// The new tool loss cause can outlive the clear, so gate it separately.
+#[test]
+fn clear_state_requires_format_twenty_and_acp() {
+    let opening = body_of(&encode(clearing_core(false).checkpoint_body()));
+    let clear = &opening["driver"]["clear"];
+    assert_eq!(clear["id"], 5);
+    for format in FORMAT_V1..FORMAT_V20 {
+        let mut body = golden_mid_turn(format, false);
+        assert!(decode(&blob_in(format, &body)).is_ok());
+        for value in [Value::Null, clear.clone()] {
+            body["driver"]["clear"] = value;
+            assert!(decode(&blob_in(format, &body)).is_err(), "format {format}");
+        }
+        body["driver"].as_object_mut().unwrap().remove("clear");
+        // Serde also accepts a unit variant as a one-key object.
+        for loss in [json!("clear_setup"), json!({"clear_setup":null})] {
+            body["driver"]["tool_state_lost"] = loss;
+            assert!(decode(&blob_in(format, &body)).is_err(), "format {format}");
+        }
+    }
+    for (kind, name) in [
+        (AgentKind::CodexDirect, "codex-initial"),
+        (AgentKind::ClaudeDirect, "claude-initial"),
+    ] {
+        let mut body =
+            body_of(&std::fs::read(golden_dir(FORMAT_V20).join(format!("{name}.blob"))).unwrap());
+        assert!(accepts_driver(kind, &blob_of(&body)));
+        for value in [Value::Null, clear.clone()] {
+            body["driver"]["clear"] = value;
+            assert!(!accepts_driver(kind, &blob_of(&body)));
+        }
+    }
+}
+
+/// The request ID is what Escape names. A stale ID, an aliased
+/// conversation or conflicting work would leave adoption unable to tell
+/// what it is safe to cancel or where the held prompt can go.
+#[test]
+fn a_clear_must_match_its_outstanding_request() {
+    let accepts = |body: &Value| accepts_driver(AgentKind::AntigravityAcp, &blob_of(body));
+    let mut opening = body_of(&encode(clearing_core(false).checkpoint_body()));
+    assert!(accepts(&opening));
+    opening["driver"]["clear"]["id"] = json!(4);
+    assert!(!accepts(&opening));
+    opening["driver"].as_object_mut().unwrap().remove("clear");
+    assert!(!accepts(&opening));
+
+    let good = body_of(&configuring_fixture(false));
+    assert!(accepts(&good));
+    let request = &good["driver"]["requests"][0];
+    assert_eq!(request["id"], 7);
+    let mut extra = request.clone();
+    extra["id"] = json!(6);
+    let mut user = extra.clone();
+    user["call"]["startup"] = json!(false);
+    let pending = golden_mid_turn(FORMAT_V19, false);
+    let forms = body_of(&questions_fixture());
+    for (path, value) in [
+        ("/phase/t", json!("ready")),
+        ("/requests", json!([])),
+        ("/requests", json!([request, extra])),
+        ("/requests", json!([request, user])),
+        ("/turn", pending["driver"]["turn"].clone()),
+        ("/permissions", pending["driver"]["permissions"].clone()),
+        ("/questions", forms["driver"]["questions"].clone()),
+        ("/clear/id", json!(7)),
+        ("/clear/id", json!(8)),
+        ("/clear/candidate/session_id", json!("conv-1")),
+        ("/clear/candidate/session_id", json!("")),
+        ("/clear/candidate/session_id", json!("x".repeat(129))),
+        ("/clear/candidate/session_id", json!("bad\nid")),
+    ] {
+        let mut changed = good.clone();
+        if path == "/questions" {
+            changed["driver"]["questions"] = value;
+        } else {
+            *changed["driver"].pointer_mut(path).unwrap() = value;
+        }
+        assert!(!accepts(&changed), "{path}");
+    }
+}
+
+/// Future stream fields in both menus and the command list must leave the
+/// clear usable. The warning, repeated request and tool guard belong to
+/// this candidate even though none appeared in the pre-switch snapshot.
+#[test]
+fn a_candidates_stream_fields_survive_an_upgrade() {
+    let mut body = body_of(&configuring_fixture(true));
+    let candidate = &mut body["driver"]["clear"]["candidate"];
+    for key in ["settings", "update"] {
+        candidate[key]["future"] = json!(true);
+        candidate[key]["modes"][0]["future"] = json!(true);
+        candidate[key]["config_options"][0]["future"] = json!(true);
+    }
+    candidate["commands"][0]["future"] = json!(true);
+    let mut core = adopted(&blob_of(&body));
+    assert!(core.driver_deadline_ms().is_none());
+    assert!(snapshot_of(&core).meta.commands.is_empty());
+    answer_clear(&mut core, 7, Some("model"), json!({}));
+    assert_eq!(snapshot_of(&core).pending.unwrap().id, 5);
+    assert!(core.assign(24_576));
+    let repeat: Value = serde_json::from_slice(&core.next_unsent().unwrap().1).unwrap();
+    assert_eq!(repeat["params"]["value"], "default");
+    let mut core = adopted(&encode(core.checkpoint_body()));
+    let mut options = fixture_options("default");
+    options[1]["currentValue"] = json!("pro");
+    answer_clear(&mut core, 8, Some("mode"), json!({"configOptions":options}));
+    let snapshot = snapshot_of(&core);
+    assert_eq!(snapshot.conversation, 1);
+    assert_eq!(snapshot.meta.commands[0].name, "review");
+    assert_eq!(snapshot.meta.current_mode.as_deref(), Some("default"));
+    assert_eq!(
+        core.checkpoint_body().driver["tool_state_lost"],
+        "clear_setup"
+    );
+    let warning = body["driver"]["clear"]["candidate"]["warnings"][0]
+        .as_str()
+        .unwrap();
+    assert!(core.take_fresh().iter().any(|event| matches!(
+        event, DirectAgentOutput::Notice { kind: NoticeKind::Warning, text } if text == warning
+    )));
+    assert_eq!(write_one(&mut core)["params"]["sessionId"], "conv-2");
+}
+
+/// Damage to either saved menu costs the clear alone. A reply in the
+/// journal cannot repair the evidence, even across another checkpoint
+/// before replay finishes. Only settlement can release the waiting prompt.
+#[test]
+fn unreadable_settings_never_confirm_a_clear() {
+    for key in ["settings", "update"] {
+        for bad in [
+            json!("broken"),
+            json!([{"id":"x".repeat(farhelm_proto::direct_agent::DIRECT_AGENT_MAX_ID_BYTES + 1),"name":"bad"}]),
+        ] {
+            let mut body = body_of(&configuring_fixture(true));
+            body["driver"]["clear"]["candidate"][key]["modes"] = bad;
+            let mut core = adopted(&blob_of(&body));
+            assert_eq!(snapshot_of(&core).queued_prompts.len(), 1);
+            assert_eq!(core.driver_deadline_ms(), Some(0));
+            answer_clear(
+                &mut core,
+                7,
+                Some("model"),
+                json!({"configOptions":fixture_options("auto")}),
+            );
+            assert!(core.delivered(), "no repeated request or prompt in replay");
+            let saved = core.checkpoint_body();
+            assert_eq!(saved.driver["requests"][0]["id"], 7);
+            let mut core = adopted(&encode(saved));
+            assert_eq!(core.driver_deadline_ms(), Some(0));
+            assert_eq!(snapshot_of(&core).queued_prompts.len(), 1);
+            core.settle_driver_deadline(3_000);
+            assert!(core.driver_deadline_ms().is_none());
+            assert!(snapshot_of(&core).pending.is_none());
+            assert_eq!(core.status().conversation.as_deref(), Some("conv-1"));
+            assert!(core.take_fresh().iter().any(|event| matches!(event,
+                DirectAgentOutput::Notice {kind:NoticeKind::Warning,text}
+                    if text.contains("not cleared") && text.contains("settings")
+            )));
+            let prompt = write_one(&mut core);
+            assert_eq!(prompt["method"], "session/prompt");
+            assert_eq!(prompt["params"]["sessionId"], "conv-1");
+            assert_eq!(prompt["params"]["prompt"][0]["text"], "after the clear");
+        }
+    }
+}
+
 // ---- Prompt state across upgrades ---------------------------------------------
 
 /// A viewer on an older build could get a prompt into the queue
@@ -2220,8 +2630,8 @@ fn format_one_refuses_a_clears_driver_state_without_its_message() {
 /// adoption only the later relay may reach the old conversation.
 #[test]
 fn a_failed_opening_keeps_legacy_prompts_out_of_the_old_conversation() {
-    let mut body = body_of(&encode(clearing_core(false).checkpoint_body()));
-    remove_prompt_record(&mut body);
+    let mut body =
+        body_of(&std::fs::read(golden_dir(FORMAT_V9).join("clear-opening.blob")).unwrap());
     body["driver"]["queued"] = json!([
         {"text":"keep this","attachments":[],"prompt_id":"old"},
         {"text":"take this back","attachments":[],"prompt_id":"back"}
@@ -2614,7 +3024,7 @@ fn switch_checks_require_format_twelve() {
     assert!(sent.remove("before").is_some());
     assert!(sent.remove("check").is_some());
     assert!(decode(&blob_in(FORMAT_V11, &body)).is_ok());
-    for format in FORMAT_V12..=FORMAT_V19 {
+    for format in FORMAT_V12..=FORMAT_V20 {
         assert!(
             decode(&blob_in(format, &body)).is_err(),
             "format {format} must name the check"
@@ -3030,7 +3440,7 @@ fn body_of(blob: &[u8]) -> serde_json::Value {
 
 /// `body` under the header of the format this build writes.
 fn blob_of(body: &serde_json::Value) -> Vec<u8> {
-    blob_in(FORMAT_V19, body)
+    blob_in(FORMAT_V20, body)
 }
 
 /// `body` under format `format`'s header, whatever the body holds.
@@ -3257,7 +3667,7 @@ type Break = Box<dyn Fn(&mut serde_json::Value)>;
 ///
 /// Specified: short, foreign, newer-format, non-object, unknown-field,
 /// over-bound, overlapping and non-base64 blobs are each `Unreadable`; only
-/// a format past 19 counts as a newer Farhelm's (format 0 is corruption).
+/// a format past 20 counts as a newer Farhelm's (format 0 is corruption).
 #[test]
 fn malformed_blobs_are_unreadable() {
     let good = encode(mid_turn_core().checkpoint_body());
@@ -3265,12 +3675,12 @@ fn malformed_blobs_are_unreadable() {
     assert!(matches!(decode(b"FHD"), Err(Unreadable::Short(3))));
     assert!(matches!(decode(b"FHTS\x00\x01{}"), Err(Unreadable::Magic)));
     let mut newer = good.clone();
-    newer[5] = 20;
+    newer[5] = 21;
     let Err(refusal) = decode(&newer) else {
-        panic!("format 20 is unknown");
+        panic!("format 21 is unknown");
     };
-    assert_eq!(refusal, Unreadable::Format(20));
-    assert!(refusal.is_newer_format(), "format 20 is a newer writer's");
+    assert_eq!(refusal, Unreadable::Format(21));
+    assert!(refusal.is_newer_format(), "format 21 is a newer writer's");
     let mut ancient = good.clone();
     ancient[5] = 0;
     let Err(refusal) = decode(&ancient) else {
@@ -3750,7 +4160,7 @@ fn a_waiting_prompts_id_requires_format_seven() {
 /// a journal, and ACP must refuse even one.
 #[test]
 fn compact_intents_require_format_seventeen_and_a_supporting_driver() {
-    for format in FORMAT_V1..=FORMAT_V19 {
+    for format in FORMAT_V1..=FORMAT_V20 {
         let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).unwrap();
         let mut body = body_of(&golden);
         body["runtime"]["intents"] =
@@ -4265,7 +4675,7 @@ fn transcript_recordings_require_format_six_and_valid_metadata() {
         recordings,
         prompt_id: None,
     };
-    for format in FORMAT_V1..=FORMAT_V19 {
+    for format in FORMAT_V1..=FORMAT_V20 {
         let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
         let mut body = body_of(&golden);
         let mut check = |list: Value, expected| {
@@ -4332,7 +4742,7 @@ fn a_failed_load_restores_only_known_finish_times() {
     // Give the two histories different turn IDs so the replacement
     // stays observable even when both timestamps disappear.
     body["runtime"]["transcript"] = json!([finish(2, Some(61))]);
-    for format in FORMAT_V1..=FORMAT_V19 {
+    for format in FORMAT_V1..=FORMAT_V20 {
         let mut body = body.clone();
         if format < FORMAT_V16 {
             remove_replay_policy(&mut body);
@@ -4418,7 +4828,7 @@ fn an_exact_fit_pair_survives_adoption() {
     let mut core = adopted(&blob_of(&body));
     assert_eq!(snapshot_of(&core).pending_permissions, expected);
     let next = encode(core.checkpoint_body());
-    assert_eq!(next[..6], header(FORMAT_V19)[..]);
+    assert_eq!(next[..6], header(FORMAT_V20)[..]);
     assert_eq!(snapshot_of(&adopted(&next)).pending_permissions, expected);
 }
 
@@ -4640,7 +5050,7 @@ fn a_driver_state_must_fit_its_headers_format() {
 /// running and a permission request pending about it, restores with the
 /// request still naming `call-1`; the agent's update completing `call-1`
 /// then finishes it under `call-1`; and the checkpoint this build writes
-/// next is in format 19 and remembers `call-1` under its own ID, ended.
+/// next is in format 20 and remembers `call-1` under its own ID, ended.
 #[test]
 fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
     let golden = std::fs::read(golden_dir(FORMAT_V2).join("mid-turn.blob")).expect("golden");
@@ -4684,7 +5094,7 @@ fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
         )]
     );
     let written = encode(core.checkpoint_body());
-    assert_eq!(written[..6], header(FORMAT_V19)[..]);
+    assert_eq!(written[..6], header(FORMAT_V20)[..]);
     assert_eq!(
         body_of(&written)["driver"]["calls"],
         json!([{ "key": "call-1", "id": "call-1", "running": false }])
@@ -5760,7 +6170,7 @@ fn an_older_certain_turn_keeps_its_calls_without_their_saved_actions() {
 ///
 /// Spec: the golden mid-turn checkpoint of format 9 with a reading added is
 /// adopted with that reading and its one sent prompt still unread, and both
-/// survive a second adoption, now from format 19.
+/// survive a second adoption, now from format 20.
 #[test]
 fn a_format_9_context_reading_survives_beside_an_open_prompt() {
     let mut body = golden_mid_turn(FORMAT_V9, false);

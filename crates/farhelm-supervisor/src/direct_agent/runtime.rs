@@ -31,8 +31,7 @@
 //! written ones are dropped, never-accepted ones are sent again (the host
 //! never saw them, so this is no duplicate), accepted ones still being
 //! written are watched until they are (one not begun yet still counts as
-//! unsent to output lost before `Info`'s end, [`Delivery::Inherited`],
-//! which lets a clear waiting on it go on where R-BWGME allows that), and
+//! unsent to output lost before `Info`'s end, [`Delivery::Inherited`]), and
 //! one lost to a broken stdin is shown to the user as a notice, and handed
 //! to the driver to settle what waited for its answer (a clear, R-BWGME).
 //! For the viewer to settle its copy (R-A70GF), publish `PromptsSaved` for the accepted sends.
@@ -79,13 +78,16 @@
 //!
 //! ## Publishing a cleared conversation (R-BWGME)
 //!
-//! A `/clear` ends when the agent names the new conversation, and the core
-//! switches to it in that step. A rebuilt core is only as new as the stored
-//! checkpoint, though. If the connection is lost before a checkpoint
-//! holding that step is accepted, and the host's journal trims the agent's
-//! answer while nobody reads it (agent host R-G7KCV), the core rebuilt at
-//! the reconnect meets a gap instead of the answer and ends the clear in
-//! the old conversation. If the switch had already been published by then,
+//! The core switches conversations in the step where the driver sets
+//! [`Effects::fresh_transcript`]. On ACP the agent can name the candidate
+//! several replies before that step. Until setup finishes the old
+//! conversation is still the run's, including for Restart.
+//!
+//! A rebuilt core is only as new as the stored checkpoint. Suppose the
+//! connection breaks before the host accepts a checkpoint holding the
+//! switch. If the journal trims the agent's answer while nobody reads it
+//! (agent host R-G7KCV), the rebuilt core meets a gap and can end the
+//! clear in the old conversation. If the switch had already been published,
 //! viewers would have been shown a fresh conversation, the session could
 //! have captured it, and later prompts and Restart would quietly go back to
 //! the one the user cleared.
@@ -384,15 +386,14 @@ enum Delivery {
         /// Output known to predate this message ends at this offset. The
         /// host samples both positions together (`crates/agent-host/CONTRACT.md`,
         /// R-BEYC2). If `input_written <= start`, none of the bytes before
-        /// `Info::end` can answer it. A gap ending by then ([`Core::on_gap`])
-        /// or an overlong line begun by then ([`Core::dropped_line`]) leaves
-        /// a clear waiting for its answer, unless the clear is a Guarded one
-        /// already setting up its new conversation (R-BWGME).
+        /// `Info::end` can answer it. That tells the driver which requests
+        /// a gap or an overlong line cannot have answered. Unsolicited
+        /// updates can still be lost (R-2G0T3).
         ///
         /// The line's start matters because the agent writes one message
         /// per line. It may cross the length limit much later. Interleaved
-        /// stderr can put our estimate of the start too late, so we may
-        /// give up on a clear but won't wait forever for a lost answer.
+        /// stderr can put our estimate of the start too late, so this
+        /// evidence can be missing even when the line predates the request.
         ///
         /// Each reconciliation, including a deferred read on the same
         /// core, uses its own `Info`. Once any byte has reached stdin that
@@ -533,8 +534,8 @@ impl Lines {
     /// pipe (the host's offsets span both). With `whole_json` (the agent's
     /// protocol stream, one JSON object per line), the first line after a
     /// gap is kept when it is one whole JSON object
-    /// ([`is_whole_json_object`]), so an answer the driver still waits for
-    /// (a clear's `session/new`, R-BWGME) is not thrown away with it.
+    /// ([`is_whole_json_object`]). Only the driver knows which messages
+    /// still matter after the gap (R-2G0T3).
     fn feed(
         &mut self,
         data: &[u8],
@@ -769,15 +770,12 @@ pub(crate) struct Core {
     /// would ever see it (`CONTRACT.md`, R-BWGME). A new opening here ends
     /// that possibility. Not checkpointed: they are this adoption's.
     repeat_recovery_warnings: Vec<DirectAgentOutput>,
-    /// Sequence, in the order [`Self::recorded_through`] reads, of the
-    /// latest step in which the agent named the new conversation a `/clear`
-    /// asked for, while no checkpoint the host accepted holds that step
-    /// (module docs, "Publishing a cleared conversation"). Until then the
-    /// switch is withheld from viewers, capture and Restart: a reconnect
-    /// would rebuild the core from the stored checkpoint, and if the host's
-    /// journal trimmed the agent's answer meanwhile, the rebuilt core ends
-    /// the clear in the old conversation (R-BWGME). Not checkpointed: a
-    /// core rebuilt from a checkpoint holding the step has it saved.
+    /// Sequence of the latest conversation switch or change in root
+    /// confirmation still waiting for the host's checkpoint receipt
+    /// ([`Self::recorded_through`]). Withhold it from viewers, capture and
+    /// Restart until a reconnect can recover it (R-BWGME, module docs
+    /// under "Publishing a cleared conversation"). A restored core
+    /// starts with that receipt implicit in the checkpoint itself.
     unsaved_opening: Option<u64>,
     /// Track both edges of confirmation. Until the host has accepted
     /// the promotion, adoption can still restore an unconfirmed root.
@@ -1373,8 +1371,8 @@ impl Core {
             // Where the current line began, or a little after: what is
             // assembled of it came before this piece, but output positions
             // count stderr too, so stderr written while the line was coming
-            // puts its real start earlier than this. Later only errs toward
-            // giving up on an adopted clear (`Delivery::Inherited`).
+            // puts its real start earlier than this. That can only narrow
+            // the set of provably unsent requests (`Delivery::Inherited`).
             // Only read for a line this piece drops or completes, which is
             // never one being skipped.
             let line_start = at.saturating_sub(self.stdout.partial.len() as u64);
@@ -1631,10 +1629,8 @@ impl Core {
     /// position `through`, oldest first ([`Intent::unsent_through`]): this
     /// connection has yet to finish their frames, or they are inherited ones an
     /// `Info` proved unwritten that far. No answer to them can be in output
-    /// lost before `through`, so a clear waiting on one need not give up
-    /// while the host is still committed to writing it (R-650Q4). The driver
-    /// decides: a Guarded clear that has opened its new conversation fails
-    /// anyway, since the output may have held more than an answer (R-BWGME).
+    /// lost before `through`. The driver decides what else the loss costs.
+    /// ACP drops a candidate even if its request is here (R-BWGME).
     fn unsent_through(&self, through: u64) -> Vec<OutboundKind> {
         self.intents
             .iter()
@@ -2698,7 +2694,7 @@ impl Core {
 
     /// Whether a checkpoint must go out now, leaving the request for
     /// [`Self::take_urgent`]. Output read inside a host request can make one
-    /// urgent (a clear's answer, [`Self::opening_unsaved`]), and `serve`
+    /// urgent (a conversation switch, [`Self::opening_unsaved`]), and `serve`
     /// goes round at once for it rather than waiting for the next event.
     pub(crate) fn wants_checkpoint_now(&self) -> bool {
         self.urgent
@@ -2942,7 +2938,8 @@ impl Core {
         if intent.kind == OutboundKind::Compact {
             let mut out = Effects::observed(now_ms);
             self.driver.compact_assigned(None);
-            self.driver.on_undelivered(intent.kind, &mut out);
+            self.driver
+                .on_undelivered(intent.kind, &self.plan, &mut out);
             debug_assert!(out.outbound.is_empty());
             self.apply(out, now_ms);
         }
@@ -3677,7 +3674,7 @@ impl Core {
             );
         }
         let mut out = Effects::default();
-        self.driver.on_undelivered(kind, &mut out);
+        self.driver.on_undelivered(kind, &self.plan, &mut out);
         // Settled whenever the host reports it, deferred output or not, so
         // no admission covers it: the driver sends nothing here.
         debug_assert!(
@@ -3864,11 +3861,13 @@ impl Core {
     /// Where the agent's protocol session stands, as viewers are told it
     /// (`CONTRACT.md`, R-ZE9PQ).
     ///
-    /// A run that failed to start is `Failed`, which a failed fresh
-    /// conversation (`/clear`) also reads: it fails only after the agent
-    /// named the new conversation, whose empty transcript is what viewers
-    /// then hold, and that conversation never took a prompt. A session
-    /// that opened and then lost its protocol stream while the agent kept
+    /// A run that failed to start is `Failed`. So is a failed Guarded
+    /// setup on an ACP clear an earlier supervisor saved after switching.
+    /// Viewers then have only the new transcript and that conversation
+    /// never took a prompt (R-AE47K). Dropping a candidate keeps the old
+    /// conversation ready (R-BWGME).
+    ///
+    /// A session that opened and then lost its protocol stream while the agent kept
     /// running (R-8SQ2T), whose agent broke the protocol (R-FW5K0), or
     /// whose driver could no longer enforce the agreed permissions, is
     /// `SessionLost`, so a viewer never calls it a failed start. A clear in
@@ -4834,7 +4833,7 @@ impl Shared {
 /// Which core and conversation a viewer saw. Both installing another
 /// core and opening a new conversation invalidate earlier input. A
 /// clear can switch before the checkpoint that ends the old receivers,
-/// so the count advances as soon as the driver names the conversation.
+/// so the count advances in the switching step (R-BWGME).
 ///
 /// Every adoption of the host installs a core rebuilt from the stored
 /// checkpoint, which can be older than what viewers of the previous core
@@ -7679,7 +7678,7 @@ async fn follow(
             && connection.may_send_input()
             && with_core(shared, |core| core.waits_to_send()) == Some(true);
         // The same goes for a checkpoint that output read during a request
-        // above made urgent: a clear's answer is held back from viewers,
+        // above made urgent: a switch is held back from viewers,
         // attaches and Restart until a checkpoint holding it is accepted
         // (R-BWGME), and nothing else may come to wake the loop for up to a
         // checkpoint interval. `flush` takes the request on the next round,

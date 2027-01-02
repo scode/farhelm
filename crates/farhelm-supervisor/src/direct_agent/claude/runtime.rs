@@ -152,7 +152,7 @@ impl DirectAgentDriver for Query {
 
     /// Keep waiting prompts retractable until their own handoff fails.
     /// A discarded interrupt can no longer get a receipt.
-    fn on_undelivered(&mut self, kind: OutboundKind, out: &mut Effects) {
+    fn on_undelivered(&mut self, kind: OutboundKind, _plan: &LaunchPlan, out: &mut Effects) {
         if kind == OutboundKind::Prompt {
             self.turns.discarded(out);
         } else if kind == OutboundKind::Cancel {

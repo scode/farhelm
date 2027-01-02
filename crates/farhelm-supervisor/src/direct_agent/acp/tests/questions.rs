@@ -94,7 +94,7 @@ fn form(id: Value, properties: Value) -> Value {
 }
 
 /// The smallest form: one optional free text field called `note`.
-fn note_form(id: Value) -> Value {
+pub(super) fn note_form(id: Value) -> Value {
     form(id, json!({ "note": { "type": "string" } }))
 }
 

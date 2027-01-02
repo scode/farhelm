@@ -22,7 +22,7 @@ use crate::direct_agent::runtime::{Link, Stopped};
 use crate::hosts::{self, HostConnection, HostProcess, HostTag};
 
 const FUTURE_TAG: &[u8] = b"FHTG\xff\xff";
-const FUTURE_HISTORY: &[u8] = b"FHDA\x00\x14from the future";
+const FUTURE_HISTORY: &[u8] = b"FHDA\xff\xfffrom the future";
 
 /// An exit stored before losing the host can't establish what runs now.
 /// Both weaker forms of consent must leave the same launch in place.

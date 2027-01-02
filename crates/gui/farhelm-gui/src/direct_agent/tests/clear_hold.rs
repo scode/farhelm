@@ -4,8 +4,9 @@
 use super::super::view::{SKIPPED_ID, SKIPPED_ROW_ID};
 use super::*;
 
-/// The first step still waits for the agent to name a conversation. The second waits for its settings.
-/// Both can be given up on this run, so that bit alone can't tell the two apart.
+/// Model a clear on either side of the switch (`named`, R-BWGME). An older supervisor
+/// could still allow cancellation after switching, so only `named` tells the app
+/// whether the host can take a prompt for the new conversation.
 fn clear(named: bool) -> PendingChange {
     PendingChange {
         id: if named { 6 } else { 5 },
