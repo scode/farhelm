@@ -77,12 +77,12 @@ code and your background notes. Have it read each question without relying on ot
 council's answer first. Include every decision and recommendation, even in a large batch. One reader can cover many
 items. Save its findings in the local review directory.
 
-Ask the reader to describe what the user does, what appears where, what happens next, what could be lost or recovered
-and what each choice changes. For each council bullet, ask it to say from that bullet alone whether following it
-requests any work and exactly what. Have it flag every assumption it had to supply. If it can only repeat the question
-or has to guess, verify the facts, rewrite the item and have a fresh reader check the revision. The council record's
-separate cold read cannot catch missing context in the page summary. When the maintainer asks for clarification, fix the
-item itself, check the other items for the same omission and keep the picker IDs stable.
+Ask the reader to describe how the user gets into the situation, what the user does, what appears where, what happens
+next, what could be lost or recovered and what each choice changes. For each council bullet, ask it to say from that
+bullet alone whether following it requests any work and exactly what. Have it flag every assumption it had to supply. If
+it can only repeat the question or has to guess, verify the facts, rewrite the item and have a fresh reader check the
+revision. The council record's separate cold read cannot catch missing context in the page summary. When the maintainer
+asks for clarification, fix the item itself, check the other items for the same omission and keep the picker IDs stable.
 
 The page holds every report in `REPORTS.md`, oldest first, cut down to what the maintainer can act on; they made this
 concise form the default on 2026-10-23. Multi-plan pages open with an "At a glance" summary table linking to each plan
@@ -104,8 +104,11 @@ decision needs so the maintainer can actually understand and act on it without o
 shown on the page or in a one-at-a-time walkthrough, identify immediately who left it (the executor or the landing
 monitor) and include their brief explanation of why it was left over (for example, out of scope, ambiguous tradeoff,
 fenced off, or pre-existing). Keep that provenance and reason intact when summarizing; if an older report omitted the
-reason, say so rather than guessing. Leave out checks that ran, a database schema version bump on its own, changelog and
-release bookkeeping, documentation polish or stale user-facing docs pages (handled by dedicated docs refreshes,
+reason, say so rather than guessing. For every leftover about something that can go wrong, say how someone would get
+into that situation, and leave it out when there is no real way there (`plans/.agents/maintainer-writing.md`, "Writing
+for the maintainer"). Reports can miss this, so check the code yourself before putting the item on the page or asking
+the council about it. Leave out checks that ran, a database schema version bump on its own, changelog and release
+bookkeeping, documentation polish or stale user-facing docs pages (handled by dedicated docs refreshes,
 `website/AGENTS.md`, "Regular changes do not edit docs pages"), stale comments, test hygiene, screenshot refreshes, what
 the landing already fixed, flakes already recorded, caveats that are design choices the maintainer already made, and
 notes that something was not tried on a real Mac or in the real desktop app, unless the untried case is particular or

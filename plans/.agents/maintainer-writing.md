@@ -42,6 +42,17 @@ straight away who made the call and why it was not resolved in the PRs. In the r
 in `### Landing` the landing monitor is the author; if a landing note carries forward or updates an executor leftover,
 say which agent left it.
 
+**Always say how someone would get into the situation.** This is the default for every leftover, open question or
+follow-up about something that can go wrong, in reports and landing notes. Name what a user does, or what happens in
+ordinary operation (a crash halfway through a write, a dropped connection, two actions at once), that leads there. If
+you looked and found no such path, don't hide that behind "rare" or "if the file is wrong". Leave the item out when the
+only ways there are somebody changing Farhelm's own files or state behind its back, a bug in Farhelm that nobody has
+found, or a random ID collision. How bad the result would be doesn't bring it back. Keep it if it crosses a security
+boundary. A known bug and damage that ordinary operation can cause stay in too. If you can't tell whether there is a
+real path, say what you checked. The maintainer asked for this on 2027-01-02, after a report raised what Delete does
+when one of Farhelm's own files names the wrong terminal. Only those three causes could make it wrong, and the report
+didn't say so.
+
 A PR number may follow as a pointer, never in place of that context. Spec rule IDs (`R-XXXXX`) follow the same rule:
 they are opaque search handles, never meaningful prose to a human reader. Never open a sentence or bullet with a rule ID
 or phrase a question as if the maintainer knows what an ID stands for; state the product behavior, constraint or

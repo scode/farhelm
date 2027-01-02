@@ -499,7 +499,8 @@ The prompt tells the sub-agent to read these in full before reading the text it 
 - `.agents/test-evidence.md` (how checks are reported in public text)
 
 Fence: read-only; the question is whether the maintainer could decide, or approve or ask for a follow-up, from the text
-alone, whether every leftover says why it was left over, and whether it breaks public-repo hygiene.
+alone, whether every leftover says why it was left over and how someone would get into the situation, and whether it
+breaks public-repo hygiene.
 
 ### Cross-plan review (sub-agent of the landing monitor, `plans/.agents/landing.md`, "A landing round")
 
