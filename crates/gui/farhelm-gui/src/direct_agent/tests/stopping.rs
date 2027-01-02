@@ -717,6 +717,42 @@ fn a_stop_before_the_turn_starts_counts_from_the_press(cx: &mut TestAppContext) 
     }
 }
 
+/// Why: R-ACCKR, R-ATSYP. Prompts that waited together open one turn, and the user can press Escape on the newest of
+/// them while it is still on its way, before seeing that another went with it. The stop goes out by that prompt's ID. If
+/// the view looked only at the row right above the turn's start, it would lose the turn the stop is for, say that the
+/// agent works, and send a second stop on the next press.
+///
+/// Spec: Escape right after `mine` names it. The host echoes `mine` and then another sender's `theirs`, and starts turn
+/// 1 for both. The line keeps saying `Stopping` with the time from the press, and another Escape sends nothing.
+#[gpui::test]
+fn a_stop_of_any_prompt_in_a_group_follows_their_turn(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    let now = h.pin_timing();
+    h.submit("mine");
+    assert_eq!(h.sent(), [send_prompt("mine")]);
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [take_back_if_waiting()]);
+    advance(h.cx, Duration::from_secs(4));
+    h.send_ours(user_prompt("mine"));
+    assert_eq!(h.says(), "Stopping · 4s");
+    h.send(user_prompt("theirs"));
+    assert_eq!(
+        h.says(),
+        "Stopping · 4s",
+        "the other prompt's row came between"
+    );
+    h.send(Event::TurnStarted {
+        turn: 1,
+        started_at_ms: now + 4_000,
+    });
+    advance(h.cx, Duration::from_secs(1));
+    assert_eq!(h.says(), "Stopping · 5s");
+    keys(h.cx, "escape");
+    assert!(h.sent().is_empty(), "the turn was asked to stop already");
+}
+
 /// Why: R-SCPF4, R-ATSYP. A turn of unknown age shows no time, so nothing else on the line keeps the clock. Under
 /// reduced motion there isn't even a spinner. The view has to hold the clock itself, or the line would say `Stopping`
 /// until something else happened to redraw it.

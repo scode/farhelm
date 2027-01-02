@@ -74,11 +74,12 @@
 //! snapshot settles the prompts a viewer would otherwise wait for
 //! indefinitely (R-1RGP7).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use farhelm_proto::direct_agent::{
-    DirectAgentError, DirectAgentInput, DirectAgentOutput, NoticeKind, clear_refused,
+    DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentError, DirectAgentInput, DirectAgentOutput,
+    HeldPrompt, NoticeKind, clear_refused,
 };
 use farhelm_proto::{ControlMsg, DetachCode, Frame};
 use tokio::sync::{broadcast, mpsc, watch};
@@ -129,7 +130,10 @@ impl Refused {
     /// What `input` will be known by if it is refused.
     fn naming(input: &DirectAgentInput) -> Refused {
         match input {
-            DirectAgentInput::SendPrompt { prompt_id, .. } => Refused::Prompt {
+            DirectAgentInput::SendPrompt { prompt_id, .. }
+            | DirectAgentInput::HoldPrompt {
+                prompt: HeldPrompt { prompt_id, .. },
+            } => Refused::Prompt {
                 prompt_id: prompt_id.clone(),
             },
             DirectAgentInput::RespondQuestion {
@@ -360,6 +364,11 @@ pub(crate) struct DirectInput {
     // refuse later. Dropping this input ends the return path, even
     // if the output task is still winding down.
     refusals: mpsc::Sender<DirectAgentOutput>,
+    /// The start of a group whose last prompt hasn't arrived
+    /// ([`DirectAgentInput::HoldPrompt`]). The runtime knows nothing of
+    /// these yet. They end with the attachment, and a viewer that attaches
+    /// again learns from the prompt record that they never arrived.
+    held: Mutex<Vec<HeldPrompt>>,
 }
 
 impl Drop for DirectInput {
@@ -385,6 +394,7 @@ impl DirectInput {
                 handle,
                 core,
                 refusals,
+                held: Mutex::default(),
             },
             receiver,
         )
@@ -422,23 +432,56 @@ impl DirectInput {
                 error.to_string()
             }
         })?;
-        // Taken before the runtime consumes the input: a refusal has only
-        // the reason to give.
-        let of = Refused::naming(&input);
-        if let Err(reason) =
-            self.handle
-                .viewer_input_with_refusals(self.core, input, self.refusals.downgrade())
-        {
-            // A closed receiver is already detaching. On overflow use
-            // the same teardown as malformed input, including Other so
-            // the app can reattach without waiting for the user.
-            if let Err(mpsc::error::TrySendError::Full(_)) =
-                self.refusals.try_send(Refusal { reason, of }.into_output())
-            {
-                return Err("too many rejected requests are waiting to be shown".to_string());
+        let mut held = self.held.lock().expect("held prompts lock");
+        if let DirectAgentInput::HoldPrompt { prompt } = input {
+            // A group never outgrows the queue it is bound for, so a viewer
+            // can't make this side keep more than the runtime would.
+            if held.len() + 1 >= DIRECT_AGENT_MAX_QUEUED_PROMPTS {
+                return Err("too many prompts in one group".to_string());
             }
+            held.push(prompt);
+            return Ok(());
         }
-        Ok(())
+        let group = std::mem::take(&mut *held);
+        drop(held);
+        if group.is_empty() {
+            // Taken before the runtime consumes the input: a refusal has
+            // only the reason to give.
+            let of = Refused::naming(&input);
+            let result =
+                self.handle
+                    .viewer_input_with_refusals(self.core, input, self.refusals.downgrade());
+            return self.answer(of, result);
+        }
+        let mut prompts: Vec<DirectAgentInput> = group.into_iter().map(Into::into).collect();
+        if !matches!(input, DirectAgentInput::SendPrompt { .. }) {
+            return Err("a group of prompts was cut short by another request".to_string());
+        }
+        prompts.push(input);
+        let named: Vec<_> = prompts.iter().map(Refused::naming).collect();
+        let results = self
+            .handle
+            .viewer_prompts(self.core, prompts, &self.refusals.downgrade());
+        named
+            .into_iter()
+            .zip(results)
+            .try_for_each(|(of, result)| self.answer(of, result))
+    }
+
+    /// Tell the viewer if the runtime refused its input.
+    fn answer(&self, of: Refused, result: Result<(), String>) -> Result<(), String> {
+        let Err(reason) = result else {
+            return Ok(());
+        };
+        // A closed receiver is already detaching. On overflow use
+        // the same teardown as malformed input, including Other so
+        // the app can reattach without waiting for the user.
+        match self.refusals.try_send(Refusal { reason, of }.into_output()) {
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                Err("too many rejected requests are waiting to be shown".to_string())
+            }
+            _ => Ok(()),
+        }
     }
 }
 
@@ -846,6 +889,109 @@ mod tests {
         );
         assert_eq!(harness.read_events(1).await, [refused(reason)]);
         assert!(!harness.task.is_finished());
+    }
+
+    /// One prompt of a group, which the app holds until the rest is there.
+    fn held(id: &str) -> DirectAgentInput {
+        DirectAgentInput::HoldPrompt {
+            prompt: HeldPrompt {
+                intent: Default::default(),
+                steer_turn: None,
+                synthetic: false,
+                text: "the same words".to_string(),
+                attachments: Vec::new(),
+                recordings: Vec::new(),
+                prompt_id: id.to_string(),
+            },
+        }
+    }
+
+    /// The prompt that completes a group.
+    fn last(id: &str) -> DirectAgentInput {
+        let DirectAgentInput::HoldPrompt { prompt } = held(id) else {
+            unreachable!()
+        };
+        prompt.into()
+    }
+
+    /// Why: the app sends what it held for a `/clear` as one group, so the
+    /// new conversation opens with all of it (R-ACCKR). Each message in it
+    /// is still the user's own, and one that can't go has to come back by
+    /// its ID.
+    ///
+    /// Specified: nothing happens to a group until its last prompt arrives.
+    /// A runtime that refuses prompts then refuses each by its ID, in the
+    /// order they were sent, and the attachment stays up.
+    #[tokio::test]
+    async fn a_group_reaches_the_runtime_with_its_last_prompt() {
+        let (input, mut replies) = DirectInput::new(
+            DirectAgentHandle::reporting(DirectStatus {
+                link: Link::Connected,
+                core: None,
+                refused_before: false,
+            }),
+            CoreInstall::default(),
+        );
+        for id in ["one", "two"] {
+            input.send(&held(id).encode().unwrap()).unwrap();
+        }
+        // The refusal of a prompt is queued before `send` returns.
+        assert_eq!(replies.try_recv(), Err(mpsc::error::TryRecvError::Empty));
+        input.send(&last("three").encode().unwrap()).unwrap();
+        for id in ["one", "two", "three"] {
+            assert_eq!(
+                replies.try_recv(),
+                Ok(DirectAgentOutput::PromptRefused {
+                    prompt_id: id.to_string(),
+                    text: "The agent process isn't ready yet. Try again shortly.".to_string(),
+                })
+            );
+        }
+        assert_eq!(replies.try_recv(), Err(mpsc::error::TryRecvError::Empty));
+    }
+
+    /// Why: until a group is complete only this attachment knows of it. A
+    /// viewer that never completes one must not make the supervisor keep
+    /// more than the prompt queue could hold, and an input in the middle of
+    /// one means that the two sides disagree about what was sent.
+    ///
+    /// Specified: a group of sixteen, the queue's own limit, is accepted. One
+    /// more, or any other input before the last prompt, is an error that
+    /// ends the attachment, without handing the runtime any of the group.
+    #[tokio::test]
+    async fn a_group_is_bounded_and_uninterrupted() {
+        let start = || {
+            DirectInput::new(
+                DirectAgentHandle::reporting(DirectStatus {
+                    link: Link::Connected,
+                    core: None,
+                    refused_before: false,
+                }),
+                CoreInstall::default(),
+            )
+        };
+        let fill = |input: &DirectInput| {
+            for index in 1..DIRECT_AGENT_MAX_QUEUED_PROMPTS {
+                let prompt = held(&format!("prompt-{index}")).encode().unwrap();
+                input.send(&prompt).unwrap();
+            }
+        };
+        let (input, mut replies) = start();
+        fill(&input);
+        input.send(&last("last").encode().unwrap()).unwrap();
+        let refused = std::iter::from_fn(|| replies.try_recv().ok()).count();
+        assert_eq!(refused, DIRECT_AGENT_MAX_QUEUED_PROMPTS);
+
+        let (input, mut replies) = start();
+        fill(&input);
+        assert!(input.send(&held("over").encode().unwrap()).is_err());
+        assert!(replies.try_recv().is_err(), "the runtime saw none of it");
+
+        let (input, mut replies) = start();
+        input.send(&held("one").encode().unwrap()).unwrap();
+        let clear = DirectAgentInput::NewConversation.encode().unwrap();
+        assert!(input.send(&clear).is_err());
+        assert!(replies.try_recv().is_err(), "the runtime saw none of it");
     }
 
     /// A preflight refusal must settle only the draft that asked for

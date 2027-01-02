@@ -1381,6 +1381,14 @@ impl DirectAgentDriver for CodexDriver {
         self.permissions.expire()
     }
 
+    fn gather_prompts(&mut self, on: bool) {
+        self.input.gathering = on;
+    }
+
+    fn release_prompts(&mut self, now_ms: u64, out: &mut Effects) {
+        self.release(now_ms, out);
+    }
+
     fn on_input(
         &mut self,
         input: DirectAgentInput,
@@ -1644,6 +1652,9 @@ impl DirectAgentDriver for CodexDriver {
     fn forget_prompt(&mut self, _id: &str) {}
 
     fn restore_prompts(&mut self, restored: &mut Restored) -> Result<(), String> {
+        if restored.format < super::checkpoint::FORMAT_V21 && self.input.has_joined() {
+            return Err("a turn with several prompts requires format 21".into());
+        }
         self.validate_compact_write(restored)?;
         // A steer adds a prompt to a goal without starting it. Only
         // the saved launch distinguishes a possible early resume from

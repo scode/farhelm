@@ -231,7 +231,9 @@ text. The supervisor writes it, and reads it to keep the current run's checkout 
 
 The viewer can send a prompt, stop what it was shown (R-HCKBW), answer a permission request, respond to a form with an
 offered action (`respond_question`), change the mode or a configuration option, ask for a fresh conversation on the
-running agent (R-119V8) or compact the current one.
+running agent (R-119V8) or compact the current one. It can also send several prompts as one group: a `hold_prompt` for
+each but the last, holding the fields of `send_prompt`, then an ordinary `send_prompt`. The supervisor starts nothing
+before that last one (R-ACCKR). Each is answered by its own ID.
 
 A stop names a turn, a prompt, a permission request, a pending change or a running Compact. A stop by Compact ID applies
 only to that operation. A stop aimed at a queued prompt takes it back if it still waits and never cancels a turn. One
@@ -426,12 +428,13 @@ ACP and Claude (Farhelm) send `UserPrompt` immediately before `TurnStarted`. For
 matching root input evidence establishes pickup (R-650Q4). Codex sends `TurnStarted` at dispatch so the viewer has a
 Stop target. It sends `UserPrompt` inside the turn only once the start is accepted (reply or matching message ID). An
 agent can start a turn on its own, with `TurnStarted` alone. Codex announces a start before acceptance and echoes the
-prompt only on acceptance. A steer names the observed turn in `SendPrompt.steer_turn` and can join only that turn. A
-steer gets a `UserPrompt` on a root `userMessage` with its exact `clientId` in the expected turn (R-ACCKR). Between its
-accepted reply and that item the listing holds it, marked as waiting for the current step. Neither starts a turn or
-resets its clock. A held prompt leaves the held list by a queue update before any echo, and one taken back leaves by a
-queue update alone. A held prompt and its `UserPrompt` carry the same ID. A live-only refusal names the prompt to its
-sender.
+prompt only on acceptance. Prompts that waited together open one turn (R-ACCKR). Their `UserPrompt`s follow one another
+with nothing between, right before that one `TurnStarted`, or for Codex inside the turn. A steer names the observed turn
+in `SendPrompt.steer_turn` and can join only that turn. A steer gets a `UserPrompt` on a root `userMessage` with its
+exact `clientId` in the expected turn (R-ACCKR). Between its accepted reply and that item the listing holds it, marked
+as waiting for the current step. Neither starts a turn or resets its clock. A held prompt leaves the held list by a
+queue update before any echo, and one taken back leaves by a queue update alone. A held prompt and its `UserPrompt`
+carry the same ID. A live-only refusal names the prompt to its sender.
 
 The snapshot, prompt record and list of undelivered prompts come from the same instant (R-ZE9PQ). The record and list
 follow in one or more `Prompts` messages before `ReplayComplete` and any live event. Each carries the same record ID

@@ -279,14 +279,14 @@ message starts a turn when idle. During a turn it addresses the turn shown. Show
 make them available to screen readers even when the settings or queued count fill the prompt strip. Offer Queue only
 while a turn runs. Keep the command menu and permission answers' uses of Enter (R-QHC43, R-N40W8).
 
-Send steers in order, waiting for the preceding submission's answer. Use the host's one queue (R-ATSYP). A steer joins
-the same turn, whose elapsed time continues. Give it back if its turn ends before dispatch, is stopping or can't take
-it. After dispatch it can't be retracted. A confirmed refusal gives it back even then. Show the message in the turn once
-Codex adds it to the conversation. Until then it waits at the end (R-P2FZ3). A stop naming that message interrupts only
-the turn it joined. A turn Codex starts on its own also has a clock and can be stopped. It consumes no queued message.
-If it ends while Codex is still identifying the turn you started, keep the clock and controls on your turn without
-showing a separate turn for that intervening work. At 1,024 messages in a turn, including those waiting to join it,
-refuse further steers and suggest Queue instead.
+Send steers in order, waiting for the preceding submission's answer. Use the host's one queue (R-ATSYP). Queued messages
+start the next turn together. A steer joins the same turn, whose elapsed time continues. Give it back if its turn ends
+before dispatch, is stopping or can't take it. After dispatch it can't be retracted. A confirmed refusal gives it back
+even then. Show the message in the turn once Codex adds it to the conversation. Until then it waits at the end
+(R-P2FZ3). A stop naming that message interrupts only the turn it joined. A turn Codex starts on its own also has a
+clock and can be stopped. It consumes no queued message. If it ends while Codex is still identifying the turn you
+started, keep the clock and controls on your turn without showing a separate turn for that intervening work. At 1,024
+messages in a turn, including those waiting to join it, refuse further steers and suggest Queue instead.
 
 Offer the models Codex lists for this provider and the efforts available for the selected model. A change with `/model`
 or `/effort` waits for the next message that starts a turn. Neither steering nor taking back a queued message uses it. A

@@ -126,33 +126,34 @@ in notifications-alerts.
   them). The host's queue survives session switches, app restarts, disconnects and supervisor restarts. Say under a
   message what it waits for: an answer to the main agent's permission request, the end of the turn, the agent's current
   step, or a sign that the agent picked it up, including after reconnect (R-P2FZ3). Show a slow take-back as pending
-  until settled. The host sends them in order once the agent is ready or the turn ends, with two exceptions. Antigravity
-  (Farhelm) takes a message at once and ends its open turn (R-7SXR6). In Codex (Farhelm) Enter steers the open turn and
-  Queue or Ctrl+Enter waits for a new one (R-H7VBZ). A message for the open turn comes back if that turn ends before it
-  goes out. From a focused permission answer Escape only returns to the active form field or draft (R-N40W8). Otherwise
-  Escape takes back the newest queued prompt shown, with its available attachments, into an empty editable editor or
-  otherwise into prompt history. A newer prompt of the user's own still on its way comes first. Escape takes it back if
-  waiting and stops its turn if running. Skip prompts already asked for on this attachment. With none, Escape stops the
-  agent, whatever the editor holds and also while a form waits, one action per fresh press (`Ctrl+C` and edge cases in
-  detail). Interrupting Claude (Farhelm) can stop background agents but can leave commands running. Use Stop to end the
-  session. A stop or take-back interrupted by a reconnect leaves a note if the refreshed session doesn't show that it
-  worked. The note stays until the user acts or the session shows otherwise. Nothing is retried (exceptions in R-A70GF).
-  When Escape or Ctrl+C tries to stop work while disconnected, say this press did not stop the agent. Send nothing and
-  never retry it. Keep any separate note about an earlier stop. The built-in `/clear` refuses a nonempty queue
-  (R-QHC43). These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT. While a
-  blocking form waits (R-YC4WY), Enter keeps the draft and says why and Ctrl+C doesn't stop the turn. Escape puts an
-  open form away first. A child permission alone leaves root messages free to go out. Restart starts with an empty
-  queue. The host warns about each prompt the agent did not get or may not have got and keeps its text for Up, even
-  across Restart, until a new conversation opens or the oldest entries give way with a warning (128 prompts, 1 MiB
-  encoded, exceptions in detail). While a sent or returned message remains in history, Up restores its available files
-  and recordings, even files alone. It sets the draft and its files aside and sends nothing. Recalled and returned
-  messages start with the caret at the end. Up and Down move through wrapped rows before stepping through history,
-  except that consecutive history steps keep browsing until the user edits or moves the caret or selection. Stepping
-  back out restores the draft's caret and selection. Name each known missing file and count the rest. After a host
-  reboot the app keeps the last queue it saw in memory for copying, with delivery marked unknown when the host cannot
-  settle it. While Replace holds the editor read-only (R-DEXZZ), Up and Down skip history. Copy a selection with Ctrl+C
-  on Linux or Cmd+C on Mac. With no selection, Ctrl+C does nothing over draft text and keeps its usual stop behavior in
-  an empty editor unless a blocking form waits.
+  until settled. Once the agent is ready or the turn ends, the host gives it everything waiting at once, in order and as
+  one turn, so that it reads all of it before acting on any (Claude's split by sender and Antigravity's own commands in
+  detail). There are two exceptions during a turn. Antigravity (Farhelm) takes a message at once and ends its open turn
+  (R-7SXR6). In Codex (Farhelm) Enter steers the open turn and Queue or Ctrl+Enter waits for a new one (R-H7VBZ). A
+  message for the open turn comes back if that turn ends before it goes out. From a focused permission answer Escape
+  only returns to the active form field or draft (R-N40W8). Otherwise Escape takes back the newest queued prompt shown,
+  with its available attachments, into an empty editable editor or otherwise into prompt history. A newer prompt of the
+  user's own still on its way comes first. Escape takes it back if waiting and stops its turn if running. Skip prompts
+  already asked for on this attachment. With none, Escape stops the agent, whatever the editor holds and also while a
+  form waits, one action per fresh press (`Ctrl+C` and edge cases in detail). Interrupting Claude (Farhelm) can stop
+  background agents but can leave commands running. Use Stop to end the session. A stop or take-back interrupted by a
+  reconnect leaves a note if the refreshed session doesn't show that it worked. The note stays until the user acts or
+  the session shows otherwise. Nothing is retried (exceptions in R-A70GF). When Escape or Ctrl+C tries to stop work
+  while disconnected, say this press did not stop the agent. Send nothing and never retry it. Keep any separate note
+  about an earlier stop. The built-in `/clear` refuses a nonempty queue (R-QHC43). These key actions apply only to
+  presses and repeats that dictation has not consumed under R-6VHWT. While a blocking form waits (R-YC4WY), Enter keeps
+  the draft and says why and Ctrl+C doesn't stop the turn. Escape puts an open form away first. A child permission alone
+  leaves root messages free to go out. Restart starts with an empty queue. The host warns about each prompt the agent
+  did not get or may not have got and keeps its text for Up, even across Restart, until a new conversation opens or the
+  oldest entries give way with a warning (128 prompts, 1 MiB encoded, exceptions in detail). While a sent or returned
+  message remains in history, Up restores its available files and recordings, even files alone. It sets the draft and
+  its files aside and sends nothing. Recalled and returned messages start with the caret at the end. Up and Down move
+  through wrapped rows before stepping through history, except that consecutive history steps keep browsing until the
+  user edits or moves the caret or selection. Stepping back out restores the draft's caret and selection. Name each
+  known missing file and count the rest. After a host reboot the app keeps the last queue it saw in memory for copying,
+  with delivery marked unknown when the host cannot settle it. While Replace holds the editor read-only (R-DEXZZ), Up
+  and Down skip history. Copy a selection with Ctrl+C on Linux or Cmd+C on Mac. With no selection, Ctrl+C does nothing
+  over draft text and keeps its usual stop behavior in an empty editor unless a blocking form waits.
 - R-85GG7: Drag to select displayed text by character in either direction across wraps, paragraphs and cells.
   Double-click a word. Terminal word separators end it, so hyphens stay inside. Double-clicking a separator selects only
   that character. Whitespace selects nothing. Triple-click a logical line or table cell. Keep grapheme clusters and
@@ -971,6 +972,13 @@ waits for that turn to end unless the agent can take it now. Antigravity (Farhel
 (R-7SXR6). In Codex (Farhelm), a message for the running turn can pass queued starts. It joins that turn or comes back,
 even if it had to wait, unless Codex accepted it and never added it (below) (R-H7VBZ). Within each destination the host
 keeps arrival order.
+
+When a turn can start, the agent gets every message waiting for it at once, in one turn with one reply (R-ACCKR). This
+includes a launch's first message with those sent while the agent started, and messages held for `/clear`. Each keeps
+its own row, files and place under Up. Claude (Farhelm) takes the user's messages and those another agent sent in
+separate turns, so that it always knows whose words it reads. Antigravity (Farhelm) gets a message starting with one of
+its own commands by itself. The messages behind it wait for that turn to end, or for the user's next message, which ends
+it (R-7SXR6).
 
 When the agent's protocol rejects a message, or the turn it was meant for ends before the agent accepts it, return the
 message to the app that sent it as a refusal by ID (R-A70GF). If that attachment is gone, keep it as undelivered for Up

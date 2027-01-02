@@ -81,8 +81,8 @@ fn a_late_setting_cannot_release_the_hold_for_clear(cx: &mut TestAppContext) {
     assert_eq!(
         h.sent(),
         [
-            send_prompt("first"),
-            send_prompt("second"),
+            hold_prompt("first"),
+            hold_prompt("second"),
             send_prompt("third")
         ]
     );
@@ -90,8 +90,9 @@ fn a_late_setting_cannot_release_the_hold_for_clear(cx: &mut TestAppContext) {
 
 /// The user can press Enter before the app hears that the host is opening a conversation. Neither that
 /// news nor another look at the same conversation releases a message. The complete catch-up for the next
-/// count on this run releases both once, in order. New input then goes straight through even while the
-/// host is still applying the new conversation's settings.
+/// count on this run releases both once, in order, as one group, so that the agent reads the second with
+/// the first instead of after answering it. New input then goes straight through even while the host is
+/// still applying the new conversation's settings.
 #[gpui::test]
 fn a_clear_releases_messages_only_into_the_new_conversation(cx: &mut TestAppContext) {
     for pending in [None, Some(clear(true))] {
@@ -129,7 +130,7 @@ fn a_clear_releases_messages_only_into_the_new_conversation(cx: &mut TestAppCont
         assert!(h.sent().is_empty(), "replay has not ended");
         h.fake().replay_complete();
         h.present();
-        assert_eq!(h.sent(), [send_prompt("first"), send_prompt("second")]);
+        assert_eq!(h.sent(), [hold_prompt("first"), send_prompt("second")]);
         assert_eq!(h.sent_ids, [first, second]);
         assert!(h.editor_focused());
         h.submit("third");
@@ -549,6 +550,34 @@ fn messages_held_for_clear_use_only_the_room_left_in_the_new_queue(cx: &mut Test
     assert_eq!(h.held(), queued);
     assert_eq!(h.sent(), [send_prompt("fits")]);
     assert_eq!(h.draft_text(), "too many");
+}
+
+/// The host's queue has a byte limit, and a group has to fit it whole (R-ACCKR). Sending more in one group would make
+/// the host refuse a message it had taken one by one before.
+///
+/// Spec: of three held messages of 50 KB, the first two go as one group and the third by itself behind them. None comes
+/// back.
+#[gpui::test]
+fn messages_held_for_clear_go_in_groups_the_host_can_queue(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    start_clear(&mut h);
+    let texts = ["a", "b", "c"].map(|letter| letter.repeat(50_000));
+    for text in &texts {
+        h.paste_text(text);
+        keys(h.cx, "enter");
+        assert!(h.sent().is_empty());
+        assert_eq!(h.draft_text(), "");
+    }
+    reconnect(&mut h, conversation(OLD + 1, None));
+    assert_eq!(
+        h.sent(),
+        [
+            hold_prompt(&texts[0]),
+            send_prompt(&texts[1]),
+            send_prompt(&texts[2])
+        ]
+    );
+    assert_eq!(h.draft_text(), "");
 }
 
 /// Push through the channel so the test catches a read of the old state.

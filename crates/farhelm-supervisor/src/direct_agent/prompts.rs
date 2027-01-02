@@ -20,7 +20,10 @@ use super::transcript::fits_stream_id;
 /// Stop taking new prompts once this many are out without evidence of
 /// a read. Prompts the driver already took may still leave the queue.
 pub(crate) const MAX_UNREAD: usize = 64;
-const MAX_OPEN: usize = MAX_UNREAD + MAX_QUEUED_PROMPTS;
+pub(crate) const MAX_OPEN: usize = MAX_UNREAD + MAX_QUEUED_PROMPTS;
+/// The most prompts one message can carry after its first. A launch's
+/// prompt comes ahead of a full queue, and nothing else can add to it.
+pub(crate) const MAX_JOINED: usize = MAX_QUEUED_PROMPTS;
 /// Older senders could fill the entire write-ahead record mid-turn.
 /// They may drain those promises, but cannot admit more past MAX_UNREAD.
 pub(crate) const MAX_MIGRATED_OPEN: usize = super::checkpoint::MAX_INTENTS + MAX_QUEUED_PROMPTS;
@@ -88,6 +91,19 @@ fn saved() -> bool {
 /// format can be checked for the field by its value alone.
 fn present<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<u64>, D::Error> {
     u64::deserialize(decoder).map(Some)
+}
+
+/// Read a `joined` list of format 21. Only a message with several prompts
+/// has one, so an empty list is no state any build wrote. Refusing it lets
+/// a check for an older format look at the value alone.
+pub(crate) fn joined<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Vec<T>, D::Error> {
+    let list = Vec::<T>::deserialize(decoder)?;
+    if list.is_empty() {
+        return Err(serde::de::Error::custom("an empty list of joined prompts"));
+    }
+    Ok(list)
 }
 
 impl PromptEntry {
@@ -845,6 +861,30 @@ impl PromptQueue {
         let mut held = self.held.pop_front()?;
         held.prompt_id = self.ids.pop_front();
         Some(held)
+    }
+
+    /// Take everything that can go out as one turn, oldest first. `batch`
+    /// can already hold a prompt that comes ahead of the queue. `fits`
+    /// sees the first prompt of the batch and the next one waiting, and
+    /// says whether a single message can carry both. The first prompt that
+    /// doesn't fit stays, with all behind it, so the order never changes.
+    ///
+    /// Sending one prompt per turn looks the same with a single prompt
+    /// waiting, but with several the agent acts on the oldest without
+    /// seeing the corrections after it, and the user waits a whole turn
+    /// for each (R-ACCKR).
+    pub(crate) fn dequeue_together(
+        &mut self,
+        mut batch: Vec<QueuedPrompt>,
+        fits: impl Fn(&QueuedPrompt, &QueuedPrompt) -> bool,
+    ) -> Vec<QueuedPrompt> {
+        while let Some(next) = self.held.front() {
+            if batch.first().is_some_and(|first| !fits(first, next)) {
+                break;
+            }
+            batch.push(self.dequeue().expect("just seen"));
+        }
+        batch
     }
 
     /// A steer can pass an earlier request for a *new* turn. Leave

@@ -7,6 +7,13 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Everything that waited goes in one turn
+
+- 2027-01-02 (R-ATSYP, R-ACCKR, R-7SXR6) The maintainer had several messages queued in Claude (Farhelm), and it took one
+  of them per turn, so it acted on the first without the corrections in the rest. They asked that an agent sees all that
+  waited at once, and not only in Claude. This replaces sending the startup prompts one turn each (2026-12-10). Codex
+  (Farhelm) did the same for messages sent with Ctrl+Enter, and Antigravity (Farhelm) cut each one short with the next.
+
 ## Antigravity (Farhelm) sets up a new conversation before switching
 
 - 2027-01-02 (R-ATSYP, R-QHC43, R-0STE1, R-X3YRS): The maintainer decided that Antigravity (Farhelm) opens the new

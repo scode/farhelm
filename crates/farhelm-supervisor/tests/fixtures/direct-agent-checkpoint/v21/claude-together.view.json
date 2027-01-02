@@ -1,0 +1,68 @@
+{
+  "snapshot": {
+    "conversation": 0,
+    "meta": {
+      "compact_supported": true,
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [],
+          "current": "m",
+          "id": "model",
+          "name": "Model"
+        },
+        {
+          "category": "effort",
+          "choices": [],
+          "current": "high",
+          "id": "effort",
+          "name": "Effort"
+        }
+      ],
+      "context": {
+        "size": 400000,
+        "source": "claude_estimate",
+        "used": 40877
+      }
+    },
+    "phase": "ready",
+    "run": "unknown",
+    "t": "snapshot",
+    "transcript": [
+      {
+        "prompt_id": "one",
+        "t": "user_prompt",
+        "text": "same"
+      },
+      {
+        "prompt_id": "two",
+        "t": "user_prompt",
+        "text": "same"
+      },
+      {
+        "started_at_ms": 1200,
+        "t": "turn_started",
+        "turn": 1
+      }
+    ],
+    "turn": {
+      "started_at_ms": 1200,
+      "turn": 1,
+      "uncertain": false
+    },
+    "unexpected_reset": false,
+    "unread_prompts": [
+      {
+        "prompt_id": "one",
+        "reports_reads": true,
+        "since_ms": 1200
+      },
+      {
+        "prompt_id": "two",
+        "reports_reads": true,
+        "since_ms": 1200
+      }
+    ]
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 1200, uncertain: false }), waiting: false, exit: None, error: None, last_activity_ms: 1200, conversation: None, yolo_latched: false, permission_summary: None, ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false, compacting: false }"
+}

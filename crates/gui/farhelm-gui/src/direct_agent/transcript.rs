@@ -1992,6 +1992,24 @@ impl Transcript {
         prompt_id.as_deref()
     }
 
+    /// Every prompt whose turn hasn't started on screen, newest first. Prompts that waited together are echoed one after
+    /// another ahead of their one TurnStarted (R-6A50T), and a stop may have named any of them.
+    pub(super) fn starting_all(&self) -> impl Iterator<Item = &str> {
+        let any = self.starting().is_some();
+        self.items
+            .iter()
+            .rev()
+            .filter(|item| !is_refusal(item))
+            .map_while(move |item| match item {
+                Item::Prompt {
+                    live: true,
+                    prompt_id,
+                    ..
+                } if any => prompt_id.as_deref(),
+                _ => None,
+            })
+    }
+
     /// A local copy of this ID would duplicate an entry in Up. Absence says nothing about delivery.
     pub(crate) fn has_prompt(&self, id: &str) -> bool {
         self.listed().any(|p| p.prompt_id == id)

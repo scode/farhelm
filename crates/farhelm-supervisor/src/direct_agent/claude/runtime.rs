@@ -2,7 +2,7 @@
 //! other drivers. Only an admitted step may write to the adapter.
 
 use super::super::{
-    checkpoint::Restored,
+    checkpoint::{FORMAT_V21, Restored},
     driver::{
         DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OpenWork, OutboundKind,
         SessionEnd, StepBound, UnreadWait,
@@ -95,6 +95,14 @@ impl DirectAgentDriver for Query {
         out: &mut Effects,
     ) -> Result<(), String> {
         self.input(input, now, out)
+    }
+
+    fn gather_prompts(&mut self, on: bool) {
+        self.gathering = on;
+    }
+
+    fn release_prompts(&mut self, now: u64, out: &mut Effects) {
+        self.release_waiters(now, out);
     }
 
     /// Even if no request is outstanding, a gap can hide a reset or
@@ -195,6 +203,9 @@ impl DirectAgentDriver for Query {
     /// runtime's independently stored prompt dispositions.
     fn restore_prompts(&mut self, r: &mut Restored) -> Result<(), String> {
         self.validate(&r.plan, &r.record)?;
+        if r.format < FORMAT_V21 && self.turns.has_joined() {
+            return Err("a turn with several prompts requires format 21".into());
+        }
         let commands = r
             .intents
             .iter()
@@ -415,10 +426,13 @@ impl Query {
                 if session != self.session && (!previous || intent.start.is_none()) {
                     return Err(INVALID);
                 }
+                let mut prompts = std::iter::once(prompt)
+                    .chain(intent.joined.iter().map(String::as_str))
+                    .filter_map(|id| r.record.get(id));
                 if intent.client_user_message_id.as_deref() != Some(sdk)
-                    || r.record.get(prompt).is_some_and(|p| match p.state {
+                    || prompts.any(|p| match p.state {
                         PromptState::Sent => {
-                            !p.read && (previous || !self.turns.inputs.matches(prompt, sdk))
+                            !p.read && (previous || !self.turns.inputs.matches(&p.prompt_id, sdk))
                         }
                         // Failure and reset settle unread prompts immediately. The
                         // host may still own the write until its receipt.

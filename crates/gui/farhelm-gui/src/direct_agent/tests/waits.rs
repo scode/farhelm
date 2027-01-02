@@ -208,6 +208,50 @@ fn a_prompt_claude_has_not_read_says_so_until_it_does(cx: &mut TestAppContext) {
     assert!(h.activity_painted().contains("Working (1m 20s)"));
 }
 
+/// Why: R-ACCKR, R-F20D9. Messages that waited together reach Claude as one, so they are picked up together. The same
+/// count under each of them would read as several things to wait for.
+///
+/// Spec: of two messages handed over in one turn 10 seconds ago, only the second has the line, under its own row. Once
+/// Claude read both, neither has.
+#[gpui::test]
+fn messages_handed_over_together_share_one_line(cx: &mut TestAppContext) {
+    let mut h = harness_with_sessions(cx, direct_sessions_for(LaunchHarness::ClaudeDirect), vec![]);
+    let since = h.pin_timing() - 10_000;
+    h.attach(waiting(
+        snapshot(
+            vec![
+                echo("first", Some("a".into())),
+                echo("second", Some("b".into())),
+                DirectAgentOutput::TurnStarted {
+                    turn: 1,
+                    started_at_ms: since,
+                },
+            ],
+            turn(since),
+            vec![],
+        ),
+        vec![],
+        vec![
+            unread("a", Some(since), true),
+            unread("b", Some(since), true),
+        ],
+    ));
+    h.present();
+    let line = counted(NOT_PICKED_UP, "10s");
+    let lines: Vec<_> = test_support::frame(h.cx)
+        .into_iter()
+        .filter(|node| node.label.as_deref() == Some(line.as_str()))
+        .map(|node| node.bounds.top())
+        .collect();
+    let [only] = lines[..] else {
+        panic!("one line for both, not {}", lines.len())
+    };
+    assert!(h.row_bounds("second").bottom() <= only);
+    h.send(DirectAgentOutput::UnreadUpdated { prompts: vec![] });
+    h.present();
+    assert!(!h.paints(&line));
+}
+
 /// Why: R-F20D9. `Waiting for Claude` stands in for `Working` alone. A tool action, a request for the user or a stop
 /// says more than that, and the turn's end leaves nothing to wait for, whatever order the host's updates come in.
 ///

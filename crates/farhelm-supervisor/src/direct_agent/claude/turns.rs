@@ -3,7 +3,7 @@
 //! between the dispatch of a prompt and the first reply naming it.
 
 use super::super::driver::{Effects, OutboundKind};
-use super::super::prompts::{PromptRecord, PromptState, QueuedPrompt};
+use super::super::prompts::{MAX_JOINED, PromptRecord, PromptState, QueuedPrompt, joined};
 use super::super::transcript::fits_stream_id;
 use super::input::Inputs;
 use super::wire::Command;
@@ -21,6 +21,14 @@ const INVALID: &str =
 struct Submission {
     prompt: String,
     sdk: String,
+    /// Format 21. The prompts that went out with `prompt`. They share its
+    /// turn, so a stop naming any of them stops all.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "joined"
+    )]
+    joined: Vec<String>,
     /// A provisional dispatch can still be rejected locally outside
     /// a step that could send denials. Wait for the host write before
     /// attaching root decisions. This says nothing about SDK pickup.
@@ -30,6 +38,12 @@ struct Submission {
     /// started. There is no such warning any more. Accept and drop it.
     #[serde(default, rename = "pickup_deadline", skip_serializing)]
     _pickup_deadline: Option<u64>,
+}
+
+impl Submission {
+    fn prompts(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.prompt).chain(&self.joined)
+    }
 }
 
 /// An interrupt is a request. Keep the clock and stop target until
@@ -68,18 +82,31 @@ impl Turns {
             return Err(INVALID);
         }
         if let Some(s) = &turn.submission {
-            if !fits_stream_id(&s.prompt) || !super::setup::valid_uuid(&s.sdk) {
+            if !super::setup::valid_uuid(&s.sdk) || s.joined.len() > MAX_JOINED {
                 return Err(INVALID);
             }
-            let entry = record.get(&s.prompt);
-            let unread = entry.is_some_and(|e| !e.read);
-            if entry.is_some_and(|e| e.state != PromptState::Sent)
-                || (unread && !self.inputs.matches(&s.prompt, &s.sdk))
-            {
-                return Err(INVALID);
+            for prompt in s.prompts() {
+                let entry = record.get(prompt);
+                let unread = entry.is_some_and(|e| !e.read);
+                if !fits_stream_id(prompt)
+                    || entry.is_some_and(|e| e.state != PromptState::Sent)
+                    || (unread && !self.inputs.matches(prompt, &s.sdk))
+                {
+                    return Err(INVALID);
+                }
             }
         }
         Ok(())
+    }
+
+    /// Whether any saved state here needs format 21.
+    pub(super) fn has_joined(&self) -> bool {
+        self.inputs.has_joined()
+            || self
+                .open
+                .as_ref()
+                .and_then(|turn| turn.submission.as_ref())
+                .is_some_and(|s| !s.joined.is_empty())
     }
 
     /// Output can continue after stdin closes. Retire only the
@@ -149,7 +176,7 @@ impl Turns {
     /// A late receipt mustn't authorize a different provisional turn.
     pub(super) fn written(&mut self, id: &str) {
         if let Some(s) = self.open.as_mut().and_then(|t| t.submission.as_mut())
-            && s.prompt == id
+            && s.prompts().any(|p| p == id)
         {
             s.written = true;
         }
@@ -171,16 +198,21 @@ impl Turns {
     /// A stop addressed to an old prompt must never interrupt its successor.
     pub(super) fn prompt_turn(&self, prompt: &str) -> Option<u64> {
         let turn = self.open.as_ref()?;
-        (turn.submission.as_ref()?.prompt == prompt).then_some(turn.active.turn)
+        turn.submission
+            .as_ref()?
+            .prompts()
+            .any(|p| p == prompt)
+            .then_some(turn.active.turn)
     }
 
     /// Allocate a clock only at dispatch, never when the prompt joins
-    /// the queue. Its echo and start both precede any SDK output.
+    /// the queue. Its echo and start both precede any SDK output. All of
+    /// `prompts` share the one clock and the one outcome.
     pub(super) fn dispatch(
         &mut self,
         version: u8,
         session: &str,
-        prompt: &QueuedPrompt,
+        prompts: &[QueuedPrompt],
         now: u64,
         out: &mut Effects,
     ) -> Result<(), &'static str> {
@@ -188,7 +220,12 @@ impl Turns {
             return Err("Claude is still working.");
         }
         let turn = self.last.checked_add(1).ok_or("Too many turns.")?;
-        let sdk = self.inputs.send(version, session, prompt, turn, now, out)?;
+        let sdk = self
+            .inputs
+            .send(version, session, prompts, turn, now, out)?;
+        let mut ids = prompts
+            .iter()
+            .map(|p| p.prompt_id.clone().expect("checked at dispatch"));
         self.last = turn;
         self.open = Some(Turn {
             active: ActiveTurn {
@@ -198,7 +235,8 @@ impl Turns {
             },
             submission: Some(Submission {
                 written: false,
-                prompt: prompt.prompt_id.clone().expect("checked at dispatch"),
+                prompt: ids.next().expect("checked at dispatch"),
+                joined: ids.collect(),
                 sdk,
                 _pickup_deadline: None,
             }),
@@ -278,6 +316,8 @@ impl Turns {
     /// loss and defers any further dispatch to an admitted step.
     pub(super) fn lost(&mut self, id: &str, out: &mut Effects) {
         self.inputs.forget(id);
+        // Losing one prompt of a write loses them all. The first one named
+        // ends the turn, so the rest find nothing to end.
         if self.prompt_turn(id).is_some() {
             out.notice(NoticeKind::Error, "The prompt didn't reach Claude.".into());
             self.finish(StopReason::Error, None, out);
@@ -541,7 +581,7 @@ mod tests {
             intent: Default::default(),
             steer_turn: None,
         };
-        turns.dispatch(1, SESSION, &prompt, 10, &mut out).unwrap();
+        turns.dispatch(1, SESSION, &[prompt], 10, &mut out).unwrap();
         assert_eq!(turns.prompt_turn("one"), Some(1));
         assert_eq!(out.outbound.len(), 1);
         let command: Value = serde_json::from_slice(&out.outbound[0].bytes).unwrap();

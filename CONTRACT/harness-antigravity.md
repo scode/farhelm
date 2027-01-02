@@ -244,7 +244,9 @@ While only commands the agent left running hold its turn open, the session shows
 help and on the cancelled turn's line. The end of a turn does not say which commands stopped, so neither names one. This
 adds no question. Antigravity doesn't report when it reads such a prompt, so the prompt says that Farhelm can't confirm
 it until later output does (R-P2FZ3, R-ACCKR). While a permission request or a form is waiting for the user, or after a
-cancel has been sent on the open turn and before that turn finishes, a prompt waits as for any agent.
+cancel has been sent on the open turn and before that turn finishes, a prompt waits as for any agent. Prompts that
+waited go as one, ending the open turn once. A message starting with one of Antigravity's own commands goes by itself,
+and those behind it wait for its turn to end or for the next message (R-ACCKR).
 
 enforced_by:
 test:/crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one,

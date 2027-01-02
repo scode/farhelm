@@ -150,6 +150,7 @@ struct DirectInputShape {
 #[serde(rename_all = "snake_case")]
 enum DirectInputTag {
     SendPrompt,
+    HoldPrompt,
     Stop,
     RespondPermission,
     RespondQuestion,
@@ -181,6 +182,7 @@ fn direct_input_counts_as_attention(frame: &[u8]) -> bool {
     };
     match shape.t {
         DirectInputTag::SendPrompt
+        | DirectInputTag::HoldPrompt
         | DirectInputTag::RespondPermission
         | DirectInputTag::RespondQuestion
         | DirectInputTag::Stop
@@ -345,6 +347,22 @@ pub(crate) fn cleared_marks(events: &FleetEvents, ntfy: &crate::ntfy::Alerts, ke
     if !keys.is_empty() {
         events.bump();
         ntfy.cancel_blocked(keys);
+    }
+}
+
+/// One prompt of a group, which shows as much attention as one sent alone.
+#[cfg(test)]
+fn held_prompt() -> farhelm_proto::direct_agent::DirectAgentInput {
+    farhelm_proto::direct_agent::DirectAgentInput::HoldPrompt {
+        prompt: farhelm_proto::direct_agent::HeldPrompt {
+            synthetic: false,
+            text: "first".into(),
+            attachments: Vec::new(),
+            recordings: Vec::new(),
+            prompt_id: "prompt-0".into(),
+            intent: Default::default(),
+            steer_turn: None,
+        },
     }
 }
 
@@ -733,6 +751,7 @@ mod tests {
                 request_id: "r".into(),
                 option_id: "o".into(),
             },
+            held_prompt(),
             respond(QuestionAction::Submit),
             respond(QuestionAction::Decline),
             respond(QuestionAction::Cancel),
@@ -791,6 +810,7 @@ mod tests {
         fn tag(input: &DirectAgentInput) -> DirectInputTag {
             match input {
                 DirectAgentInput::SendPrompt { .. } => DirectInputTag::SendPrompt,
+                DirectAgentInput::HoldPrompt { .. } => DirectInputTag::HoldPrompt,
                 DirectAgentInput::Stop { .. } => DirectInputTag::Stop,
                 DirectAgentInput::RespondPermission { .. } => DirectInputTag::RespondPermission,
                 DirectAgentInput::RespondQuestion { .. } => DirectInputTag::RespondQuestion,
@@ -810,6 +830,7 @@ mod tests {
                 recordings: Vec::new(),
                 prompt_id: "prompt-1".to_string(),
             },
+            held_prompt(),
             DirectAgentInput::Stop {
                 target: StopTarget::Turn { turn: 1 },
             },

@@ -884,8 +884,116 @@ fn legacy_clear(name: &str) -> Vec<u8> {
     std::fs::read(golden_dir(FORMAT_V19).join(format!("{name}.blob"))).unwrap()
 }
 
-/// Pin conversions as well as clears this build can start itself.
+/// Format 21 names the prompts that share a message. Pin one unwritten
+/// message of each driver, since each keeps the list in its own state too.
+/// It also says when a turn holds back what waits behind it.
 fn written_fixtures() -> Vec<(&'static str, Vec<u8>)> {
+    let mut fixtures = format_twenty_fixtures();
+    fixtures.push(("together", encode(prompts_together().checkpoint_body())));
+    fixtures.push((
+        "command-waiting",
+        encode(command_waiting().checkpoint_body()),
+    ));
+    fixtures.push((
+        "codex-together",
+        encode(codex_prompts_together().checkpoint_body()),
+    ));
+    fixtures.push((
+        "claude-together",
+        crate::direct_agent::claude::tests::together_fixture(),
+    ));
+    fixtures
+}
+
+/// The prompts waiting behind Antigravity's permission request go out
+/// with the answer to it, and split the turn once.
+fn prompts_together() -> Core {
+    let mut core = answered_with("and commit", &["/tmp/uploads/third.png"]);
+    assert_eq!(joined(&mut core), ["prompt-3"]);
+    core
+}
+
+/// The first waiting prompt goes with the answer. The command behind it has
+/// to go by itself, so it waits for the turn that the first one opened.
+fn command_waiting() -> Core {
+    let core = answered_with("/review lib.rs", &[]);
+    assert_eq!(snapshot_of(&core).queued_prompts.len(), 1);
+    core
+}
+
+/// [`mid_turn_core`] with one more waiting prompt, once the user has answered
+/// the permission request.
+fn answered_with(text: &str, attachments: &[&str]) -> Core {
+    let mut core = mid_turn_core();
+    core.on_input(
+        DirectAgentInput::SendPrompt {
+            intent: Default::default(),
+            steer_turn: None,
+            synthetic: false,
+            text: text.into(),
+            attachments: attachments.iter().map(|path| path.to_string()).collect(),
+            recordings: vec![],
+            prompt_id: "prompt-3".into(),
+        },
+        1_010,
+    )
+    .expect("queued");
+    let request = snapshot_of(&core).pending_permissions[0].clone();
+    core.on_input(
+        DirectAgentInput::RespondPermission {
+            request_id: request.request_id,
+            option_id: request.options[0].id.clone(),
+        },
+        1_011,
+    )
+    .expect("answered");
+    core.take_fresh();
+    core
+}
+
+/// Two messages queued during a Codex turn start the next one together
+/// with the prompt [`codex_start`] left waiting.
+pub(crate) fn codex_prompts_together() -> Core {
+    let mut core = codex_turn();
+    for id in ["one", "two"] {
+        core.on_input(
+            DirectAgentInput::SendPrompt {
+                intent: farhelm_proto::direct_agent::PromptIntent::Queue,
+                steer_turn: None,
+                synthetic: false,
+                text: format!("message {id}"),
+                attachments: vec![format!("/uploads/{id}")],
+                recordings: vec![],
+                prompt_id: id.into(),
+            },
+            1_200,
+        )
+        .expect("queued");
+    }
+    stdout(
+        &mut core,
+        &line(json!({"method":"turn/completed","params":{
+            "threadId":"019435b7-ae5c-7be2-b081-dc2e37731aa7",
+            "turn":{"id":"first","status":"completed","items":[]}}})),
+        1_300,
+    );
+    assert_eq!(joined(&mut core), ["one", "two"]);
+    core.take_fresh();
+    core
+}
+
+/// The later prompts of the one unwritten message that carries several.
+fn joined(core: &mut Core) -> Vec<String> {
+    let intents = core.checkpoint_body().runtime.intents;
+    let mut lists = intents.into_iter().map(|i| i.joined);
+    let joined = lists.find(|j| !j.is_empty()).expect("a shared message");
+    assert!(lists.all(|j| j.is_empty()));
+    joined
+}
+
+/// Format 20 keeps a clear apart from the conversation it would replace.
+/// Pin conversions as well as clears this build can start itself.
+fn format_twenty_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut fixtures = format_nineteen_fixtures();
     fixtures.push(("clear-doubt", configuring_fixture(true)));
     for (old, new) in [
@@ -1506,6 +1614,7 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
                 | "claude-v2-ready"
                 | "claude-v3-ready"
                 | "claude-v4-ready"
+                | "claude-together"
         ) {
             assert!(
                 matches!(snapshot, DirectAgentOutput::Snapshot(ref state) if state.meta.context.is_none()),
@@ -1872,20 +1981,30 @@ fn format_nineteen_blobs_match_the_golden_fixtures() {
     check_adopted(FORMAT_V19, &names);
 }
 
-/// Pin the writer as well as adoption. The pending clear and candidate
-/// have no representation in the old conversation's visible settings.
+/// A host that outlives an upgrade from format 20 can have a clear under
+/// way in either of its two shapes.
 #[test]
-fn format_20_writes_and_adopts_its_goldens() {
+fn format_twenty_blobs_match_the_golden_fixtures() {
+    let written = format_twenty_fixtures();
+    let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
+    check_adopted(FORMAT_V20, &names);
+}
+
+/// Pin the writer as well as adoption. The pending clear and candidate
+/// have no representation in the old conversation's visible settings, and
+/// nothing visible says which prompts share a message.
+#[test]
+fn format_21_writes_and_adopts_its_goldens() {
     let written = written_fixtures();
     let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-    let goldens = check_adopted(FORMAT_V20, &names);
+    let goldens = check_adopted(FORMAT_V21, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
         let (_, golden_body) = frozen_part(&golden);
         assert_eq!(
             written_header,
-            header(FORMAT_V20),
-            "this build writes format 20"
+            header(FORMAT_V21),
+            "this build writes format 21"
         );
         assert_eq!(
             written_body, golden_body,
@@ -1918,7 +2037,7 @@ fn claude_adoption_requires_the_matching_launch_kind() {
     ));
 }
 
-/// Writes format 20's golden fixtures that do not exist yet. Run by hand
+/// Writes format 21's golden fixtures that do not exist yet. Run by hand
 /// when adding a fixture or a format; never to make a failing comparison
 /// pass. It only creates files: an existing fixture is the record of bytes
 /// that running hosts hold. It never writes an older format's directory:
@@ -1928,7 +2047,7 @@ fn claude_adoption_requires_the_matching_launch_kind() {
 #[ignore = "writes tests/fixtures/direct-agent-checkpoint; run by hand only when adding fixtures"]
 fn write_golden_fixtures() {
     use std::io::Write as _;
-    let dir = golden_dir(FORMAT_V20);
+    let dir = golden_dir(FORMAT_V21);
     std::fs::create_dir_all(&dir).expect("fixture directory");
     for (name, blob) in written_fixtures() {
         let mut view = serde_json::to_vec_pretty(&restored_view(name, &blob)).expect("encodes");
@@ -2151,7 +2270,7 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
 fn a_clear_in_flight_restores_to_the_same_checkpoint() {
     let mut core = clearing_core(true);
     let blob = encode(core.checkpoint_body());
-    assert_eq!(blob[..6], header(FORMAT_V20)[..], "written in format 20");
+    assert_eq!(blob[..6], header(FORMAT_V21)[..], "written in format 21");
     let restored = decode(&blob).expect("decodes");
     let (driver, protocol) = restore_driver(
         AgentKind::AntigravityAcp,
@@ -2488,6 +2607,101 @@ fn clear_state_requires_format_twenty_and_acp() {
             assert!(!accepts_driver(kind, &blob_of(&body)));
         }
     }
+}
+
+/// A list of prompts in an older checkpoint would name messages its writer
+/// could only have sent apart, and one that repeats a prompt or belongs to
+/// something else would settle prompts nobody sent.
+///
+/// Spec: the unwritten message of each driver that carries two prompts
+/// restores in format 21. The same body under format 20 is refused, and so
+/// is one whose message lists nothing, repeats a prompt, lists more than
+/// the queue could have held or isn't a prompt.
+#[test]
+fn shared_messages_require_format_21() {
+    use crate::direct_agent::prompts::MAX_JOINED;
+    for (kind, name) in [
+        (AgentKind::AntigravityAcp, "together"),
+        (AgentKind::CodexDirect, "codex-together"),
+        (AgentKind::ClaudeDirect, "claude-together"),
+    ] {
+        let blob = written_fixtures()
+            .into_iter()
+            .find_map(|(n, blob)| (n == name).then_some(blob))
+            .unwrap();
+        let body = body_of(&blob);
+        assert!(accepts_driver(kind, &blob), "{name}");
+        assert!(decode(&blob_in(FORMAT_V20, &body)).is_err(), "{name}");
+        let at = body["runtime"]["intents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|i| i.get("joined").is_some())
+            .unwrap();
+        let first = body["runtime"]["intents"][at]["prompt_id"].clone();
+        let many: Vec<String> = (0..=MAX_JOINED).map(|n| format!("p{n}")).collect();
+        for (field, value) in [
+            ("joined", json!([])),
+            ("joined", json!([first])),
+            ("joined", json!(["x", "x"])),
+            ("joined", json!(many)),
+            ("prompt_id", Value::Null),
+        ] {
+            let mut body = body.clone();
+            body["runtime"]["intents"][at][field] = value.clone();
+            assert!(
+                !accepts_driver(kind, &blob_of(&body)),
+                "{name} {field} {value}"
+            );
+        }
+        // The driver's own list needs the newer format even when the
+        // message is already written and out of the record.
+        // The drivers check that with the record at hand, so restore the
+        // whole run.
+        let restores = |blob: &[u8]| {
+            let saved = decode(blob).unwrap();
+            let (driver, protocol) =
+                restore_driver(kind, &saved.protocol, saved.driver.clone()).unwrap();
+            Core::restore(saved, 0, driver, protocol).map(drop)
+        };
+        let mut written = body;
+        written["runtime"]["intents"] = json!([]);
+        assert!(restores(&blob_of(&written)).is_ok(), "{name}");
+        let refused = restores(&blob_in(FORMAT_V20, &written));
+        assert!(
+            matches!(&refused, Err(Unreadable::Body(why)) if why.contains("format 21")),
+            "{name}: {refused:?}"
+        );
+    }
+}
+
+/// An older supervisor never held prompts behind a command, so a file that
+/// says so under its format is damaged or mislabelled. Reading it anyway
+/// would keep the prompts of a run it doesn't describe waiting.
+///
+/// Spec: a turn that holds back the command behind it restores in format
+/// 21. The same run under format 20 is refused, naming the format it needs.
+#[test]
+fn a_held_command_requires_format_21() {
+    let restores = |blob: &[u8]| {
+        let saved = decode(blob).unwrap();
+        let (driver, protocol) = restore_driver(
+            AgentKind::AntigravityAcp,
+            &saved.protocol,
+            saved.driver.clone(),
+        )
+        .unwrap();
+        Core::restore(saved, 0, driver, protocol).map(drop)
+    };
+    let blob = encode(command_waiting().checkpoint_body());
+    let body = body_of(&blob);
+    assert_eq!(body["driver"]["turn"]["holds_rest"], true);
+    assert!(restores(&blob).is_ok());
+    let refused = restores(&blob_in(FORMAT_V20, &body));
+    assert!(
+        matches!(&refused, Err(Unreadable::Body(why)) if why.contains("format 21")),
+        "{refused:?}"
+    );
 }
 
 /// The request ID is what Escape names. A stale ID, an aliased
@@ -3024,7 +3238,7 @@ fn switch_checks_require_format_twelve() {
     assert!(sent.remove("before").is_some());
     assert!(sent.remove("check").is_some());
     assert!(decode(&blob_in(FORMAT_V11, &body)).is_ok());
-    for format in FORMAT_V12..=FORMAT_V20 {
+    for format in FORMAT_V12..=FORMAT_V21 {
         assert!(
             decode(&blob_in(format, &body)).is_err(),
             "format {format} must name the check"
@@ -3440,7 +3654,7 @@ fn body_of(blob: &[u8]) -> serde_json::Value {
 
 /// `body` under the header of the format this build writes.
 fn blob_of(body: &serde_json::Value) -> Vec<u8> {
-    blob_in(FORMAT_V20, body)
+    blob_in(FORMAT_V21, body)
 }
 
 /// `body` under format `format`'s header, whatever the body holds.
@@ -3667,7 +3881,7 @@ type Break = Box<dyn Fn(&mut serde_json::Value)>;
 ///
 /// Specified: short, foreign, newer-format, non-object, unknown-field,
 /// over-bound, overlapping and non-base64 blobs are each `Unreadable`; only
-/// a format past 20 counts as a newer Farhelm's (format 0 is corruption).
+/// a format past 21 counts as a newer Farhelm's (format 0 is corruption).
 #[test]
 fn malformed_blobs_are_unreadable() {
     let good = encode(mid_turn_core().checkpoint_body());
@@ -3675,12 +3889,12 @@ fn malformed_blobs_are_unreadable() {
     assert!(matches!(decode(b"FHD"), Err(Unreadable::Short(3))));
     assert!(matches!(decode(b"FHTS\x00\x01{}"), Err(Unreadable::Magic)));
     let mut newer = good.clone();
-    newer[5] = 21;
+    newer[5] = 22;
     let Err(refusal) = decode(&newer) else {
-        panic!("format 21 is unknown");
+        panic!("format 22 is unknown");
     };
-    assert_eq!(refusal, Unreadable::Format(21));
-    assert!(refusal.is_newer_format(), "format 21 is a newer writer's");
+    assert_eq!(refusal, Unreadable::Format(22));
+    assert!(refusal.is_newer_format(), "format 22 is a newer writer's");
     let mut ancient = good.clone();
     ancient[5] = 0;
     let Err(refusal) = decode(&ancient) else {
@@ -4160,7 +4374,7 @@ fn a_waiting_prompts_id_requires_format_seven() {
 /// a journal, and ACP must refuse even one.
 #[test]
 fn compact_intents_require_format_seventeen_and_a_supporting_driver() {
-    for format in FORMAT_V1..=FORMAT_V20 {
+    for format in FORMAT_V1..=FORMAT_V21 {
         let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).unwrap();
         let mut body = body_of(&golden);
         body["runtime"]["intents"] =
@@ -4675,7 +4889,7 @@ fn transcript_recordings_require_format_six_and_valid_metadata() {
         recordings,
         prompt_id: None,
     };
-    for format in FORMAT_V1..=FORMAT_V20 {
+    for format in FORMAT_V1..=FORMAT_V21 {
         let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
         let mut body = body_of(&golden);
         let mut check = |list: Value, expected| {
@@ -4742,7 +4956,7 @@ fn a_failed_load_restores_only_known_finish_times() {
     // Give the two histories different turn IDs so the replacement
     // stays observable even when both timestamps disappear.
     body["runtime"]["transcript"] = json!([finish(2, Some(61))]);
-    for format in FORMAT_V1..=FORMAT_V20 {
+    for format in FORMAT_V1..=FORMAT_V21 {
         let mut body = body.clone();
         if format < FORMAT_V16 {
             remove_replay_policy(&mut body);
@@ -4828,7 +5042,7 @@ fn an_exact_fit_pair_survives_adoption() {
     let mut core = adopted(&blob_of(&body));
     assert_eq!(snapshot_of(&core).pending_permissions, expected);
     let next = encode(core.checkpoint_body());
-    assert_eq!(next[..6], header(FORMAT_V20)[..]);
+    assert_eq!(next[..6], header(FORMAT_V21)[..]);
     assert_eq!(snapshot_of(&adopted(&next)).pending_permissions, expected);
 }
 
@@ -5094,7 +5308,7 @@ fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
         )]
     );
     let written = encode(core.checkpoint_body());
-    assert_eq!(written[..6], header(FORMAT_V20)[..]);
+    assert_eq!(written[..6], header(FORMAT_V21)[..]);
     assert_eq!(
         body_of(&written)["driver"]["calls"],
         json!([{ "key": "call-1", "id": "call-1", "running": false }])

@@ -440,6 +440,8 @@ impl Delivery {
 struct Intent {
     delivery: Delivery,
     prompt_id: Option<String>,
+    /// The prompts after that one in the same message.
+    joined: Vec<String>,
     client_user_message_id: Option<String>,
     bytes: Vec<u8>,
     kind: OutboundKind,
@@ -458,6 +460,12 @@ struct Intent {
 }
 
 impl Intent {
+    /// Every prompt the message carries. One acknowledgement, discard or
+    /// refusal of the message settles them all.
+    fn prompts(&self) -> impl Iterator<Item = &String> {
+        self.prompt_id.iter().chain(&self.joined)
+    }
+
     /// Forget a position only when the host cannot own the bytes.
     /// The driver's independent compact evidence has to agree with
     /// the write-ahead record even in a checkpoint before reassignment.
@@ -954,6 +962,7 @@ impl Core {
                     .map_or(Delivery::Unassigned, |start| Delivery::Assigned { start }),
                 bytes: intent.bytes,
                 prompt_id: intent.prompt_id,
+                joined: intent.joined,
                 client_user_message_id: intent.client_user_message_id,
                 kind: intent.kind,
                 user_setting: false,
@@ -1157,7 +1166,7 @@ impl Core {
             self.driver.settle_restored(now_ms, &mut out);
         }
         self.apply(out, now_ms);
-        // Withdrawing the request can send the next queued prompt.
+        // Withdrawing the request can send the queued prompts.
         self.date_turn_start(previous_turn, now_ms);
         true
     }
@@ -1918,18 +1927,19 @@ impl Core {
     /// pre-10 row may have no usable ID, but the following turn still
     /// identifies it within this run. Never borrow from a previous run.
     /// The driver has let go of `abandoned` prompts too, but the agent had
-    /// accepted those, so delivery stays uncertain.
+    /// accepted those, so delivery stays uncertain. `only` names the prompts
+    /// of a message that certainly never reached the agent.
     fn prompt_losses(
         &self,
         dropped: &[(QueuedPrompt, String)],
         abandoned: &[QueuedPrompt],
-        only: Option<&str>,
+        only: &[String],
         ending: bool,
     ) -> Vec<Undelivered> {
         use std::collections::{HashMap, HashSet};
         let wanted = |id: &str| {
             ending
-                || only == Some(id)
+                || only.iter().any(|p| p == id)
                 || dropped.iter().any(|(p, _)| p.prompt_id == id)
                 || abandoned.iter().any(|p| p.prompt_id == id)
         };
@@ -1947,7 +1957,8 @@ impl Core {
             .intents
             .iter()
             .filter(|i| i.delivery.waits_to_send())
-            .filter_map(|i| i.prompt_id.as_deref())
+            .flat_map(Intent::prompts)
+            .map(String::as_str)
             .collect();
         let mut after = After::First;
         let mut echoes = HashMap::new();
@@ -2025,7 +2036,7 @@ impl Core {
                     synthetic,
                     text,
                     attachments,
-                    uncertain: only.is_none()
+                    uncertain: only.is_empty()
                         && !dropped.iter().any(|(p, _)| &p.prompt_id == id)
                         && entry.state == PromptState::Sent
                         && !unsent.contains(id.as_str()),
@@ -2040,7 +2051,7 @@ impl Core {
     /// take-back is final, and an unsaved one can be undone by adoption.
     /// Neither warrants inventing an undelivered prompt.
     fn unsaved_prompts(&self) -> Vec<Undelivered> {
-        let mut missing = self.prompt_losses(&[], &[], None, true);
+        let mut missing = self.prompt_losses(&[], &[], &[], true);
         missing.retain(|p| {
             self.record
                 .get(&p.prompt_id)
@@ -2085,7 +2096,7 @@ impl Core {
             }
             list = combined;
         }
-        let losses = self.prompt_losses(&[], &[], None, true);
+        let losses = self.prompt_losses(&[], &[], &[], true);
         record.finish(&losses, self.next_input_seq);
         let added = list.add(&losses, &[]);
         update.evicted |= added.evicted;
@@ -2164,7 +2175,7 @@ impl Core {
         &mut self,
         dropped: &[(QueuedPrompt, String)],
         abandoned: &[QueuedPrompt],
-        only: Option<&str>,
+        only: &[String],
         ending: bool,
     ) {
         let losses = self.prompt_losses(dropped, abandoned, only, ending);
@@ -2207,7 +2218,7 @@ impl Core {
     /// Final pass for a run ending without a queue update. The queue
     /// path may already have settled everything in this same step.
     fn settle_prompts(&mut self) {
-        self.report_losses(&[], &[], None, true);
+        self.report_losses(&[], &[], &[], true);
     }
 
     /// The last lines the agent wrote, newest last. Separators count toward
@@ -2519,6 +2530,35 @@ impl Core {
         }
         self.urgent = true;
         Ok(())
+    }
+
+    /// The last of a group of prompts is in the queue
+    /// ([`DirectAgentHandle::viewer_prompts`]). [`Self::on_input`] already
+    /// recorded each and asked for the checkpoint.
+    fn release_prompts(&mut self, now_ms: u64) {
+        let previous_turn = self.driver.open_work().turn;
+        let mut out = Effects::observed(now_ms);
+        self.driver.release_prompts(now_ms, &mut out);
+        if !out.is_empty() {
+            self.apply(out, now_ms);
+            self.date_turn_start(previous_turn, now_ms);
+        }
+    }
+
+    /// A group of prompts as [`DirectAgentHandle::viewer_prompts`] hands it
+    /// over, for tests of a core without a runtime around it.
+    #[cfg(test)]
+    pub(super) fn take_group(
+        &mut self,
+        prompts: impl IntoIterator<Item = DirectAgentInput>,
+        now_ms: u64,
+    ) {
+        self.driver.gather_prompts(true);
+        for prompt in prompts {
+            self.on_input(prompt, now_ms).expect("the queue has room");
+        }
+        self.driver.gather_prompts(false);
+        self.release_prompts(now_ms);
     }
 
     /// Only the runtime can bind an adapter's projection to a viewer.
@@ -2917,12 +2957,17 @@ impl Core {
             return;
         };
         let intent = self.intents.remove(index).expect("just found");
-        if let Some(id) = intent.prompt_id {
+        let ids: Vec<_> = intent.prompts().cloned().collect();
+        if !ids.is_empty() {
             // Recover text and files while the driver still has them. A
             // pending steer, for example, has no transcript row to copy.
-            self.report_losses(&[], &[], Some(&id), false);
+            // Report the whole message first, since the driver lets go of
+            // all its prompts with the first one named.
+            self.report_losses(&[], &[], &ids, false);
             let mut out = Effects::observed(now_ms);
-            self.driver.on_prompt_lost(&id, now_ms, &mut out);
+            for id in &ids {
+                self.driver.on_prompt_lost(id, now_ms, &mut out);
+            }
             debug_assert!(out.outbound.is_empty());
             if !out.is_empty() {
                 self.apply(out, now_ms);
@@ -3135,7 +3180,7 @@ impl Core {
             // the echoes while we still have them, but put the warnings
             // where the viewer can see them after attaching again.
             let mut losses = if withdraw_unsent {
-                self.prompt_losses(&dropped_prompts, &abandoned_prompts, None, true)
+                self.prompt_losses(&dropped_prompts, &abandoned_prompts, &[], true)
             } else {
                 Vec::new()
             };
@@ -3264,14 +3309,14 @@ impl Core {
             if settles && let Some((dropped, abandoned)) = lost.take() {
                 let ending =
                     self.output_is_over() || matches!(self.driver.phase(), DriverPhase::Failed(_));
-                self.report_losses(&dropped, &abandoned, None, ending);
+                self.report_losses(&dropped, &abandoned, &[], ending);
             }
             self.emit_with_boundary(event, first_append == Some(index));
         }
         // A submission rejected after it went out no longer occupies
         // a queue slot. Its reply needn't change the queue at all.
         if let Some((dropped, abandoned)) = lost {
-            self.report_losses(&dropped, &abandoned, None, false);
+            self.report_losses(&dropped, &abandoned, &[], false);
         }
         if withdraw_unsent {
             self.withdraw_unsent();
@@ -3297,12 +3342,13 @@ impl Core {
             if message.kind == OutboundKind::NewConversation {
                 self.repeat_recovery_warnings.clear();
             }
-            if let Some(id) = &message.prompt_id {
+            for id in message.prompt_id.iter().chain(&message.joined) {
                 self.record
                     .change(id, PromptState::Sent, self.next_input_seq);
             }
             self.intents.push_back(Intent {
                 prompt_id: message.prompt_id,
+                joined: message.joined,
                 client_user_message_id: message.client_user_message_id,
                 delivery: Delivery::Unassigned,
                 bytes: message.bytes,
@@ -3566,7 +3612,7 @@ impl Core {
                 continue;
             };
             if end <= written {
-                if let Some(id) = &intent.prompt_id {
+                for id in intent.prompts() {
                     self.driver.on_prompt_written(id, Some(info.end));
                 }
                 continue;
@@ -3581,7 +3627,7 @@ impl Core {
                 intent.unassign(self.driver.as_mut());
                 kept.push_back(intent);
             } else if info.stdin == StdinState::Closed {
-                lost.push((intent.kind, intent.prompt_id));
+                lost.push((intent.kind, intent.prompts().cloned().collect::<Vec<_>>()));
             } else {
                 intent.delivery = Delivery::Inherited {
                     start,
@@ -3594,8 +3640,8 @@ impl Core {
         // Only the host's input cursor can prove that a handoff saved
         // on the previous connection never reached it.
         self.withdraw_finished_compact();
-        for (kind, id) in lost {
-            self.undelivered_prompt(id);
+        for (kind, prompts) in lost {
+            self.undelivered_prompts(&prompts);
             self.lost(kind);
         }
         // An earlier supervisor may have seen the discard and checkpointed
@@ -3622,29 +3668,32 @@ impl Core {
                 return true;
             }
             if intent.end().is_some_and(|end| end <= info.input_written) {
-                if let Some(id) = &intent.prompt_id {
+                for id in intent.prompts() {
                     self.driver.on_prompt_written(id, Some(info.end));
                     self.dirty = true;
                 }
                 return false;
             }
             if info.stdin == StdinState::Closed {
-                lost.push((intent.kind, intent.prompt_id.clone()));
+                lost.push((intent.kind, intent.prompts().cloned().collect::<Vec<_>>()));
                 return false;
             }
             true
         });
-        for (kind, id) in lost {
-            self.undelivered_prompt(id);
+        for (kind, prompts) in lost {
+            self.undelivered_prompts(&prompts);
             self.lost(kind);
         }
     }
 
     /// A later response on this run must never mark discarded input read.
-    fn undelivered_prompt(&mut self, id: Option<String>) {
-        if let Some(id) = id {
-            self.report_losses(&[], &[], Some(&id), false);
-            self.driver.forget_prompt(&id);
+    fn undelivered_prompts(&mut self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        self.report_losses(&[], &[], ids, false);
+        for id in ids {
+            self.driver.forget_prompt(id);
         }
     }
 
@@ -3761,7 +3810,7 @@ impl Core {
                     if intent.end().is_none_or(|e| e > end) {
                         return true;
                     }
-                    if let Some(id) = &intent.prompt_id {
+                    for id in intent.prompts() {
                         // Acknowledgements keep coming while output waits.
                         // Only the next Info can date that unread tail.
                         self.driver
@@ -3773,7 +3822,8 @@ impl Core {
             InputOutcome::Discarded => {
                 if let Some(index) = self.intents.iter().position(|i| i.end() == Some(end)) {
                     let intent = self.intents.remove(index).expect("just found");
-                    self.undelivered_prompt(intent.prompt_id);
+                    let prompts: Vec<_> = intent.prompts().cloned().collect();
+                    self.undelivered_prompts(&prompts);
                     self.lost(intent.kind);
                 }
             }
@@ -4107,6 +4157,7 @@ impl Core {
                     .iter()
                     .map(|intent| IntentV1 {
                         prompt_id: intent.prompt_id.clone(),
+                        joined: intent.joined.clone(),
                         client_user_message_id: intent.client_user_message_id.clone(),
                         start: intent.delivery.start(),
                         bytes: checkpoint::base64(&intent.bytes),
@@ -5730,6 +5781,43 @@ impl DirectAgentHandle {
         self.deliver(Some(seen), input, Some(route))
     }
 
+    /// Hand the agent a group of prompts from one viewer, so that they reach
+    /// it in one turn if it takes prompts now (`CONTRACT.md`, R-ACCKR). Each
+    /// is judged as [`Self::viewer_input_with_refusals`] judges one, and one
+    /// that is refused takes none of the others with it. The answers are in
+    /// the order of `prompts`.
+    pub(crate) fn viewer_prompts(
+        &self,
+        seen: CoreInstall,
+        prompts: Vec<DirectAgentInput>,
+        route: &RefusalRoute,
+    ) -> Vec<Result<(), String>> {
+        let results = {
+            let mut state = self.shared.state.lock().expect("direct agent state lock");
+            if let Some(core) = state.core.as_mut() {
+                core.driver.gather_prompts(true);
+            }
+            let results: Vec<_> = prompts
+                .into_iter()
+                .map(|prompt| {
+                    self.deliver_locked(&mut state, Some(seen), prompt, Some(route.clone()))
+                })
+                .collect();
+            if let Some(core) = state.core.as_mut() {
+                core.driver.gather_prompts(false);
+                // Having taken one, the core had room for a release with it.
+                // Without one this step was never admitted.
+                if results.iter().any(Result::is_ok) {
+                    core.release_prompts(now_ms());
+                }
+            }
+            results
+        };
+        refresh(&self.shared);
+        self.shared.wake.notify_one();
+        results
+    }
+
     /// Called under the attachment lock between attach and insertion.
     /// The install alone cannot distinguish two viewers of the same core.
     pub(crate) fn permission_viewer(&self, seen: CoreInstall) -> Option<[u8; 16]> {
@@ -5897,6 +5985,23 @@ impl DirectAgentHandle {
     ) -> Result<(), String> {
         let result = {
             let mut state = self.shared.state.lock().expect("direct agent state lock");
+            self.deliver_locked(&mut state, seen, input, route)
+        };
+        refresh(&self.shared);
+        self.shared.wake.notify_one();
+        result
+    }
+
+    /// The part of [`Self::deliver`] under the state lock. The caller
+    /// publishes what changed and wakes the task.
+    fn deliver_locked(
+        &self,
+        state: &mut SharedState,
+        seen: Option<CoreInstall>,
+        input: DirectAgentInput,
+        route: Option<RefusalRoute>,
+    ) -> Result<(), String> {
+        {
             // The closed flag comes first: once closed, the task soon
             // publishes `Link::Closed`, and a refusal read from the link
             // would tell the sender to try again shortly, which no retry
@@ -5984,10 +6089,7 @@ impl DirectAgentHandle {
                 }
                 None => Err("The agent process isn't ready yet. Try again shortly.".to_string()),
             }
-        };
-        refresh(&self.shared);
-        self.shared.wake.notify_one();
-        result
+        }
     }
 
     /// Check consent and reserve input together (R-JGQCF). The reading
@@ -7941,6 +8043,23 @@ async fn flush(
     }
 }
 
+/// Whether every file named by a prompt message still passes `valid`. The
+/// agent opens the files of all the prompts in the message, so one prompt
+/// whose contents the driver can't show, or whose files changed, holds the
+/// whole message back. The bytes are already on record and can't be split.
+fn files_stand(
+    intent: &Intent,
+    driver: &dyn DirectAgentDriver,
+    valid: impl Fn(&[String]) -> bool,
+) -> bool {
+    intent.prompt_id.is_some()
+        && intent.prompts().all(|id| {
+            driver
+                .pending_prompt(id)
+                .is_some_and(|prompt| valid(&prompt.attachments))
+        })
+}
+
 /// Restart closes under this lock too. It must see either a message
 /// that can never go out or a handoff that may already have succeeded.
 fn take_input(shared: &Shared, next: u64) -> Result<Option<(u64, Vec<u8>)>, Ended> {
@@ -7987,11 +8106,9 @@ fn take_input(shared: &Shared, next: u64) -> Result<Option<(u64, Vec<u8>)>, Ende
     // before the handoff, never paths from transcript or agent output.
     if let Some(session) = &shared.upload_session
         && intent.kind == OutboundKind::Prompt
-        && !intent
-            .prompt_id
-            .as_deref()
-            .and_then(|id| core.driver.pending_prompt(id))
-            .is_some_and(|prompt| shared.valid_uploads(session, &prompt.attachments))
+        && !files_stand(intent, core.driver.as_ref(), |files| {
+            shared.valid_uploads(session, files)
+        })
     {
         core.refused_input(start, now_ms());
         core.notice(NoticeKind::Warning, UPLOAD_REFUSAL.to_string());
