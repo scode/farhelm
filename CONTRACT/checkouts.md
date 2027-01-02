@@ -1221,7 +1221,8 @@ enforced_by: review
 ### R-K281D: The limits of the acceptance
 
 The ownership checks that still apply are installer checksum matching, uninstall refusing unknown app-bundle entries,
-and the symlink and canonical-path rules.
+and the symlink and canonical-path rules. Tampering with the state directory has its own rule (R-YNHM8), which keeps
+these checks.
 
 enforced_by: review
 
