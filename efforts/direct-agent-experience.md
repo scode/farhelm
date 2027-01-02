@@ -3384,6 +3384,18 @@ command is running, the session reads Waiting without confirmed background work,
 temporarily accepted for both agents (`R-ZHVGQ`, `R-N0Z5E`, `R-SCEC9`); revisit and address it for both Codex (Farhelm)
 and Claude (Farhelm) together.
 
+**Later milestone — send now in Claude (Farhelm).** Asked for 2027-01-01. A message sent while Claude works waits for
+the turn to end. Add a way to punch through that, like `Ctrl+X Ctrl+S` or `Ctrl+Enter` in Claude Code. There it
+[sends everything queued right away](https://code.claude.com/docs/en/interactive-mode#when-claude-code-sends-what-you-queued).
+Running commands and subagents move to the background and Claude reads the messages in the same turn. If Claude is only
+writing, or what runs can't move, it interrupts the turn and the messages go next. The SDK side is the "Send now" row
+under [What Enter and Escape do](#what-enter-and-escape-do). To settle when planning:
+
+- Which key, and what to click. `Ctrl+Enter` already means the opposite in Codex (Farhelm), where it queues.
+- Whether it sends everything waiting, as Claude Code does, or can also send a single message.
+- Whether an ordinary message should also stop waiting for the whole turn. Claude Code hands it over once the running
+  tool calls finish.
+
 **After the first delivery.** Start shared conversation history once direct Claude works. Leave optional media, usage
 reports, additional commands and richer child presentation for separate work. No prerequisite to prove how every user's
 Claude configuration behaves.
