@@ -104,3 +104,48 @@ discovers another agent, the next listing now drops the old exit even when a sec
 before an agent creates a replacement still leave the original session alone. The last two references for future reviews
 were checked locally. Gemini 4 Neon reviewed the in-app text at high effort. I applied five wording fixes, including
 clarifying what history Replace and Delete can lose.
+
+### Landing
+
+This was the only plan in this landing. While it was being built, main gained Claude (Farhelm) on Apple silicon Macs
+([#7604](https://github.com/scode/farhelm/pull/7604/changes)), the rule for when a change to stored data needs a new
+database version ([#7600](https://github.com/scode/farhelm/pull/7600/changes)) and some work elsewhere in the app. The
+only conflict was in the spec's history file, where this plan and #7600 each added a section at the top. Both are there.
+
+I had the plan reviewed again after the rebase. Five fresh reviewers split the specs between them and looked for bugs,
+and another looked for conflicts with main. I also read the code myself. Nobody found a bug in how Farhelm behaves, and
+nothing on main clashed with this plan. The reviewers found two sentences that had become wrong, and I fixed both before
+landing:
+
+- The spec for Stop said that Restart refuses while another agent may be running in the session. It also refuses after
+  that agent has exited, for as long as its host may still be there. That's what you agreed to and what the code does,
+  so I corrected the sentence and the code comment that repeated it.
+- A code comment still said that Restart lets go of the old terminal's place in the session list as soon as the new
+  terminal appears. This plan keeps it a little longer, so that nothing else connects to the old terminal before it's
+  shut down. Someone trusting the comment could have undone that.
+
+One thing has changed since the report was written. All its checks ran on Linux, but chats with Claude (Farhelm) on a
+Mac now go through this code too. From reading it, they should behave as they did before, since a session with only one
+agent is treated the same way on both systems. Nobody has run this version on a Mac yet.
+
+The brief for keeping a session when its agent is replaced (`efforts/replace-agent-in-place.md`) is out of date in one
+place. It says that restarting a terminal session treats a leftover chat's launch record (the file Farhelm uses to find
+an agent's host) as damaged, and the other way around. That's no longer true. I left the brief alone because such briefs
+are updated when you review a plan.
+
+Checks for the landing:
+
+- After the rebase I ran the supervisor's whole test suite and the end-to-end tests for terminal and agent hosts, on
+  this Linux machine. 3,754 of 3,755 passed (run `f8b4bfad-faea-4d77-ab30-dd8c8b4322cc`). One check was skipped at
+  runtime because the machine has no zsh.
+- The one failure was `a_deleted_restarts_scope_is_retried_at_startup_after_its_host_is_gone`. It starts a supervisor
+  right after stopping another, and Farhelm said that it was already running. The test doesn't wait until the old
+  supervisor is completely gone. This plan doesn't change that part. The test passed alone
+  (`f5f93060-758c-4a1d-b4e7-6e89f9b6b79c`) and then 20 times in a row on the final version
+  (`70d74a51-bf24-44d2-b169-607da993cbb2`). It had failed the same way in at least four runs since December 14 without
+  being recorded, so I added it to the list of flaky tests with a likely fix
+  ([#7606](https://github.com/scode/farhelm/pull/7606/changes)).
+- Clippy passes on the supervisor, the command line tool, the protocol and the test fixtures.
+- I didn't repeat the full run or Clippy after the two fixes, which only change a spec sentence and comments.
+- Formatting, whitespace, changelog, TODO, test delay, instruction and spec checks pass on the final version. The spec
+  check gives the same 378 warnings as the report.
