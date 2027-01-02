@@ -4,5 +4,5 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [complete] `replace-agent-in-supervisor.md` — Build the new Replace in the supervisor, used only by tests for now: keep the session and its tabs, stop its agent and start another, in all combinations of terminal and chat.
 - [pending] `restart-spares-other-terminals.md` — Keep Restart from cutting off an open terminal tab when a session's launch record is damaged: refuse the Restart when a record names a terminal that a tab or another session holds. (after `replace-agent-in-supervisor.md`)
-- [pending] `type-ahead-in-new-tab.md` — Keep what the user types in a new terminal tab before it opens, and send it once the terminal is ready.
+- [in-flight adee5a] `type-ahead-in-new-tab.md` — Keep what the user types in a new terminal tab before it opens, and send it once the terminal is ready.
 - [pending] `antigravity-background-clear.md` — Set up the new conversation of an Antigravity (Farhelm) `/clear` before leaving the old one, so a `/clear` that fails or is given up goes on in the old conversation.
