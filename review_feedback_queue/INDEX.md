@@ -82,10 +82,6 @@ consequences.
   the agent dies during a long first turn of Pi or OMP, Restart is unavailable and says the conversation was never
   captured, although it is saved.
 
-- [`declared-grok-command-never-restarts.md`](declared-grok-command-never-restarts.md) — A command such as grok
-  {farhelm_args} declared as Grok Build runs well but can never be restarted, because it lacks --no-leader, which the
-  guide says Farhelm always supplies.
-
 - [`codex-saved-choices-lost-with-profile.md`](codex-saved-choices-lost-with-profile.md) — Codex saves the user's own
   choices, such as "Trust and continue" and the default model, into Farhelm's temporary per-session profile, which
   Restart and Delete remove (`supervisor/src/launch.rs:2174`), so Codex asks about the same folder in every new session.

@@ -153,7 +153,8 @@ fn render(agent: &Command, spawn: &Command) -> String {
          and --wrapper COMMAND; Farhelm composes its command.\n\
          For Grok Build 2.x use --agent grok-build without --model or --effort. The old\n\
          grok choice is refused even as a command declaration. Wrappers and declared\n\
-         commands must run unified Grok on the target host with --no-leader. In a resume\n\
+         commands must run unified Grok on the target host and pass on Farhelm's\n\
+         arguments ({farhelm_args} in a declared command). In a resume\n\
          command put the permission flags before --resume {conversation}. Hook setup is\n\
          off by default. Previously installed or manual hooks can still report.\n\
          To start a plain interactive shell, use --agent bash or --agent zsh. The shell\n\

@@ -319,7 +319,9 @@ the warning does not say that the report should have arrived. For Grok Build 2.x
 from the saved records (R-S249S). Only a missing ID report triggers this warning. For agents whose hooks are passed as
 launch arguments, it asks users of custom commands to check that they pass on `{farhelm_args}`. For Claude it also asks
 them to check that the command does not pass its own `--settings` (R-ESR6G). Grok and Antigravity's warning invites
-feedback from the help (?) menu, as it does for ordinary launches of the other agents.
+feedback from the help (?) menu, as it does for ordinary launches of the other agents. A Grok Build custom command gets
+the `{farhelm_args}` check first, because that is how such a command normally gets the private backend Grok's reports
+have to come from (R-SJG9F, R-ZWC3B). Its warning then asks for feedback if the command already passes them on.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/notifications.rs::silent_hook_advice_follows_each_eligible_agents_restart_timing

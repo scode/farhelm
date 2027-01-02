@@ -66,7 +66,7 @@ fn private_grok_build_backend(argv: &[Vec<u8>], parents: &[ChainLink]) -> bool {
     // The executable image can be versioned. Check the invocation captured
     // by the hook, which also works after the processes have exited.
     if basename(program) != b"grok"
-        || standalone_option(flags, b"--no-leader").is_none()
+        || !has_switch(flags, b"--no-leader")
         || flags
             .iter()
             .any(|arg| arg == b"--leader" || arg.starts_with(b"--leader="))
@@ -101,6 +101,20 @@ fn basename(program: &[u8]) -> &[u8] {
 /// Keep argv[0] but exclude the prompt, which can itself be an option spelling.
 fn option_region(argv: &[Vec<u8>]) -> &[Vec<u8>] {
     argv.split(|arg| arg == b"--").next().unwrap_or_default()
+}
+
+/// Whether a switch that takes no value is present, however often. A repeat
+/// can't make it ambiguous, and it happens: a user's script can pass
+/// `--no-leader` itself and forward Farhelm's arguments, which carry another,
+/// and Farhelm can't see into the script. Grok 2.0.15 and 2.0.31 both accept
+/// that. A joined spelling (`--no-leader=false`) still proves nothing and
+/// spoils the rest.
+fn has_switch(flags: &[Vec<u8>], name: &[u8]) -> bool {
+    let mut spellings = flags
+        .iter()
+        .filter(|arg| arg.split(|byte| *byte == b'=').next() == Some(name))
+        .peekable();
+    spellings.peek().is_some() && spellings.all(|arg| arg == name)
 }
 
 /// Don't guess which of two values the backend used. A joined spelling

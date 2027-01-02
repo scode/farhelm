@@ -33,6 +33,18 @@ where a later entry describes one of those decisions at more length, it repeats 
   `CLAUDE_CODE_EXTRA_BODY` carried an effort, so then show none. An overloaded model takes the level of its fallback
   with it, which is why each report names both.
 
+## Grok's private backend in custom commands
+
+- 2027-01-01 (R-SJG9F, R-ZWC3B, R-4Y697, R-TPNTJ) The maintainer asked for Restart to work for a custom command that
+  declares Grok Build and follows the guide. Before, only launches Farhelm composed carried `--no-leader`, so reports
+  from such a command were refused and nothing said why. Declared commands now get the option through `{farhelm_args}`.
+  Composed launches keep it in their stored commands: moving it there too was tried and dropped, because it changed the
+  stored form of an unchanged launch, which a retried create and an agent's copy of a Guarded session are compared with.
+  The ownership check used to want the option exactly once. It now accepts a repeat, which a script can cause by passing
+  its own and forwarding Farhelm's. Grok 2.0.15 and 2.0.31 accept the repeated option, and refuse it with a value or
+  beside `--leader`, so a repeat can't hide a shared backend. A command that passes `--leader` itself started before
+  this change, so Farhelm adds nothing there.
+
 ## Stored records and the schema version
 
 - 2027-01-01 (R-DEZFA) The maintainer chose to bump the database version whenever an older build couldn't read a stored

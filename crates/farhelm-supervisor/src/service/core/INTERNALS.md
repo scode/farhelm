@@ -36,7 +36,8 @@ where they add to one. Terminals across supervisor restarts are the child module
 - R-ACMZQ: Beyond R-H4XZZ, for Claude, Codex and Muse Farhelm passes itself as a per-launch `SessionStart` hook so the
   agent reports its own conversation identity.
 - R-T37C2: Hook flags go at `{farhelm_args}` (R-4Y697). Only Claude checks literal words before `--` (past any agent
-  wrapper) to skip hooks for `--settings` or `--settings=…` (R-ESR6G), never to infer YOLO, agent type or resume.
+  wrapper) to skip hooks for `--settings` or `--settings=…` (R-ESR6G), never to infer YOLO, agent type or resume. The
+  check of a declared Grok command (R-SJG9F) affects only its backend option.
 
 **Capture across a named restart**
 

@@ -348,6 +348,7 @@ fn child_hook_argv(kind: AgentKind, inputs: &ChildInputs<'_>) -> anyhow::Result<
         extra_instructions: None,
         generation: 1,
         overrides: &farhelm_supervisor::agent_kind::ConfigOverrides::NONE,
+        declared_command: None,
     };
     integration
         .hook_argv(inputs.farhelm, &policy)

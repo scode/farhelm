@@ -831,9 +831,10 @@ fn has_option(words: &[String], names: &[&str]) -> bool {
 fn validate_custom_options(harness: LaunchHarness, words: &[String]) -> Result<(), String> {
     match harness {
         LaunchHarness::GrokBuild => {
-            // Backend ownership needs exactly one standalone --no-leader.
-            // A duplicate (even a joined spelling) or --leader would make
-            // every hook report fail that check.
+            // The command already carries --no-leader. Grok refuses to start
+            // with --leader, or a --no-leader with a value, beside it. A plain
+            // repeat would work, but the option is Farhelm's own, so the
+            // message covers them all.
             if has_option(words, &["--leader", "--no-leader"]) {
                 return Err(
                     "Remove any --leader or --no-leader option from Custom permission flags. \
@@ -3994,6 +3995,46 @@ mod tests {
                 "{conversation}".to_string(),
             ])
         );
+    }
+
+    /// An unchanged Grok Build launch must compose to the same bytes in every
+    /// release. Two comparisons reach across an update: the supervisor matches
+    /// a retried create against the launch it stored under the same intent
+    /// key, and a host that asks before YOLO lets an agent copy a Guarded
+    /// session only if its saved commands equal today's. Moving an option to
+    /// another place in the command, or out of it, breaks both for users who
+    /// changed nothing.
+    ///
+    /// Spec: the stored form of a Guarded and a YOLO launch is exactly what
+    /// earlier releases wrote.
+    #[test]
+    fn grok_build_composes_what_earlier_releases_stored() {
+        for (permission, options) in [
+            (
+                LaunchPermission::Guarded,
+                &["--no-leader", "--permission-mode", "auto"][..],
+            ),
+            (
+                LaunchPermission::Yolo,
+                &["--no-leader", "--always-approve"][..],
+            ),
+        ] {
+            let mut choice = selection(LaunchHarness::GrokBuild);
+            choice.permissions = Some(permission);
+            let stored = serde_json::to_value(super::compile(choice).unwrap()).unwrap();
+            let command = |tail: &[&str]| {
+                [&["grok"], options, tail]
+                    .concat()
+                    .into_iter()
+                    .map(serde_json::Value::from)
+                    .collect::<serde_json::Value>()
+            };
+            assert_eq!(stored["start"], command(&[FARHELM_ARGS_PLACEHOLDER]));
+            assert_eq!(
+                stored["resume"],
+                command(&["--resume", "{conversation}", FARHELM_ARGS_PLACEHOLDER])
+            );
+        }
     }
 
     /// Known Antigravity models constrain effort, while a custom ID has the
