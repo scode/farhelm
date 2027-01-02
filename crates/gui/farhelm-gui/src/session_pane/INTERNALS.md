@@ -9,9 +9,10 @@ How the session list follows the same store is R-RXT95 in the session list's INT
 
 - R-75PZX: The pane follows the connection and store for the open and parked sessions. It reuses the parked set or the
   retained direct surface with its lease when mounting is allowed. Both wait behind the unavailable card on entry and
-  both go on proven removal, retirement, recovery or a known incompatible kind. An already mounted set stays inert under
-  the unavailable card. In the open session the recovery card replaces only the main surface when shell tabs are listed.
-  Reset and displacement clear both forms of parking and the visit order.
+  both go on proven removal, retirement, recovery or a known incompatible kind. A change of agent gives the session a
+  fresh main surface. An already mounted set stays inert under the unavailable card. In the open session the recovery
+  card replaces only the main surface when shell tabs are listed. Reset and displacement clear both forms of parking and
+  the visit order.
 - R-Z8BKW: The trust band keeps its × hide while hidden, so a redraw never brings it back before the question leaves the
   screen, and it is a row of the pane's layout above the terminal, which the terminal's ordinary fit sizes around.
 
@@ -33,6 +34,11 @@ Delete or Replace from this window also proves removal once the store has no row
 and with no further push. A filtered or cut list alone proves no removal of a hidden session. Only a real row can
 establish a change of kind, even on return before the row reappears.
 
+A changed agent ID on a real row ends what belonged to the previous agent's main surface (R-5NGMH). In the open session
+the shell tabs stay attached and a chosen shell keeps focus. A parked set whose chat stays a chat keeps its shell tabs.
+The new chat takes the old one's place in the visit order and keeps its lease. A parked set whose chat becomes a
+terminal goes as a whole (R-CZFGC). The shells keep running, and the pane attaches to them again on return.
+
 In the open session the recovery card takes the main surface's place and leaves the shell tabs attached, and that set
 stays while the card applies. With no shell tab listed when the card takes over, the whole set goes (R-S4T8H), unless
 the shown shell tab has only just gone: the set alone remembers that for the next Cmd+W (R-X3S14).
@@ -49,7 +55,9 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_a_session_in_its_
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::returning_before_the_agent_is_ready_reuses_the_surface_and_its_stream,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::deleting_a_hidden_agent_releases_its_protected_set_on_success,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::replacing_a_hidden_agent_releases_the_source_without_opening_its_replacement,
-review
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::replacing_a_hidden_chat_refreshes_only_its_agent,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::replacing_an_agent_keeps_the_chosen_shell_live_and_focused,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::replacing_a_protected_chat_preserves_its_shell_attachment, review
 
 ### R-Z8BKW: The band's hide and its place in the layout
 

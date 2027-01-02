@@ -145,15 +145,27 @@ pub(crate) struct Labels {
 /// from the question but look up the host by id, so an alias change still takes effect.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Source {
+    /// The question can outlive a rename or a filter. Never recover its target from the latest label.
+    pub(super) agent_instance: Option<String>,
     pub(super) host: i64,
     pub(super) title: HostText,
 }
 
 impl Source {
+    /// A refusal from an earlier Delete must not open an override about a replacement.
+    pub(super) fn still_current(&self, key: &str, cx: &App) -> bool {
+        session::current_store(cx)
+            .and_then(|store| store.read(cx).collections().get::<SessionRow>(key))
+            .is_some_and(|row| {
+                row.host == self.host && row.info.agent_instance == self.agent_instance
+            })
+    }
+
     /// Use the same escaped title as the question. Neither the title nor the host id authorizes the request.
     pub(super) fn from_row(row: &SessionRow) -> Self {
         Self {
             host: row.host,
+            agent_instance: row.info.agent_instance.clone(),
             title: HostText::from_host(row.info.title.as_str()),
         }
     }
@@ -177,7 +189,8 @@ impl Labels {
         };
         let collections = store.read(cx).collections();
         let row = collections.get::<SessionRow>(key);
-        let Some(Source { host, title }) = row.map(Source::from_row).or_else(|| fallback.cloned())
+        let Some(Source { host, title, .. }) =
+            row.map(Source::from_row).or_else(|| fallback.cloned())
         else {
             return Self::default();
         };

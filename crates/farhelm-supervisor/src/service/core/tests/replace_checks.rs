@@ -518,11 +518,10 @@ async fn replace_rechecks_work_during_settlement() {
     }
 }
 
-/// An exit belongs to one launch. A second terminal or chat found by its
-/// record can have a live child whose work the supervisor hasn't seen.
-/// Neither of the lower consent levels covers that child.
+/// A verified leftover is part of cleanup. Require neither answer
+/// for it, even when the listed run has exited and the other hasn't.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
-async fn replace_requires_consent_for_other_launches() {
+async fn replace_ends_verified_leftovers_without_consent() {
     use super::direct_agents::write_agent_launch_record;
     use crate::direct_agent::runtime::tests::{agent_host_info, tagged_agent_host};
 
@@ -534,6 +533,7 @@ async fn replace_requires_consent_for_other_launches() {
                 let old = AgentTerminal::for_session(&state, &id, 0, "same", true).await;
                 let mut row = host_row(&id, &old.socket);
                 row.agent_instance = Some("same".into());
+                row.launch_scoped = false;
                 row.outcome = LastOutcome::Exited {
                     exit_code: Some(0),
                     annotation: None,
@@ -552,7 +552,7 @@ async fn replace_requires_consent_for_other_launches() {
                     None,
                     FaultHooks::default(),
                     false,
-                    None,
+                    Some(RestartPrograms::running(&state, SH_AGENT)),
                     || {},
                 )
                 .await;
@@ -578,12 +578,12 @@ async fn replace_requires_consent_for_other_launches() {
         let entry = sup.sessions.lock().await[&id].clone();
         assert!(crate::service::status::entry_info(&entry).agent_known_ended());
         assert_eq!(child.recheck().unwrap(), Some(child));
-        for consent in [Consent::Ended, Consent::Idle] {
-            let mut req = request(&sup, &id, Terminal).await;
-            req.consent = consent;
-            refused(&sup, req, "Another launch").await;
-            assert_eq!(child.recheck().unwrap(), Some(child));
-        }
+        let mut req = request(&sup, &id, surface).await;
+        req.consent = Consent::Ended;
+        req.allow_unknown = false;
+        sup.replace_agent(req).await.unwrap();
+        assert_eq!(child.recheck().unwrap(), None);
+        ready(&sup, &id, surface).await;
     }
 }
 
@@ -651,6 +651,21 @@ async fn replace_checks_the_failed_run_at_every_consent_level() {
 /// generation immediately clears the capture.
 #[farhelm_testtrace::test]
 async fn replace_waits_for_a_late_report_before_naming_the_old_conversation() {
+    replace_with_late_report(false).await;
+}
+
+/// The same report turns an eligible marked row into a resumable
+/// session after the stop. Replace must leave that launch intact and
+/// tell the caller it can now use Restart.
+#[farhelm_testtrace::test]
+async fn bulk_replace_spares_a_late_conversation() {
+    replace_with_late_report(true).await;
+}
+
+/// Force the report between the final refresh and the claim that
+/// opens the next launch. If Replace wins that claim, it can legitimately
+/// fence the report out.
+async fn replace_with_late_report(bulk: bool) {
     let state = StateDir::new();
     let mut seams = scopeless_seams();
     let target = Arc::new(std::sync::OnceLock::<(Arc<KeyedLocks>, String)>::new());
@@ -664,10 +679,25 @@ async fn replace_waits_for_a_late_report_before_naming_the_old_conversation() {
         }
     }));
     let sup = supervisor(&state, seams).await;
-    let id = create(&sup, Terminal).await;
+    let (id, req) = if bulk {
+        let (id, mut req) = super::replace_sources::before_capture(&sup, Terminal).await;
+        super::replace::end_agent(&sup, &id, agent(&sup, &id).await).await;
+        assert_eq!(
+            super::replace::listed(&sup, &id)
+                .await
+                .bulk_replace_refusal(None),
+            None
+        );
+        req.consent = Consent::Ended;
+        req.allow_unknown = false;
+        (id, req)
+    } else {
+        let id = create(&sup, Terminal).await;
+        let req = request(&sup, &id, Terminal).await;
+        (id, req)
+    };
     let locks = &sup.capture_locks;
     assert!(target.set((locks.clone(), id.clone())).is_ok());
-    let req = request(&sup, &id, Terminal).await;
     let generation = req.expected_generation;
     let replace = tokio::spawn({
         let sup = sup.clone();
@@ -681,23 +711,63 @@ async fn replace_waits_for_a_late_report_before_naming_the_old_conversation() {
     timeout(WAIT, locks.claims_reached_for_test(&id, baseline + 1))
         .await
         .expect("final refresh never reached the capture lock");
-    let (report, ()) = tokio::join!(biased; timeout(WAIT, locks.claim(&id)), async { drop(gate) });
-    let report = report.expect("refresh didn't release the capture lock");
+    let mut late = reported(
+        farhelm_proto::ReportVendor::Goose,
+        "late-terminal".into(),
+        "startup",
+    );
+    late.launch_generation = Some(generation);
+    let report = sup.report_conversation(&id, late);
+    tokio::pin!(report);
+    tokio::select! {
+        result = &mut report => panic!("report finished before the refresh: {result:?}"),
+        queued = timeout(WAIT, locks.claims_reached_for_test(&id, baseline + 2)) => {
+            queued.expect("report never reached the capture lock");
+        }
+    }
+    drop(gate);
+    // Leave the report queued until Replace is waiting behind it.
+    // Admission must update both the row that prevents a fresh start
+    // and the live entry that supplies the reply's Restart offer.
     timeout(WAIT, locks.claims_reached_for_test(&id, baseline + 3))
         .await
         .expect("Replace didn't wait for the report after the refresh");
-    assert!(
-        sup.store
-            .record_reported_conversation(&id, generation, "late-terminal")
-            .await
-            .unwrap()
-    );
-    drop(report);
-    let reply = timeout(WAIT, replace).await.unwrap().unwrap().unwrap();
     assert_eq!(
-        reply.notifications[0].dropped_conversation_id.as_deref(),
-        Some("late-terminal")
+        timeout(WAIT, report)
+            .await
+            .expect("refresh didn't release the capture lock")
+            .unwrap(),
+        crate::hook_report::ReportAdmission::Committed { generation }
     );
+    let result = timeout(WAIT, replace).await.unwrap().unwrap();
+    if bulk {
+        let outcome = result.unwrap_err().into_outcome();
+        assert!(
+            matches!(
+                outcome,
+                farhelm_proto::ReplaceOutcome::Stopped {
+                    restart_offered: true,
+                    deleted: false,
+                    ..
+                }
+            ),
+            "{outcome:?}"
+        );
+        let saved = sup.session_snapshot(&id).await.unwrap().unwrap();
+        assert_eq!(saved.generation, generation);
+        assert_eq!(
+            saved.captured_conversation.as_deref(),
+            Some("late-terminal")
+        );
+        assert!(saved.restart_offer.can_restart());
+    } else {
+        assert_eq!(
+            result.unwrap().notifications[0]
+                .dropped_conversation_id
+                .as_deref(),
+            Some("late-terminal")
+        );
+    }
     assert!(!locks.claimed_for_test(&id));
 }
 
@@ -785,14 +855,22 @@ const GOAL_PROBE: &str = r#"
     printf '{"id":4,"result":{"goal":{"threadId":"root","status":"active","objective":"%s","tokenBudget":null,"tokensUsed":1,"timeUsedSeconds":1,"createdAt":1,"updatedAt":1}}}\n' "$objective"
 "#;
 
-/// Get consent through the named Create inspection, the way the app
-/// must even for a session's own thread. An answer assembled by hand
-/// would miss a disagreement between inspection and Replace.
+/// Start with a live agent so the test can check its identity after
+/// a refusal. Recovery tests supply a stored row instead.
 async fn inspected_replacement(
     state: &StateDir,
     surface: Surface,
     faults: FaultHooks,
 ) -> (Arc<Supervisor>, crate::store::StoredSession, ReplaceRequest) {
+    let sup = goal_supervisor(state, faults).await;
+    let id = create(&sup, surface).await;
+    let (owner, req) = inspected_replacement_for(&sup, &id).await;
+    (sup, owner, req)
+}
+
+/// The replacement's probe reads the target thread in the session's
+/// folder. Use the state directory so a test can edit the goal there.
+pub(super) async fn goal_supervisor(state: &StateDir, faults: FaultHooks) -> Arc<Supervisor> {
     let cwd = state.path().canonicalize().unwrap();
     let thread = serde_json::json!({"id":3,"result":{"thread":{
         "id":"root", "cwd":cwd, "ephemeral":false, "source":"appServer",
@@ -809,8 +887,17 @@ async fn inspected_replacement(
         ),
         ..scopeless_seams()
     };
-    let sup = supervisor(state, seams).await;
-    let id = create(&sup, surface).await;
+    supervisor(state, seams).await
+}
+
+/// Get consent through the named Create inspection, the way the app
+/// must even for a session's own thread. An answer assembled by hand
+/// would miss a disagreement between inspection and Replace.
+pub(super) async fn inspected_replacement_for(
+    sup: &Arc<Supervisor>,
+    id: &str,
+) -> (crate::store::StoredSession, ReplaceRequest) {
+    let cwd = sup.state_dir.canonicalize().unwrap();
     let mut owner = direct_row(&uuid::Uuid::new_v4().to_string(), 1);
     owner.cwd = cwd.to_str().unwrap().into();
     owner.canonical_cwd = Some(owner.cwd.clone());
@@ -823,7 +910,7 @@ async fn inspected_replacement(
     sup.store.insert_session(owner.clone(), None).await.unwrap();
     sup.publish_retained_stored_session(&owner, false, None)
         .await;
-    let mut req = request(&sup, &id, Chat).await;
+    let mut req = request(sup, id, Chat).await;
     req.launch = Some(owner.launch.clone());
     req.named_start = Some(NamedConversationStart {
         conversation: "root".into(),
@@ -842,7 +929,29 @@ async fn inspected_replacement(
     assert!(matches!(answer.goal, ResumeGoal::Active(_)));
     assert!(answer.expected_launch.is_none());
     req.goal_consent = Some(answer);
-    (sup, owner, req)
+    (owner, req)
+}
+
+/// Change the goal only once Replace has accepted its initial value.
+/// Keep the guard until the test ends in case Replace never reaches
+/// the starter named by the test's launch record.
+pub(super) fn edit_goal_during_settlement(
+    state: &StateDir,
+) -> (
+    crate::hosts::HostProcess,
+    FaultHooks,
+    super::host_terminals::EndsChildOnDrop,
+) {
+    let (starter, child, guard) = waiting_starter();
+    let changed = state.path().join("changed");
+    let faults = FaultHooks {
+        launch_starter_waiting: Some(Arc::new(move || {
+            std::fs::write(&changed, "").unwrap();
+            end_child(&child);
+        })),
+        ..Default::default()
+    };
+    (starter, faults, guard)
 }
 
 /// An edit visible after waiting for a starter must spare the old
@@ -853,15 +962,7 @@ async fn replace_rechecks_the_inspected_goal_after_settlement() {
     use super::direct_agents::{assert_still_attached, attached_viewer};
     for surface in [Chat, Terminal] {
         let state = StateDir::new();
-        let (starter, child, _ends) = waiting_starter();
-        let changed = state.path().join("changed");
-        let faults = FaultHooks {
-            launch_starter_waiting: Some(Arc::new(move || {
-                std::fs::write(&changed, "").unwrap();
-                end_child(&child);
-            })),
-            ..Default::default()
-        };
+        let (starter, faults, _ends) = edit_goal_during_settlement(&state);
         let (sup, _, req) = inspected_replacement(&state, surface, faults).await;
         let id = req.session_id.clone();
         let root = agent(&sup, &id).await;

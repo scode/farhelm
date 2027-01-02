@@ -206,6 +206,7 @@ fn started_with_terminals(cx: &mut TestAppContext) -> (FakeHelm, Entity<Connecti
 /// An agent-terminal attach of session `key` at 100x30.
 fn terminal_attach(key: &str) -> TerminalAttach {
     TerminalAttach {
+        agent_instance: None,
         session: key.into(),
         tab: None,
         lease: AttachmentLease::new(),

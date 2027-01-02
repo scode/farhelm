@@ -83,6 +83,7 @@ fn child_session(cwd: String) -> SessionInfo {
         claude_trust_prompt: false,
         unknown_authoritative: false,
         workspace_trust_prompt: false,
+        agent_instance: None,
         restart_settling: false,
         has_background_work: false,
         background_work_unknown: false,
@@ -117,6 +118,7 @@ fn created_reply(req_id: u64, cwd: String, status: &str) -> ControlMsg {
         outcome: AgentOutcome::Ok {
             reply: AgentReply::Created {
                 session: AgentSession {
+                    agent_instance: None,
                     id: "child-123".to_string(),
                     host_id: "1".to_string(),
                     host: Some("this machine".to_string()),
@@ -409,6 +411,7 @@ fn a_spawn_with_launch_flags_is_relayed_to_the_helm() {
             outcome: AgentOutcome::Ok {
                 reply: AgentReply::Created {
                     session: AgentSession {
+                        agent_instance: None,
                         id: "child-123".to_string(),
                         host_id: "1".to_string(),
                         host: Some("this machine".to_string()),

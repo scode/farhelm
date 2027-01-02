@@ -619,6 +619,22 @@ pub(crate) fn begin_shown(
                 explain(&asked, refusal, cx);
                 return;
             }
+            // The activity read can outlive the clicked agent. Do not open a
+            // question bound to the new row with the old Stop wording.
+            if stop
+                && session::agent_changed(
+                    &asked.key,
+                    asked.guard.expected_agent_instance.as_deref(),
+                    cx,
+                )
+            {
+                explain(
+                    &asked,
+                    "The session's main program was replaced. Review the session and try again.",
+                    cx,
+                );
+                return;
+            }
             if !asks {
                 let _ = send(asked, cx);
             } else if !ask(asked.clone(), ui, window, cx) {

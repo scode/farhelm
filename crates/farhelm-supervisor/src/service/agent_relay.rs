@@ -93,6 +93,38 @@ use tracing::warn;
 /// counting them would turn this refusal into a hang.
 pub(crate) const NO_HELM_CONNECTED: &str = "no helm is connected to this host";
 
+/// The session and launch we saw when the request arrived. A tab keeps
+/// its session credential across a Replace, so the credential alone can't
+/// tell the helm which agent made a request.
+pub(super) struct Asker {
+    pub session_id: String,
+    pub agent_instance: Option<String>,
+    pub generation: i64,
+}
+
+impl Asker {
+    /// Read both identifiers from one durable row. The new agent can
+    /// already run commands while the list still shows its predecessor.
+    /// A missing row is different from the first agent, whose ID is None.
+    pub(super) async fn read(sup: &Supervisor, id: &str) -> Result<Self, Box<AgentOutcome>> {
+        match sup.store.session(id).await {
+            Ok(Some(row)) => Ok(Self {
+                session_id: row.id,
+                agent_instance: row.agent_instance,
+                generation: row.generation,
+            }),
+            Ok(None) => Err(Box::new(AgentOutcome::Err {
+                kind: ErrorKind::Unauthorized,
+                message: "the session credential is invalid or its session no longer exists".into(),
+            })),
+            Err(error) => Err(Box::new(AgentOutcome::Err {
+                kind: ErrorKind::Internal,
+                message: format!("could not read the asking session: {error:#}"),
+            })),
+        }
+    }
+}
+
 /// The owning helm's upward request channel on one of its connections.
 ///
 /// Registered when a host connection's hello is admitted for the owner, and
@@ -295,7 +327,7 @@ impl HelmLink {
     /// outlives this call and must be able to reach the link.
     async fn upcall(
         self: &Arc<Self>,
-        session_id: String,
+        asker: Asker,
         request: AgentVerb,
         deliver: std::time::Duration,
         answer: std::time::Duration,
@@ -322,7 +354,9 @@ impl HelmLink {
         }
         let frame = Frame::control(&ControlMsg::AgentRequest {
             req_id,
-            session_id,
+            session_id: asker.session_id,
+            agent_instance: asker.agent_instance,
+            generation: asker.generation,
             request,
         });
         // Whether the pending entry (and, with it, the fence) must outlive
@@ -764,19 +798,19 @@ impl Supervisor {
     /// outcome, refusing at once rather than waiting when no helm is
     /// connected.
     ///
-    /// The caller has ALREADY authorized the request (that `session_id` is
-    /// the connection's own session); this function is the transport, and
+    /// The caller has ALREADY authorized the request and supplied the
+    /// asking session's identity. This function is the transport, and
     /// deliberately makes no authorization decision of its own so there is
     /// exactly one place holding that rule.
     ///
     /// `fence` is that caller's claim on `Supervisor::agent_request_locks`
-    /// — `Some` for a mutating verb, `None` for a listing. Ownership moves
+    /// — `Some` only for a mutating verb. Ownership moves
     /// here because only this layer can see when a mutation is really over:
     /// see [`HelmLink::upcall`]'s own docs for why the CLI's answer budget
     /// is the wrong moment to release it.
-    pub(crate) async fn relay_agent_request(
+    pub(super) async fn relay_agent_request(
         &self,
-        session_id: String,
+        asker: Asker,
         request: AgentVerb,
         fence: Option<KeyedGuard>,
     ) -> AgentOutcome {
@@ -801,9 +835,10 @@ impl Supervisor {
         if request.may_launch_environment() {
             answer += self.timeouts.agent_environment_launch;
         }
+        let session_id = asker.session_id.clone();
         let outcome = link
             .upcall(
-                session_id.clone(),
+                asker,
                 request,
                 self.timeouts.agent_deliver,
                 answer,
@@ -836,6 +871,15 @@ mod tests {
     use super::*;
     use farhelm_proto::{AGENT_MUTATION_UNKNOWN_REMEDY, AGENT_REPLACE_UNKNOWN_REMEDY, AgentReply};
     use std::time::Duration;
+
+    /// Transport tests start after authentication, with the session's first agent.
+    fn asker(id: &str) -> Asker {
+        Asker {
+            session_id: id.into(),
+            agent_instance: None,
+            generation: 0,
+        }
+    }
 
     /// A stand-in for the retention bound, for the tests that are not about
     /// it.
@@ -1023,7 +1067,7 @@ mod tests {
         let old = sup.register_helm_link(old_notify, old_shutdown).await;
         let ask = |verb: AgentVerb| {
             let sup = Arc::clone(&sup);
-            tokio::spawn(async move { sup.relay_agent_request("s1".to_string(), verb, None).await })
+            tokio::spawn(async move { sup.relay_agent_request(asker("s1"), verb, None).await })
         };
         let stop = ask(AgentVerb::Stop { session_id: None });
         queued_request(&mut old_rx).await;
@@ -1069,7 +1113,7 @@ mod tests {
         let sup = Supervisor::new(state.path()).await.expect("supervisor");
         let outcome = tokio::time::timeout(
             Duration::from_secs(5),
-            sup.relay_agent_request("s1".to_string(), AgentVerb::Sessions {}, None),
+            sup.relay_agent_request(asker("s1"), AgentVerb::Sessions {}, None),
         )
         .await
         .expect("a request with nobody to ask must be refused at once");
@@ -1143,7 +1187,7 @@ mod tests {
                 let verb = verb.clone();
                 async move {
                     link.upcall(
-                        "s1".to_string(),
+                        asker("s1"),
                         verb,
                         Duration::from_secs(5),
                         Duration::from_secs(30),
@@ -1219,7 +1263,7 @@ mod tests {
             let (link, _held_open) = link();
             let outcome = link
                 .upcall(
-                    "s1".to_string(),
+                    asker("s1"),
                     AgentVerb::Stop { session_id: None },
                     Duration::from_secs(5),
                     Duration::from_secs(30),
@@ -1357,7 +1401,7 @@ mod tests {
             async move {
                 let fence = locks.claim("asker").await;
                 link.upcall(
-                    "asker".to_string(),
+                    asker("asker"),
                     verb,
                     Duration::from_secs(5),
                     Duration::from_secs(30),
@@ -1460,7 +1504,7 @@ mod tests {
             let link = Arc::clone(&link);
             async move {
                 link.upcall(
-                    "s1".to_string(),
+                    asker("s1"),
                     AgentVerb::Stop { session_id: None },
                     Duration::from_secs(5),
                     Duration::from_secs(30),
@@ -1498,7 +1542,7 @@ mod tests {
             let fence = locks.claim("s1").await;
             async move {
                 link.upcall(
-                    "s1".to_string(),
+                    asker("s1"),
                     AgentVerb::Stop { session_id: None },
                     Duration::from_secs(5),
                     Duration::from_secs(30),
@@ -1549,7 +1593,7 @@ mod tests {
         // requests it can no longer get answers for.
         let after = link
             .upcall(
-                "s1".to_string(),
+                asker("s1"),
                 AgentVerb::Sessions {},
                 Duration::from_secs(5),
                 Duration::from_secs(30),
@@ -1599,7 +1643,7 @@ mod tests {
 
         let outcome = link
             .upcall(
-                "s1".to_string(),
+                asker("s1"),
                 AgentVerb::Stop { session_id: None },
                 Duration::from_secs(5),
                 Duration::from_secs(30),
@@ -1664,7 +1708,7 @@ mod tests {
         // fails here, which is the distinction worth having.
         let after = link
             .upcall(
-                "s1".to_string(),
+                asker("s1"),
                 AgentVerb::Sessions {},
                 Duration::from_secs(5),
                 Duration::from_secs(30),

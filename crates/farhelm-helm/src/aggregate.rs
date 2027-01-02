@@ -627,16 +627,15 @@ async fn session_list_staged(
     let groups = store.session_group_projection(&seen_ids).await?;
     // The notification marks, joined the same way and for the same reason.
     let notification_marks = store.notification_marks(&seen_ids).await?;
-    // And the blocked marks, from the table rather than the store's in-memory
-    // gate, so the listing shows exactly what is stored.
-    let blocked = store.blocked_sessions(&seen_ids).await?;
-    let mut viewer_state = |key: &store::SessionKey| ViewerState {
+    // Join each mark to the agent that set it. The mark can get ahead of the listing or outlive its agent.
+    let blocked = store.blocked_agents(&seen_ids).await?;
+    let mut viewer_state = |key: &store::SessionKey, agent: &Option<String>| ViewerState {
         late_successes: successes.remove(key).unwrap_or_default(),
         seen: seen.get(key).copied(),
         placement: groups.placements.get(key).copied().unwrap_or_default(),
         marks: notification_marks.get(key).copied().unwrap_or_default(),
         mute: mutes.get(key).copied(),
-        blocked: blocked.contains(key),
+        blocked: blocked.get(key) == Some(agent),
     };
     for cached in slice.rows {
         let Some(host) = by_id.get(&cached.host) else {
@@ -645,11 +644,12 @@ async fn session_list_staged(
             continue;
         };
         let key = store::SessionKey::new(cached.host, &cached.info().id);
+        let viewer = viewer_state(&key, &cached.info().agent_instance);
         view.push(row_of(
             host,
             identities.get(&cached.host).and_then(Option::as_deref),
             cached.into_info(),
-            viewer_state(&key),
+            viewer,
         ));
     }
     // A cache-serving host's cap flag comes from the CACHE (the same
@@ -686,7 +686,12 @@ async fn session_list_staged(
         // IDs within this entry were already refused by the shared drain.
         for info in live.iter() {
             let key = store::SessionKey::new(snapshot.id, &info.id);
-            view.push(row_of(snapshot, identity, info.clone(), viewer_state(&key)));
+            view.push(row_of(
+                snapshot,
+                identity,
+                info.clone(),
+                viewer_state(&key, &info.agent_instance),
+            ));
         }
     }
     let mut body = assemble(view, filter, sort, hosts_truncated);
@@ -755,6 +760,7 @@ mod tests {
                 claude_trust_prompt: false,
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
+                agent_instance: None,
                 restart_settling: false,
                 has_background_work: false,
                 background_work_unknown: false,

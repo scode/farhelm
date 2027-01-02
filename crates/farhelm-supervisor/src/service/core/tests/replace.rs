@@ -226,6 +226,7 @@ pub(super) async fn request(sup: &Arc<Supervisor>, id: &str, next: Surface) -> R
         extra_instructions: None,
         setup_persistent_hooks: false,
         consent: Consent::Always,
+        allow_unknown: true,
         failed_run: None,
         approved_cwd: None,
         source: Source::App,
@@ -295,6 +296,8 @@ impl Window {
     }
 
     /// Prove the old program is gone *before* a new host can start.
+    /// Both List and a retry of Create must still describe the old
+    /// launch, including the notices that undo would put back.
     /// A second warning on a failed attempt makes undo restore two
     /// evictions. Removing the conversation notice alone would lose both.
     async fn replace(
@@ -354,6 +357,25 @@ impl Window {
             assert_eq!(during.notifications, before.notifications);
             assert_eq!(during.title, before.title);
             assert_eq!(during.tabs, before.tabs);
+            // Retry the original Create while the row and notification
+            // already name the provisional launch. Waiting for the
+            // lifecycle lock would deadlock against this gate.
+            let replay = sup
+                .replay_created_session(&Reservation {
+                    intent_key: "already-created".into(),
+                    fingerprint: String::new(),
+                    session_id: id.clone(),
+                    dedup_scope: crate::store::DedupScope::SessionLifetime,
+                    outcome: ReservationOutcome::Created,
+                })
+                .await
+                .unwrap();
+            assert_eq!(replay.agent_instance, old.agent_instance);
+            assert_eq!(replay.launch_order, during.launch_order);
+            assert_eq!(replay.launch, during.launch);
+            assert_eq!(replay.title, during.title);
+            assert_eq!(replay.notifications, during.notifications);
+            assert_eq!(replay.tabs, during.tabs);
         })
         .await
         .unwrap_or_else(|_| {
@@ -426,6 +448,118 @@ pub(super) async fn reload(state: &StateDir, sup: Arc<Supervisor>) -> Arc<Superv
     sup.stop_in_order_for_test().await;
     drop(sup);
     supervisor(state, scopeless_seams()).await
+}
+
+/// Disconnect after the generation claim and let the real connection
+/// reap its reply waiter. Only then release the launch. If the waiter
+/// owned the mutation, the old agent would be gone and the row left
+/// launching with no host.
+#[farhelm_testtrace::test]
+async fn replacement_finishes_after_the_connection_has_closed() {
+    use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
+    use farhelm_proto::{ReplaceAgentRequest, ReplaceConsent, ReplaceOutcome, ReplaceSource};
+
+    let state = StateDir::new();
+    let mut seams = scopeless_seams();
+    let window = Window::install(&mut seams);
+    let sup = supervisor(&state, seams).await;
+    let id = create(&sup, Terminal).await;
+    let old = agent(&sup, &id).await;
+    let row = sup.store.session(&id).await.unwrap().unwrap();
+    let request = |req_id, expected_generation| ControlMsg::ReplaceAgent {
+        req_id,
+        request: Box::new(ReplaceAgentRequest {
+            session_id: id.clone(),
+            expected_generation,
+            expected_agent_instance: row.agent_instance.clone(),
+            expected_launch: row.launch.clone(),
+            launch: Some(launch(Terminal)),
+            named_start: None,
+            goal_consent: None,
+            prompt: None,
+            synthetic_prompt: false,
+            title: Some("new title".into()),
+            extra_instructions: None,
+            setup_persistent_hooks: false,
+            consent: ReplaceConsent::Always,
+            allow_unknown: true,
+            failed_run: None,
+            approved_cwd: None,
+            source: ReplaceSource::App,
+        }),
+    };
+    let (client, server) = tokio::io::duplex(1 << 20);
+    let mut connection = Box::pin(crate::service::connection::handle_connection(
+        sup.clone(),
+        server,
+    ));
+    let (read, write) = tokio::io::split(client);
+    let mut reader = FrameReader::new(read);
+    let mut writer = FrameWriter::new(write);
+    let submit = async {
+        handshake(&mut reader, &mut writer, "helm").await.unwrap();
+        // The stale request must give a correlated reply without
+        // touching the process. The next one can use the same reader.
+        writer
+            .write_control(&request(1, row.generation + 1))
+            .await
+            .unwrap();
+        let reply = loop {
+            let frame = reader.read_frame().await.unwrap().unwrap();
+            let reply = parse_control(&frame).unwrap();
+            if !matches!(reply, ControlMsg::SessionsChanged) {
+                break reply;
+            }
+        };
+        assert!(
+            matches!(
+                reply,
+                ControlMsg::AgentReplaced {
+                    req_id: 1,
+                    outcome: ReplaceOutcome::Refused {
+                        needs_unknown_consent: false,
+                        ..
+                    },
+                }
+            ),
+            "{reply:?}"
+        );
+        assert_eq!(old.recheck(), Ok(Some(old)));
+        writer
+            .write_control(&request(2, row.generation))
+            .await
+            .unwrap();
+        window.reached.notified().await;
+    };
+    tokio::select! {
+        result = &mut connection => panic!("connection closed before claim: {result:?}"),
+        result = tokio::time::timeout(Duration::from_secs(30), submit) => {
+            result.unwrap_or_else(|_| panic!("claim timed out, old agent {:?}", old.recheck()));
+        }
+    }
+    assert_eq!(old.recheck(), Ok(None));
+    assert!(sup.lifecycle_locks.claimed_for_test(&id));
+    drop((reader, writer));
+    // No host work is needed until release. Let Tokio advance through
+    // the shutdown grace while the connection drains its tasks.
+    tokio::time::pause();
+    let closed = tokio::time::timeout(Duration::from_secs(60), connection).await;
+    tokio::time::resume();
+    closed
+        .expect("connection still draining at the launch gate")
+        .unwrap();
+    assert!(sup.lifecycle_locks.claimed_for_test(&id));
+    window.release.notify_one();
+    let settled = tokio::time::timeout(Duration::from_secs(30), sup.lifecycle_locks.claim(&id))
+        .await
+        .unwrap_or_else(|_| panic!("launch didn't settle, old agent {:?}", old.recheck()));
+    drop(settled);
+    fresh(&sup, &id, Terminal).await;
+    let current = sup.store.session(&id).await.unwrap().unwrap();
+    assert_eq!(current.generation, row.generation + 1);
+    assert_ne!(current.agent_instance, row.agent_instance);
+    assert_eq!(current.title, "new title");
+    assert_eq!(current.outcome, LastOutcome::Running);
 }
 
 /// No previous terminal output or chat turns should be visible, even
@@ -547,7 +681,8 @@ pub(super) fn leave_profile(state: &StateDir, artifacts: &LaunchArtifacts) -> Pa
 /// Both a live agent and an exited one leave a host behind. It and the
 /// old agent's files must go, even when the new agent uses the other
 /// host protocol. The tab, credential, files and session identity stay
-/// through the change and the next supervisor's adoption.
+/// through the change and the next supervisor's adoption. The reply
+/// and both supervisors' listings must identify the new agent.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn replace_keeps_the_session_and_its_running_tab() {
     for (old, next) in PAIRS {
@@ -561,6 +696,7 @@ async fn replace_keeps_the_session_and_its_running_tab() {
             let before = sup.store.session(&id).await.unwrap().unwrap();
             let token = sup.store.session_token(&id).await.unwrap().unwrap();
             let entry = sup.sessions.lock().await[&id].clone();
+            assert_eq!(entry.info.agent_instance, None);
             let old_socket = if let Some(runtime) = &entry.direct {
                 select_pro(runtime).await;
                 runtime.socket().to_path_buf()
@@ -610,6 +746,7 @@ async fn replace_keeps_the_session_and_its_running_tab() {
             let new_root = fresh(&sup, &id, next).await;
             let new = sup.store.session(&id).await.unwrap().unwrap();
             assert!(new.agent_instance.is_some());
+            assert_eq!(reply.agent_instance, new.agent_instance);
             assert_eq!(new.generation, before.generation + 1);
             let current = sup.sessions.lock().await[&id].clone();
             assert_eq!(current.agent_instance, new.agent_instance);
@@ -618,6 +755,7 @@ async fn replace_keeps_the_session_and_its_running_tab() {
             }
             check_tab(&sup, &id, &tab, tab_root, "after").await;
             let shown = listed(&sup, &id).await;
+            assert_eq!(shown.agent_instance, new.agent_instance);
             assert_eq!(
                 shown.notifications[0].dropped_conversation_id,
                 before.captured_conversation
@@ -630,6 +768,7 @@ async fn replace_keeps_the_session_and_its_running_tab() {
             assert_eq!(fresh(&sup, &id, next).await, new_root);
             let adopted = sup.sessions.lock().await[&id].clone();
             assert_eq!(adopted.agent_instance, new.agent_instance);
+            assert_eq!(adopted.info.agent_instance, new.agent_instance);
             assert_eq!(listed(&sup, &id).await.notifications, shown.notifications);
             assert!(sup.store.session_token(&id).await.unwrap().as_ref() == Some(&token));
             assert_eq!(std::fs::read(file).unwrap(), b"kept");
@@ -856,7 +995,17 @@ async fn undo_restores_a_restartable_agent_past_the_failed_launch() {
                 .replace(&sup, &before, root, next, true)
                 .await
                 .unwrap_err();
-            assert!(matches!(err, ReplaceFailure::Restored(_)), "{err:?}");
+            let outcome = err.into_outcome();
+            assert!(
+                matches!(
+                    outcome,
+                    farhelm_proto::ReplaceOutcome::Restored {
+                        restart_offered: true,
+                        ..
+                    }
+                ),
+                "{outcome:?}"
+            );
             assert_eq!(listed(&sup, &id).await.notifications, history);
             assert_eq!(sup.store.session_notifications(&id).await.unwrap(), history);
 

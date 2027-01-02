@@ -87,8 +87,8 @@ socket directories, client tags, discovery and `stop-terminal-hosts` live in the
   unreadable host = unattributed.
 - R-NNGTQ: An unreadable host records nothing durable and leaves an unsettled session unknown, refusing Stop, Restart,
   prompts, and guarded Delete; foreign or unreadable agent-host tags refuse every Delete before teardown (exceptions for
-  a no-tabs Delete and for a covered tab in detail). An in-place Replace with consent to stop the agent whatever its
-  state can end an agent's host only within unconditional Delete's limits (R-JTD92).
+  a no-tabs Delete and for a covered tab in detail). An in-place Replace with consent to end an agent Farhelm can't
+  judge can end an agent's host only within unconditional Delete's limits (R-JTD92).
 - R-ZF624: The ticker samples a host's screen and title only after the runtime has caught up with the host's journal. It
   reads size, completed resize request and size change count together. Both counters start over on re-adoption. The
   host's size at adoption is available before replay finishes. The shared notifier wakes the reap pass so exits are
@@ -317,7 +317,7 @@ teardown when it is a recorded host no runtime holds, or the session's runtime f
 (a newer Farhelm's); the runtime's host is otherwise judged by the runtime's status, and a foreign tag found only at
 Delete's last connection to it keeps the session for a retry (R-FYA95).
 
-An in-place Replace with consent to stop the agent whatever its state follows unconditional Delete's rules here for
+An in-place Replace with consent to end an agent Farhelm can't judge follows unconditional Delete's rules here for
 agents' hosts only (R-FWBYQ).
 
 A Delete requiring only that no tabs be open has permission to stop the agent. It can end an unreadable main terminal if

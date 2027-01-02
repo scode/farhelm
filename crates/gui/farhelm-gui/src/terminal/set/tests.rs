@@ -3005,6 +3005,106 @@ fn an_interrupted_upload_is_reported_once_across_a_tab_restore(cx: &mut TestAppC
     assert_eq!(window.cx.update(|_, cx| notices::posted(cx)), posted);
 }
 
+/// The same session and kind can name a different terminal. Even after it
+/// goes live, neither a paste nor either file from the previous terminal can
+/// reach it. Both files should finish, with their paths available for Copy.
+#[gpui::test]
+fn a_replaced_terminal_keeps_paths_but_takes_no_pending_input(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&[]), Some(handle));
+    let original = window.stream_of(None);
+    window.go_live(original, "agent");
+    offer_files(&mut window, &["Cargo.toml", "src/lib.rs"]);
+    let file = one_upload(&mut transfers, "Cargo.toml");
+    window
+        .cx
+        .simulate_foreign_clipboard(gpui::ClipboardItem::new_string("old".into()));
+    let set = window.set();
+    window.cx.update(|_, cx| {
+        let terminal = set.read(cx).agent().clone();
+        terminal.update(cx, |owner, cx| owner.start_paste(false, cx));
+    });
+    settle(window.cx);
+    let first = window.opened.borrow().len();
+    let mut entry = row("a", &[]);
+    entry.value["agent_instance"] = json!("next");
+    window.push_row(entry);
+    let next = window.reopened_stream(first, None);
+    window.go_live(next, "next");
+    assert_eq!(window.phase(original), FakePhase::Closed);
+    assert_eq!(window.phase(next), FakePhase::Attached);
+    assert_eq!(window.cx.answer_clipboard_reads(), 1);
+    assert!(!file.abandoned());
+    file.answer(Ok("/state/one file".into()));
+    settle(window.cx);
+    one_upload(&mut transfers, "lib.rs").answer(Ok("/state/lib.rs".into()));
+    settle(window.cx);
+    assert!(!window.typed_into(original));
+    assert!(!window.typed_into(next));
+    assert_eq!(
+        window.upload_lines(None),
+        [
+            "Cargo.toml uploaded to /state/one file — path not inserted because the agent changed",
+            "lib.rs uploaded to /state/lib.rs — path not inserted because the agent changed",
+        ]
+    );
+    click(window.cx, "terminal-attachment-copy-0");
+    assert_eq!(
+        window
+            .cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("/state/one file")
+    );
+    offer_files(&mut window, &["Cargo.toml"]);
+    one_upload(&mut transfers, "Cargo.toml").answer(Ok("/state/fresh".into()));
+    settle(window.cx);
+    window.assert_only_paste(next, "/state/fresh ");
+}
+
+/// A recording can finish after another agent has already attached. Keep
+/// the host's copy for a fresh Send, even though the terminal is writable.
+#[gpui::test]
+fn replacing_a_terminal_disarms_a_recording(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&[]), Some(handle));
+    let original = window.stream_of(None);
+    window.go_live(original, "agent");
+    let set = window.set();
+    let id = window.cx.update(|window, cx| {
+        let terminal = set.read(cx).agent().clone();
+        let (id, _) = recordings::six_seconds("a", "Listen.", cx);
+        terminal.update(cx, |owner, cx| {
+            owner.voice_ready(window, cx).unwrap();
+            owner.voice_attach(id, None, window, cx);
+        });
+        id
+    });
+    settle(window.cx);
+    let voice = one_upload(&mut transfers, "voice-1.wav");
+    let first = window.opened.borrow().len();
+    let mut entry = row("a", &[]);
+    entry.value["agent_instance"] = json!("next");
+    window.push_row(entry);
+    let next = window.reopened_stream(first, None);
+    window.go_live(next, "next");
+    assert!(!voice.abandoned());
+    voice.answer(Ok("/state/voice.wav".into()));
+    settle(window.cx);
+    assert!(!window.typed_into(next));
+    window.cx.update(|_, cx| {
+        assert_eq!(
+            recordings::stopped(id, cx),
+            Some(Stopped::NotSent(Undelivered::AgentEnded))
+        );
+        assert_eq!(
+            recordings::host_path(id, cx).as_deref(),
+            Some("/state/voice.wav")
+        );
+    });
+}
+
 /// Only the file that completes back in the live terminal may be typed. The earlier
 /// path must remain copyable even after its successor lands, with no deferred paste.
 #[gpui::test]
@@ -3183,6 +3283,33 @@ fn a_background_recovery_card_spares_the_listed_shell_upload(cx: &mut TestAppCon
     window.go_live(window.reopened_stream(first, Some("t1")), "shell");
     assert_eq!(window.upload_lines(Some("t1")), ["Attaching Cargo.toml…"]);
     assert_eq!(notice_texts(&mut window), posted);
+}
+
+/// When a replacement fails to start, the recovery card is for the next agent.
+/// The old terminal's upload and its shell's should both finish, even when
+/// neither view was around to see the change.
+#[gpui::test]
+fn a_replacement_on_the_recovery_card_keeps_both_background_uploads(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&["t1"]), Some(handle));
+    let (main, shell) = leave_two_uploads(&mut window, &mut transfers);
+    let mut entry = missing_row(&["t1"]);
+    entry.value["agent_instance"] = json!("next");
+    window.push_row(entry);
+    assert!(!main.abandoned() && !shell.abandoned());
+    let first = window.opened.borrow().len();
+    click(window.cx, "session-row-a");
+    let tab = window.reopened_stream(first, Some("t1"));
+    window.go_live(tab, "shell");
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
+    main.answer(Ok("/state/old".into()));
+    shell.answer(Ok("/state/tab".into()));
+    settle(window.cx);
+    window.assert_only_paste(tab, "/state/tab ");
+    assert_eq!(
+        window.upload_lines(Some("t1")),
+        ["lib.rs uploaded to /state/old — path not inserted because the agent changed"]
+    );
 }
 
 /// Retirement denies access even to a shell that is still listed. A roster change
@@ -10523,6 +10650,76 @@ fn a_direct_agents_main_surface_is_its_transcript_and_its_tabs_stay_terminals(
     );
 }
 
+/// A change of agent updates just the main surface. Exercise both a kind change and a
+/// same-kind replacement while typing in a shell. A recreated shell would have to replay
+/// again before it could accept the next key.
+#[gpui::test]
+fn replacing_an_agent_keeps_the_chosen_shell_live_and_focused(cx: &mut TestAppContext) {
+    let (mut window, agents) = open_direct(cx, &["t1"]);
+    attach_direct(&mut window, &agents, 0);
+    let shell = window.stream_of(Some("t1"));
+    window.go_live(shell, "shell");
+    click(window.cx, T1_TAB);
+    keys(window.cx, "x");
+    assert!(window.typed_into(shell));
+    let set = window.set();
+    for (i, id) in ["second", "third"].into_iter().enumerate() {
+        let mut entry = row("a", &["t1"]);
+        entry.value["agent_instance"] = json!(id);
+        window.push_row(entry.clone());
+        assert_eq!(window.set(), set);
+        assert_eq!(window.chosen().as_deref(), Some("t1"));
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Closed);
+        assert_eq!(window.opened.borrow().len(), i + 2);
+        assert_eq!(
+            window.opened.borrow()[i + 1].1.agent_instance.as_deref(),
+            Some(id)
+        );
+        assert_eq!(
+            window.opened.borrow()[i + 1].1.lease,
+            window.opened.borrow()[shell].1.lease
+        );
+        window.go_live(i + 1, id);
+        window.push_row(entry);
+        assert_eq!(window.opened.borrow().len(), i + 2, "same agent");
+        keys(window.cx, "y");
+        assert!(window.typed_into(shell));
+    }
+    assert_eq!(window.phase(1), FakePhase::Closed);
+    click(window.cx, AGENT_TAB_ID);
+    keys(window.cx, "z");
+    assert!(window.typed_into(2));
+}
+
+/// Pending work keeps a whole set alive. A replacement while it is hidden must not unmount
+/// its shell or let the previous conversation settle the new view's work.
+#[gpui::test]
+fn replacing_a_protected_chat_preserves_its_shell_attachment(cx: &mut TestAppContext) {
+    let (mut window, agents, old) = sent_while_starting(cx);
+    window.push_row(direct_row("a", &["t1"]));
+    let shell = window.stream_of(Some("t1"));
+    window.go_live(shell, "shell");
+    click(window.cx, T1_TAB);
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert!(still_holds(&mut window, &old));
+    assert_eq!(window.phase(shell), FakePhase::Attached);
+    let mut entry = direct_row("a", &["t1"]);
+    entry.value["agent_instance"] = json!("second");
+    window.push_row(entry);
+    assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Closed);
+    assert_eq!(
+        agents.borrow()[1].1.agent_instance.as_deref(),
+        Some("second")
+    );
+    assert_eq!(window.phase(shell), FakePhase::Attached);
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
+    keys(window.cx, "x");
+    assert!(window.typed_into(shell));
+}
+
 /// The Agent tab of an experimental agent's session explains its `exp` chip on hover (R-X7A0R), in words that hold for
 /// every experimental agent: they once named the only one there was, which would have been wrong for the next (R-48XTJ).
 /// Specified: with session a listed as a directly integrated agent's, the Agent tab's hover help says it shows the
@@ -10959,6 +11156,123 @@ fn attach_direct(window: &mut Window<'_>, agents: &OpenedAgents, index: usize) {
         farhelm_proto::direct_agent::DirectAgentPhase::Ready,
         FIRST_RUN,
     );
+}
+
+/// A history index may go away or name something else after replacement.
+/// Hold one upload for it and one for the kept draft. Only the draft gets
+/// its chip, even after the new chat takes over the very same queue.
+#[gpui::test]
+fn a_replaced_chat_keeps_only_the_current_drafts_uploads(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let (mut window, agents) = open_direct_with(cx, direct_snapshot(&[]), Some(handle));
+    attach_direct(&mut window, &agents, 0);
+    let set = window.set();
+    let queue = window.cx.update(|_, cx| {
+        let chat = set.read(cx).main().direct_agent().unwrap().read(cx);
+        assert!(chat.is_live());
+        chat.attachments().clone()
+    });
+    window.cx.update(|_, cx| {
+        queue.update(cx, |queue, cx| {
+            queue.attach(
+                vec![
+                    Offered::File(PathBuf::from("Cargo.toml")),
+                    Offered::File(PathBuf::from("src/lib.rs")),
+                ],
+                cx,
+            );
+            queue.displace(0, 1);
+            assert_eq!(queue.uploads_for(Some(0)), 1);
+            assert_eq!(queue.draft_uploads(), 1);
+        })
+    });
+    settle(window.cx);
+    let history = one_upload(&mut transfers, "Cargo.toml");
+    push_direct_a(&mut window, |row| row["agent_instance"] = json!("next"));
+    attach_direct(&mut window, &agents, 1);
+    window.cx.update(|_, cx| {
+        queue.update(cx, |queue, _| {
+            assert_eq!(queue.uploads_for(Some(0)), 0);
+            queue.resume_uploads(0);
+            assert_eq!(queue.draft_uploads(), 1);
+        })
+    });
+    assert!(!history.abandoned());
+    history.answer(Ok("/state/old".into()));
+    settle(window.cx);
+    one_upload(&mut transfers, "lib.rs").answer(Ok("/state/kept".into()));
+    settle(window.cx);
+    let set = window.set();
+    window.cx.update(|_, cx| {
+        let chat = set.read(cx).main().direct_agent().unwrap().read(cx);
+        assert!(chat.is_live());
+        assert_eq!(chat.chips(), ["/state/kept"]);
+        assert_eq!(
+            chat.attachment_lines(cx),
+            ["Cargo.toml uploaded to /state/old — path not inserted because the agent changed"]
+        );
+    });
+}
+
+/// A chat keeps its draft when its agent changes. That shouldn't give a
+/// clipboard read or a Send for the old agent permission to edit the draft.
+/// The recording waits with its host path and the new editor explains the paste.
+#[gpui::test]
+fn a_replaced_chat_leaves_the_recording_and_paste_out_of_the_draft(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let (mut window, agents) = open_direct_with(cx, direct_snapshot(&[]), Some(handle));
+    attach_direct(&mut window, &agents, 0);
+    let set = window.set();
+    let view = window
+        .cx
+        .update(|_, cx| set.read(cx).main().direct_agent().unwrap().clone());
+    choose_direct(&mut window, &view);
+    keys(window.cx, "a b");
+    let id = window.cx.update(|window, cx| {
+        let (id, _) = recordings::six_seconds("a", "Listen.", cx);
+        view.update(cx, |chat, cx| {
+            assert_eq!(chat.draft(cx).as_deref(), Some("ab"));
+            assert!(chat.voice_focused(window, cx));
+            chat.voice_ready(window, cx).unwrap();
+            chat.voice_attach(id, None, cx);
+        });
+        id
+    });
+    settle(window.cx);
+    let voice = one_upload(&mut transfers, "voice-1.wav");
+    window
+        .cx
+        .simulate_foreign_clipboard(gpui::ClipboardItem::new_string("late".into()));
+    window.cx.dispatch_action(crate::actions::Paste);
+    settle(window.cx);
+    assert!(window.cx.update(|_, cx| view.read(cx).paste_waits()));
+    drop(view);
+    push_direct_a(&mut window, |row| row["agent_instance"] = json!("next"));
+    attach_direct(&mut window, &agents, 1);
+    assert_eq!(window.cx.answer_clipboard_reads(), 1);
+    assert!(!voice.abandoned());
+    voice.answer(Ok("/state/voice.wav".into()));
+    settle(window.cx);
+    let set = window.set();
+    window.cx.update(|_, cx| {
+        let chat = set.read(cx).main().direct_agent().unwrap().read(cx);
+        assert!(chat.is_live());
+        assert_eq!(chat.draft(cx).as_deref(), Some("ab"));
+        assert!(chat.chips().is_empty());
+        assert_eq!(
+            chat.attachment_lines(cx),
+            ["The agent changed before your paste finished. The text wasn't added."]
+        );
+        assert_eq!(
+            recordings::stopped(id, cx),
+            Some(Stopped::NotSent(Undelivered::AgentEnded))
+        );
+        assert_eq!(
+            recordings::host_path(id, cx).as_deref(),
+            Some("/state/voice.wav")
+        );
+    });
+    assert!(sent_inputs(&agents, 1).is_empty());
 }
 
 /// The run every attach names unless a test replaces the run on purpose, so a second attach with it is a reconnect to

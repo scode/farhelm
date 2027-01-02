@@ -1011,6 +1011,7 @@ impl LaunchDraft {
     ) -> Option<ReplaceSessionBody> {
         let with = self.create_body(target)?;
         Some(ReplaceSessionBody {
+            expected_agent_instance: self.source_agent.clone(),
             bulk: false,
             confirm_yolo: false,
             with: Some(with),
@@ -1045,6 +1046,7 @@ impl LaunchDraft {
             RestartBaseline::Command(command) => (None, Some(command)),
         };
         Some(RestartSessionBody {
+            expected_agent_instance: self.source_agent.clone(),
             goal_consent: None,
             bulk: false,
             expected_incarnation: Some(host.incarnation),

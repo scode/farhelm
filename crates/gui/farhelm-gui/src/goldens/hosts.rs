@@ -198,6 +198,7 @@ pub(super) fn host_add_dialog_agent_setup(state: &SceneState, window: &mut Windo
         host_id: 2,
         host_name: "build-box".to_owned(),
         session: ApprovalSession {
+            agent_instance: None,
             id: "7f8c2b1e-6d0e-4c51-9a8e-1e2f3a4b5c6d:a75bff30-1c2d-4e5f-8a9b-0c1d2e3f27a4"
                 .to_owned(),
             title: Some("Provision the test fleet".to_owned()),

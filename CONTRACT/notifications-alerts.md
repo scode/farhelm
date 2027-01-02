@@ -47,10 +47,11 @@ agent-integration part; the notice bell is in the notifications-notices part.
 
 **Blocked alerts**
 
-- R-0880Z: With Agent is blocked on too, each blocked report sends "<title> on <host> is blocked: <reason>" through the
-  waiting alert's queue and rate cap; the reason is the agent's own text as R-7CNC8 bounds it, unfiltered, so it may
-  name paths, commands or anything else the agent chose to say.
-- R-P9EN0: Beyond R-KFV1D, a blocked report marks the session blocked whatever the ntfy switches say.
+- R-0880Z: With Agent is blocked on too, each accepted blocked report (R-GXX3A) sends "<title> on <host> is blocked:
+  <reason>" through the waiting alert's queue and rate cap; the reason is the agent's own text as R-7CNC8 bounds it,
+  unfiltered, so it may name paths, commands or anything else the agent chose to say.
+- R-P9EN0: Beyond R-KFV1D, an accepted blocked report (R-GXX3A) marks the session blocked whatever the ntfy switches
+  say.
 - R-8QPR7: The blocked reason appears only in the ntfy alert; in the app the agent explains itself in its own terminal.
 
 **Grace period and withdrawal**
@@ -262,8 +263,8 @@ enforced_by: review
 ### R-0880Z: Blocked alerts
 
 The **Agent is blocked** switch applies on top of ntfy being enabled and configured. The alert goes out each time an
-agent says it is blocked with `farhelm agent notify`. Blocked alerts are a second alert kind sharing the waiting alerts'
-queue, sender and rate window.
+agent reports it is blocked with `farhelm agent notify`, except that a replaced agent's late report sends nothing
+(R-GXX3A). Blocked alerts are a second alert kind sharing the waiting alerts' queue, sender and rate window.
 
 The title and host name follow the waiting alert's character rules (R-645Y8). The reason is sent as the agent wrote it,
 after the cleaning and the 500-character bound of R-7CNC8, not cut to the 200 characters of the title and host name.
@@ -278,6 +279,7 @@ enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::blocked_alerts_follow_t
 ### R-P9EN0: The blocked mark does not depend on ntfy
 
 Beyond R-KFV1D (a `farhelm agent notify` report marks the session blocked): the ntfy switches have no say in that mark.
+A replaced agent's late report sets no mark (R-GXX3A).
 
 enforced_by: review
 

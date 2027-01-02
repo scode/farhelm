@@ -30,6 +30,7 @@ fn stop(id: &str) -> PendingApproval {
         host_id: 1,
         host_name: "box".to_owned(),
         session: ApprovalSession {
+            agent_instance: None,
             id: "asker".to_owned(),
             title: None,
             host_name: None,
@@ -38,6 +39,7 @@ fn stop(id: &str) -> PendingApproval {
         action: ApprovalAction::Stop {
             facts: None,
             target: ApprovalSession {
+                agent_instance: None,
                 id: "target".to_owned(),
                 title: None,
                 host_name: None,

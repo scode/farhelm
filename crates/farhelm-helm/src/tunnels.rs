@@ -456,7 +456,7 @@ pub(crate) async fn open_url(
 /// The asking ID is supervisor-local, so its authenticated origin supplies the entry.
 pub(crate) async fn open_agent_url(
     state: &Arc<AppState>,
-    origin: crate::agent_requests::AgentOrigin,
+    origin: crate::agent_requests::AgentOrigin<'_>,
     session: &str,
     raw: &str,
 ) -> anyhow::Result<OpenedTunnel> {
@@ -479,7 +479,7 @@ async fn open_from(
     state: &Arc<AppState>,
     session: &SessionKey,
     raw: &str,
-    expected: Option<crate::agent_requests::AgentOrigin>,
+    expected: Option<crate::agent_requests::AgentOrigin<'_>>,
 ) -> anyhow::Result<OpenedTunnel> {
     let opener = state
         .link_opener
@@ -1706,6 +1706,7 @@ mod tests {
                     crate::sessions::DeleteCaller::User {
                         force_damaged_records: false,
                     },
+                    None,
                 )
                 .await
             });
@@ -1967,6 +1968,7 @@ mod tests {
                 crate::sessions::DeleteCaller::User {
                     force_damaged_records: false,
                 },
+                None,
             )
             .await
         });
@@ -2818,6 +2820,8 @@ mod tests {
             .unwrap();
         assert_eq!(owner.host, first);
         let origin = crate::agent_requests::AgentOrigin {
+            agent_instance: None,
+            generation: 0,
             host: first,
             connection: client.connection_id(),
         };
@@ -2918,6 +2922,8 @@ mod tests {
             .await
             .unwrap();
         let origin = crate::agent_requests::AgentOrigin {
+            agent_instance: None,
+            generation: 0,
             host,
             connection: client.connection_id(),
         };

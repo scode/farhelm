@@ -161,11 +161,13 @@ impl Config {
     }
 }
 
-/// A list observation contains only the fields allowed into an alert. Keep the
-/// raw status: the display cache may retain Waiting over an Unknown reading,
-/// but that retained value is not fresh evidence for settling a spell.
+/// Agent and launch identify the reporter when deciding which alerts to withdraw. Only the title reaches
+/// the phone from this observation. Use the raw status because the display cache may retain Waiting over
+/// an Unknown reading, and that retained value is not fresh evidence for settling a spell.
 pub(crate) struct Observation {
     pub(crate) id: String,
+    pub(crate) agent_instance: Option<String>,
+    pub(crate) launch: farhelm_proto::LaunchOrder,
     title: String,
     status: SessionStatus,
 }
@@ -182,6 +184,8 @@ impl From<&SessionInfo> for Observation {
     fn from(session: &SessionInfo) -> Self {
         Self {
             id: session.id.clone(),
+            agent_instance: session.agent_instance.clone(),
+            launch: session.launch_order,
             title: clean_text(&session.title),
             status: session.status.clone(),
         }
@@ -201,6 +205,7 @@ enum Spell {
 #[derive(Debug)]
 pub(crate) struct Settled {
     pub(crate) id: String,
+    agent_instance: Option<String>,
     pub(crate) title: String,
     pub(crate) since: Instant,
 }
@@ -226,10 +231,10 @@ impl PartialEq<&str> for Settled {
 #[derive(Default)]
 pub(crate) struct Policy {
     initialized: bool,
-    spells: HashMap<String, Spell>,
-    /// The sessions whose spells ended since the last [`Policy::take_ended`]: they left Waiting, left the listing, or
+    spells: HashMap<(String, Option<String>), Spell>,
+    /// Agents whose spells ended since the last [`Policy::take_ended`]. They left Waiting, left the listing, or
     /// alerts were turned off. An alert held for one of them is withdrawn ([`Alerts::cancel_waiting`]).
-    ended: Vec<String>,
+    ended: Vec<(String, Option<String>)>,
 }
 
 impl Policy {
@@ -252,49 +257,47 @@ impl Policy {
             self.initialized = false;
             return Vec::new();
         }
-        let ids: HashSet<_> = list.iter().map(|s| s.id.as_str()).collect();
+        // Match both fields before considering status. A new agent that still reads Unknown ends the old
+        // agent's spell just as surely as a missing session would.
+        let ids: HashSet<_> = list
+            .iter()
+            .filter(|s| matches!(s.status, SessionStatus::Unknown | SessionStatus::Waiting))
+            .map(|s| (s.id.as_str(), s.agent_instance.as_deref()))
+            .collect();
         let ended = &mut self.ended;
         self.spells.retain(|id, _| {
-            let listed = ids.contains(id.as_str());
+            let listed = ids.contains(&(id.0.as_str(), id.1.as_deref()));
             if !listed {
                 ended.push(id.clone());
             }
             listed
         });
         let mut alerts = Vec::new();
-        for session in list {
-            match session.status {
-                SessionStatus::Unknown => {}
-                SessionStatus::Waiting => {
-                    let spell = self.spells.entry(session.id.clone()).or_insert_with(|| {
-                        if self.initialized {
-                            tracing::debug!(session = %peer_text(&session.id), "waiting spell started");
-                            Spell::Pending(now)
-                        } else {
-                            tracing::debug!(
-                                session = %peer_text(&session.id),
-                                "session already waiting at the baseline; no alert for this wait"
-                            );
-                            Spell::Handled
-                        }
-                    });
-                    if let Spell::Pending(since) = spell
-                        && now.saturating_duration_since(*since) >= SETTLE
-                    {
-                        tracing::info!(session = %peer_text(&session.id), "waiting spell settled; queueing an ntfy alert");
-                        alerts.push(Settled {
-                            id: session.id.clone(),
-                            title: session.title.clone(),
-                            since: *since,
-                        });
-                        *spell = Spell::Handled;
-                    }
+        for session in list.iter().filter(|s| s.status == SessionStatus::Waiting) {
+            let key = (session.id.clone(), session.agent_instance.clone());
+            let spell = self.spells.entry(key).or_insert_with(|| {
+                if self.initialized {
+                    tracing::debug!(session = %peer_text(&session.id), "waiting spell started");
+                    Spell::Pending(now)
+                } else {
+                    tracing::debug!(
+                        session = %peer_text(&session.id),
+                        "session already waiting at the baseline; no alert for this wait"
+                    );
+                    Spell::Handled
                 }
-                _ => {
-                    if self.spells.remove(&session.id).is_some() {
-                        self.ended.push(session.id.clone());
-                    }
-                }
+            });
+            if let Spell::Pending(since) = spell
+                && now.saturating_duration_since(*since) >= SETTLE
+            {
+                tracing::info!(session = %peer_text(&session.id), "waiting spell settled; queueing an ntfy alert");
+                alerts.push(Settled {
+                    id: session.id.clone(),
+                    agent_instance: session.agent_instance.clone(),
+                    title: session.title.clone(),
+                    since: *since,
+                });
+                *spell = Spell::Handled;
             }
         }
         self.initialized = true;
@@ -302,7 +305,7 @@ impl Policy {
     }
 
     /// The sessions whose waiting spells ended since the last call, for the caller to withdraw their held alerts.
-    pub(crate) fn take_ended(&mut self) -> Vec<String> {
+    pub(crate) fn take_ended(&mut self) -> Vec<(String, Option<String>)> {
         std::mem::take(&mut self.ended)
     }
 
@@ -426,6 +429,7 @@ struct Inner {
 struct Alert {
     /// The session the alert is about; its host is the alert's host.
     key: SessionKey,
+    agent_instance: Option<String>,
     title: String,
     kind: AlertKind,
     /// When what the alert reports began: the waiting spell's first Waiting reading, or the agent's report. Attention
@@ -553,8 +557,8 @@ struct Attention {
     held: HashMap<(SessionKey, Kind), Held>,
     /// When the user last attended to each session; withdraws both kinds.
     last_aware: HashMap<SessionKey, Instant>,
-    /// When each session's alert of one kind was last withdrawn by its spell ending or its mark clearing.
-    withdrawn: HashMap<(SessionKey, Kind), Instant>,
+    /// A withdrawal can arrive after a successor has queued an alert, even at the same instant.
+    withdrawn: HashMap<(SessionKey, Kind, Option<String>), Instant>,
     /// When each host's alerts of one kind were last withdrawn: waiting by its connection ending, both by its entry
     /// being removed.
     hosts_withdrawn: HashMap<(HostId, Kind), Instant>,
@@ -584,9 +588,9 @@ struct Held {
 impl Attention {
     /// Decide what happens to `alert`, arriving at `now` under a grace period of `grace`: `Some` to send it now, or
     /// `None` when it was dropped (withdrawn since it began) or is now held. A second alert of the same kind for a
-    /// session already holding one replaces its content and keeps the earlier due time, so a repeated report neither
-    /// sends twice nor pushes the alert later; under a zero grace period it goes out now and takes the held one's
-    /// place.
+    /// session already holding one replaces its content. Only the same agent keeps the earlier due time, so a
+    /// repeated report neither sends twice nor pushes the alert later. With no grace period it goes out now
+    /// and takes the held one's place.
     fn admit(&mut self, alert: Alert, now: Instant, grace: Duration) -> Option<Alert> {
         if self.withdrawn_since_start(&alert) {
             tracing::debug!("the alert was withdrawn since it began; dropping it");
@@ -601,6 +605,7 @@ impl Attention {
         let due = self
             .held
             .get(&slot)
+            .filter(|held| held.alert.agent_instance == alert.agent_instance)
             .map_or(now + grace, |held| held.due.min(now + grace));
         self.held.insert(slot, Held { alert, due });
         None
@@ -611,7 +616,11 @@ impl Attention {
     fn withdrawn_since_start(&self, alert: &Alert) -> bool {
         let records = [
             self.last_aware.get(&alert.key),
-            self.withdrawn.get(&(alert.key.clone(), alert.kind.kind())),
+            self.withdrawn.get(&(
+                alert.key.clone(),
+                alert.kind.kind(),
+                alert.agent_instance.clone(),
+            )),
             self.hosts_withdrawn
                 .get(&(alert.key.host, alert.kind.kind())),
         ];
@@ -632,11 +641,24 @@ impl Attention {
         self.prune(at);
     }
 
-    /// Withdraw `key`'s alert of `kind` at `now`.
-    fn cancel(&mut self, key: &SessionKey, kind: Kind, now: Instant) {
-        self.held.remove(&(key.clone(), kind));
-        self.withdrawn.insert((key.clone(), kind), now);
-        self.prune(now);
+    /// Leave a successor's held alert alone. Remember the withdrawal even then, in case the old alert is
+    /// still in the queue and could otherwise take the successor's place. A switch can arrive out of order,
+    /// so it must neither withdraw a later alert nor undo a later withdrawal.
+    fn cancel(&mut self, key: &SessionKey, kind: Kind, agent: Option<String>, at: Instant) {
+        let slot = (key.clone(), kind);
+        if self
+            .held
+            .get(&slot)
+            .is_some_and(|held| held.alert.agent_instance == agent && held.alert.started_at <= at)
+        {
+            self.held.remove(&slot);
+        }
+        let record = self
+            .withdrawn
+            .entry((key.clone(), kind, agent))
+            .or_insert(at);
+        *record = (*record).max(at);
+        self.prune(at);
     }
 
     /// Withdraw the alerts of each kind in `kinds` for every session of `host`, at `now`.
@@ -799,6 +821,7 @@ impl Alerts {
     pub(crate) fn enqueue(&self, host: HostId, settled: Settled) {
         self.send(Alert {
             key: SessionKey::new(host, settled.id),
+            agent_instance: settled.agent_instance,
             title: clean_text(&settled.title),
             kind: AlertKind::Waiting,
             started_at: settled.since,
@@ -812,50 +835,57 @@ impl Alerts {
     pub(crate) fn enqueue_blocked(
         &self,
         key: SessionKey,
+        agent_instance: Option<String>,
         title: String,
         reason: String,
         reported: Instant,
     ) {
         self.send(Alert {
             key,
+            agent_instance,
             title: clean_text(&title),
             kind: AlertKind::Blocked { reason },
             started_at: reported,
         });
     }
 
-    /// Note that the user has just shown they are attending to `key`'s session: they switched to it, sent input to
-    /// its terminal, or interacted with it while it was open in an active window (`crate::attention`). It is the one
-    /// place that per-session evidence reaches the alerts; window focus and activity elsewhere never do (R-46MDH). It
-    /// withdraws the session's alerts, held or still in the queue, for anything that began up to
-    /// now.
+    /// Withdraw held or queued alerts that began by the time the user acted. A switch names the agent
+    /// the app showed. Its successor may already have reported a block or started waiting before the
+    /// request arrived. Pane interactions and terminal input count for the session as a whole, including
+    /// input to a shell tab that has no agent of its own.
     ///
     /// Called on every counted terminal input frame, so it never waits: it takes a lock, touches two maps, and now and
     /// then prunes the withdrawal records, a scan of all of them that the threshold in [`Attention::prune`] keeps
     /// rare.
-    pub(crate) fn note_attention(&self, key: &SessionKey) {
-        self.note_attention_at(key, Instant::now());
+    pub(crate) fn note_attention(
+        &self,
+        key: &SessionKey,
+        target: farhelm_proto::AgentTarget,
+        at: Instant,
+    ) {
+        let mut attention = self.attention();
+        match target {
+            farhelm_proto::AgentTarget::Unchecked => attention.note_aware(key, at),
+            farhelm_proto::AgentTarget::Exact(agent) => {
+                attention.cancel(key, Kind::Waiting, agent.clone(), at);
+                attention.cancel(key, Kind::Blocked, agent, at);
+            }
+        }
     }
 
-    /// [`Self::note_attention`] for attention that happened at `at`, before now: a delayed signal from the desktop
-    /// app, which reports its age (`farhelm_proto::SessionAttentionRequest::age_ms`). It withdraws only what began up
-    /// to `at`, so an alert that began between the interaction and the signal's arrival stays.
-    pub(crate) fn note_attention_at(&self, key: &SessionKey, at: Instant) {
-        self.attention().note_aware(key, at);
-    }
-
-    /// Withdraw `key`'s waiting alert, held or still queued: its session left Waiting, or left its host's listing.
-    pub(crate) fn cancel_waiting(&self, key: &SessionKey) {
-        self.attention().cancel(key, Kind::Waiting, Instant::now());
+    /// Withdraw this agent's waiting alert, held or still queued, when the agent leaves Waiting or the listing.
+    pub(crate) fn cancel_waiting(&self, key: &SessionKey, agent: Option<String>) {
+        self.attention()
+            .cancel(key, Kind::Waiting, agent, Instant::now());
     }
 
     /// Withdraw the blocked alerts, held or still queued, of `keys`, whose blocked marks were just cleared
     /// (`attention::cleared_marks`).
-    pub(crate) fn cancel_blocked(&self, keys: &[SessionKey]) {
+    pub(crate) fn cancel_blocked(&self, keys: &[(SessionKey, Option<String>)]) {
         let now = Instant::now();
         let mut attention = self.attention();
-        for key in keys {
-            attention.cancel(key, Kind::Blocked, now);
+        for (key, agent) in keys {
+            attention.cancel(key, Kind::Blocked, agent.clone(), now);
         }
     }
 

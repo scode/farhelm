@@ -21,12 +21,12 @@
 
 use crate::feed::FleetEvents;
 use crate::sessions::{resolve_owner, resolve_session_ref};
-use crate::store::{HelmStore, SessionKey};
+use crate::store::{ClearBlock, HelmStore, SessionKey};
 use crate::{AppState, http_error};
 use axum::extract::{Path as AxPath, State};
 use axum::response::IntoResponse;
 use farhelm_proto::grid::MouseEventKind;
-use farhelm_proto::{SessionAttention, SessionAttentionRequest, StreamKind};
+use farhelm_proto::{AgentTarget, SessionAttention, SessionAttentionRequest, StreamKind};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -66,16 +66,27 @@ pub(crate) async fn attention(
     if let Err(error) = resolve_owner(&state, &key).await {
         return http_error(error);
     }
-    if let Some(at) = at {
-        state.ntfy.note_attention_at(&key, at);
-    }
     match request.kind {
         SessionAttention::Switch => {
-            if let Err(error) = try_clear_blocked(&state, &key).await {
+            // Owner resolution can finish after Replace. Only the app knows which agent
+            // was on screen when the user switched, including the first agent (None).
+            if let Some(at) = at {
+                state.ntfy.note_attention(
+                    &key,
+                    AgentTarget::Exact(request.agent_instance.clone()),
+                    at,
+                );
+            }
+            let cause = ClearBlock::Agent(request.agent_instance);
+            if let Err(error) = try_clear_blocked(&state, &key, cause).await {
                 return http_error(error);
             }
         }
-        SessionAttention::Interaction => {}
+        SessionAttention::Interaction => {
+            if let Some(at) = at {
+                state.ntfy.note_attention(&key, AgentTarget::Unchecked, at);
+            }
+        }
     }
     axum::Json(serde_json::json!({})).into_response()
 }
@@ -220,15 +231,20 @@ pub(crate) fn terminal_input(
 ///
 /// Never waits, for the reasons [`terminal_input`] gives.
 pub(crate) fn user_input(state: &Arc<AppState>, key: &SessionKey) {
+    let at = tokio::time::Instant::now();
     state.manager.activity().record(key.host);
-    state.ntfy.note_attention(key);
-    if !state.store.may_be_blocked(key) || !state.attention.begin(key, Instant::now()) {
+    let cause = state.store.input_clear(key);
+    state.ntfy.note_attention(key, AgentTarget::Unchecked, at);
+    let Some(cause) = cause else {
+        return;
+    };
+    if !state.attention.begin(key, Instant::now()) {
         return;
     }
     let state = Arc::clone(state);
     let key = key.clone();
     tokio::spawn(async move {
-        let result = try_clear_blocked(&state, &key).await;
+        let result = try_clear_blocked(&state, &key, cause).await;
         if let Err(error) = &result {
             tracing::warn!(
                 host = key.host,
@@ -252,7 +268,7 @@ const CLEAR_RETRY: Duration = Duration::from_secs(5);
 /// the last few seconds.
 ///
 /// One known gap, accepted because it heals on the next counted input: an input that arrives while a clear is in
-/// flight is not claimed, so if the agent reports again in that window, after the in-flight clear's delete, the new
+/// flight is not claimed, so if the agent reports again in that window, after the first input took its snapshot, the new
 /// mark stays until the next key, text, paste or click.
 ///
 /// Times are passed in rather than read here, so a test can step past [`CLEAR_RETRY`] without arithmetic on the
@@ -298,11 +314,10 @@ impl Clears {
     }
 }
 
-/// Clear `key`'s blocked mark for a path whose own outcome does not depend on it (a Stop, a Delete): a failure is
-/// logged and the caller carries on, since the worst it leaves is a session still shown as blocked until a later clear
-/// succeeds.
+/// A removed session has no successor under the same key. Every clear that can race
+/// a replacement must instead identify the agent, listing or report it applies to.
 pub(crate) async fn clear_blocked(state: &AppState, key: &SessionKey) {
-    if let Err(error) = try_clear_blocked(state, key).await {
+    if let Err(error) = try_clear_blocked(state, key, ClearBlock::Session).await {
         tracing::warn!(
             host = key.host,
             session_id = crate::manager::peer_text(&key.session_id).as_str(),
@@ -313,9 +328,33 @@ pub(crate) async fn clear_blocked(state: &AppState, key: &SessionKey) {
 }
 
 /// [`clear`] with the application state's store and feed.
-async fn try_clear_blocked(state: &AppState, key: &SessionKey) -> anyhow::Result<()> {
-    clear(&state.store, state.manager.events(), &state.ntfy, key).await?;
+async fn try_clear_blocked(
+    state: &AppState,
+    key: &SessionKey,
+    cause: ClearBlock,
+) -> anyhow::Result<()> {
+    clear(
+        &state.store,
+        state.manager.events(),
+        &state.ntfy,
+        key,
+        cause,
+    )
+    .await?;
     Ok(())
+}
+
+/// Clear only the agent the host stopped. Its successor may have reported already, even if the helm
+/// hasn't seen the replacement in a listing yet.
+pub(crate) async fn clear_stopped_agent(
+    state: &AppState,
+    key: &SessionKey,
+    agent_instance: Option<&str>,
+) {
+    let cause = ClearBlock::Agent(agent_instance.map(str::to_owned));
+    if let Err(error) = try_clear_blocked(state, key, cause).await {
+        tracing::warn!(host = key.host, %error, "could not clear the stopped agent's blocked mark");
+    }
 }
 
 /// Clear `key`'s blocked mark, returning whether there was one, and pass a removal on to [`cleared_marks`]. Every
@@ -326,22 +365,24 @@ pub(crate) async fn clear(
     events: &FleetEvents,
     ntfy: &crate::ntfy::Alerts,
     key: &SessionKey,
+    cause: ClearBlock,
 ) -> anyhow::Result<bool> {
-    let cleared = store.clear_blocked(key).await?;
-    if cleared {
-        cleared_marks(events, ntfy, std::slice::from_ref(key));
-    }
-    Ok(cleared)
+    let cleared = store.clear_mark(key, cause).await?;
+    cleared_marks(events, ntfy, cleared.as_slice());
+    Ok(cleared.is_some())
 }
 
-/// The one exit for marks that have just left the table, whichever path removed them ([`clear`], or the per-host cap
-/// evicting the oldest when an agent reports: `HelmStore::mark_blocked`'s `evicted`). It wakes clients, since every
+/// The one exit for marks removed by [`clear`], the per-host cap or a new agent's report. It wakes clients, since every
 /// such removal changes a listed row, and withdraws a blocked alert still held in its grace period for each session,
 /// since what it reported is over. Anything else that must follow a mark's removal belongs here too, so it reaches
 /// every exit at once. A host entry's removal is the one path that does not come here (its rows cascade away in the
 /// database), so stopping the removed host's connection withdraws its alerts instead (`manager`'s `stop_actor` and
 /// registry reconcile, through [`crate::ntfy::Alerts::cancel_host`]); see the module docs.
-pub(crate) fn cleared_marks(events: &FleetEvents, ntfy: &crate::ntfy::Alerts, keys: &[SessionKey]) {
+pub(crate) fn cleared_marks(
+    events: &FleetEvents,
+    ntfy: &crate::ntfy::Alerts,
+    keys: &[(SessionKey, Option<String>)],
+) {
     if !keys.is_empty() {
         events.bump();
         ntfy.cancel_blocked(keys);
@@ -501,7 +542,11 @@ mod tests {
             .local(HostScript {
                 identity: Some("identity-local".to_string()),
                 sessions: ["a", "b", "c"]
-                    .map(|id| rest_harness::session(id, 100))
+                    .map(|id| {
+                        let mut session = rest_harness::session(id, 100);
+                        session.launch_order = farhelm_proto::LaunchOrder::Known(1);
+                        session
+                    })
                     .into(),
                 ..HostScript::default()
             })

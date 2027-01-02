@@ -72,6 +72,7 @@ fn ask(id: &str, asker: &str) -> PendingApproval {
         host_id: 1,
         host_name: "fixture host".to_owned(),
         session: ApprovalSession {
+            agent_instance: None,
             id: asker.to_owned(),
             title: None,
             host_name: None,
@@ -80,6 +81,7 @@ fn ask(id: &str, asker: &str) -> PendingApproval {
         action: ApprovalAction::Stop {
             facts: None,
             target: ApprovalSession {
+                agent_instance: None,
                 id: "target".to_owned(),
                 title: None,
                 host_name: None,

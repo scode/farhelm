@@ -283,7 +283,7 @@ async fn idle_turn(
     if reply_on_screen(&screen, &prompts.idle_reply) || reply_on_screen(&screen, SPLIT_REPLY) {
         return Err(anyhow::anyhow!("an idle-turn reply was visible before the prompt").into());
     }
-    client.prompt_session(id, &prompts.idle).await?;
+    client.prompt_session(id, &prompts.idle, None).await?;
     let deadline = tokio::time::Instant::now() + TURN_LIMIT;
     let screen = loop {
         let screen = terminal.host.screen_tail(SCREEN_BYTES);
@@ -355,7 +355,7 @@ async fn busy_turns(
         }
     }
     let replies = [prompts.first_reply.as_str(), prompts.second_reply.as_str()];
-    client.prompt_session(id, &prompts.first).await?;
+    client.prompt_session(id, &prompts.first, None).await?;
 
     // Turn 2 must go in while Turn 1 is demonstrably mid-turn: the script has started and not finished, and the
     // supervisor reads Running, which is the status a busy delivery is gated on.
@@ -365,7 +365,7 @@ async fn busy_turns(
         "prompt delivery: while Turn 1 runs: {}",
         paste_mode(terminal)
     );
-    client.prompt_session(id, &prompts.second).await?;
+    client.prompt_session(id, &prompts.second, None).await?;
     require_holding(terminal, &flags, &replies, "right after Turn 2's delivery").await?;
 
     // Seeing Turn 2's word on screen shows the paste reached the TUI while Turn 1 still held. Claude Code 2.1.341

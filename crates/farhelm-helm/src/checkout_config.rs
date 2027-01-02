@@ -3437,6 +3437,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            agent_instance: None,
             restart_settling: false,
             has_background_work: false,
             background_work_unknown: false,
@@ -3994,6 +3995,47 @@ mod tests {
         let conn = store.conn();
         tokio::task::spawn_blocking(move || {
             let conn = conn.lock();
+            // Schema 122 added the agent to both primary keys, so dropping
+            // columns won't do. These fixtures contain only creates. Copy
+            // them under the old keys and keep the eviction frontiers so
+            // the upgrade has real history to migrate.
+            conn.execute_batch(
+                "ALTER TABLE launch_history RENAME TO launches;
+                 ALTER TABLE create_history_sessions RENAME TO admissions;
+                 CREATE TABLE launch_history (
+                     host_id INTEGER NOT NULL REFERENCES hosts (id) ON DELETE CASCADE,
+                     host_identity TEXT NOT NULL, session_id TEXT NOT NULL,
+                     created_at INTEGER NOT NULL, creation_seq INTEGER,
+                     ordering_kind INTEGER NOT NULL, ordering_value INTEGER NOT NULL,
+                     cwd TEXT NOT NULL, canonical_cwd TEXT, launch_json TEXT NOT NULL,
+                     PRIMARY KEY (host_id, host_identity, session_id)
+                 ) STRICT;
+                 INSERT INTO launch_history SELECT host_id, host_identity, session_id, created_at,
+                     creation_seq, ordering_kind, ordering_value, cwd, canonical_cwd, launch_json
+                     FROM launches;
+                 DROP TABLE launches;
+                 CREATE INDEX launch_history_recent ON launch_history
+                     (host_id, host_identity, ordering_kind DESC, ordering_value DESC, session_id ASC);
+                 CREATE TABLE create_history_sessions (
+                     host_id INTEGER NOT NULL REFERENCES hosts (id) ON DELETE CASCADE,
+                     host_identity TEXT NOT NULL, session_id TEXT NOT NULL,
+                     creation_seq INTEGER, created_at INTEGER NOT NULL,
+                     ordering_kind INTEGER NOT NULL, ordering_value INTEGER NOT NULL,
+                     PRIMARY KEY (host_id, host_identity, session_id)
+                 ) STRICT;
+                 INSERT INTO create_history_sessions SELECT host_id, host_identity, session_id,
+                     creation_seq, created_at, ordering_kind, ordering_value FROM admissions;
+                 DROP TABLE admissions;
+                 CREATE INDEX create_history_sessions_recent ON create_history_sessions
+                     (host_id, host_identity, ordering_kind DESC, ordering_value DESC, session_id ASC);
+                 ALTER TABLE create_history_cutoffs DROP COLUMN cutoff_tie;
+                 ALTER TABLE create_history_cutoffs DROP COLUMN fallback_cutoff_tie;
+                 DROP INDEX folder_history_recent;
+                 ALTER TABLE folder_history DROP COLUMN ordering_tie;
+                 CREATE INDEX folder_history_recent ON folder_history
+                     (host_id, host_identity, ordering_kind DESC, ordering_value DESC, ordering_session_id ASC);",
+            )
+            .unwrap();
             // Schema 36 dropped the profile tables a v26 file still holds.
             conn.execute_batch(crate::store::PROFILE_TABLES_V15)
                 .unwrap();
@@ -4059,7 +4101,6 @@ mod tests {
                  ALTER TABLE preferences DROP COLUMN show_whats_new;
                  ALTER TABLE preferences DROP COLUMN terminal_text_size;
                  ALTER TABLE preferences DROP COLUMN last_container_host;
-                 ALTER TABLE create_history_sessions DROP COLUMN github_repo;
                  ALTER TABLE session_cache ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
                  ALTER TABLE preferences DROP COLUMN remembered_workspace_trust;
                  ALTER TABLE preferences DROP COLUMN skip_host_remove_confirmation;

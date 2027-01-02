@@ -727,10 +727,10 @@ fn a_restart_mark_lasts_until_terminal_presence_changes(cx: &mut TestAppContext)
     assert_eq!(streams(&main), [FakePhase::Closed]);
 }
 
-/// Give either Restart surface the same captured conversation. Skip stays enabled so only the
-/// independent goal question can require an answer.
-fn resumable_codex(cx: &mut TestAppContext, fixture: Fixture) -> (MainWindow<'_>, SessionRow) {
-    let fixture = fixture
+/// Keep the resume offer and launch identical across agents so only their identities
+/// can distinguish a replacement from the original session returning to the list.
+fn codex_with_resume(fixture: Fixture) -> Fixture {
+    fixture
         .restart_offer("resume")
         .agent_kind("codex-direct")
         .launch(json!({
@@ -738,7 +738,13 @@ fn resumable_codex(cx: &mut TestAppContext, fixture: Fixture) -> (MainWindow<'_>
             "selection": {"harness": "codex-direct", "permissions": "guarded"},
             "start": ["codex", "--no-daemon", "app-server", "--listen", "stdio://"],
             "resume": null
-        }));
+        }))
+}
+
+/// Give either Restart surface the same captured conversation. Skip stays enabled so only the
+/// independent goal question can require an answer.
+fn resumable_codex(cx: &mut TestAppContext, fixture: Fixture) -> (MainWindow<'_>, SessionRow) {
+    let fixture = codex_with_resume(fixture);
     let row: SessionRow = serde_json::from_value(fixture.entry().value).unwrap();
     let mut main = open_main(cx, snapshot(&[(fixture, 0)], true));
     lifecycle(&mut main.helm);
@@ -908,6 +914,38 @@ fn a_goal_answer_starts_a_fresh_restart_wait(cx: &mut TestAppContext) {
     test_support::advance(main.cx, PROGRESS_SHOWS_AFTER);
     assert!(drawn(main.cx, LINE));
     assert!(painted(&frame(main.cx)).iter().any(|text| text == "2 s"));
+}
+
+/// The listing can omit the session just as inspection finishes. The goal question
+/// still belongs to the agent the user saw, even when it had no instance ID.
+#[gpui::test]
+fn a_delayed_goal_question_closes_when_the_list_shows_a_replacement(cx: &mut TestAppContext) {
+    let (mut main, row) = interrupted_codex(cx);
+    let id = preview_restart(&mut main, "session-card-restart");
+    let mut cut = listing_meta(&[], 1, true);
+    cut.selected_cut = true;
+    main.helm.push(change(cut, &[], &["a"]));
+    test_support::settle(main.cx);
+    assert_eq!(listed_status(main.cx, "a"), None);
+    assert_eq!(selected(main.cx).as_deref(), Some("a"));
+
+    let answer = inspected(&row, farhelm_proto::ResumeGoal::Unknown);
+    main.helm.reply(id, 200, Some(answer));
+    test_support::settle(main.cx);
+    assert_eq!(focused_id(main.cx).as_deref(), Some("prompt-cancel"));
+
+    assert!(drawn(main.cx, "prompt-confirm"));
+
+    let replacement = codex_with_resume(interrupted("a")).agent_instance("second");
+    main.helm
+        .push(change(listing_meta(&["a"], 1, false), &[replacement], &[]));
+    test_support::settle(main.cx);
+    assert_eq!(
+        listed_status(main.cx, "a"),
+        Some(SessionStatus::Interrupted)
+    );
+    assert!(!drawn(main.cx, "prompt-confirm"));
+    assert!(sent(&mut main.helm).is_empty());
 }
 
 /// The recovery card never grants stop permission. Even with Skip enabled, resuming a goal needs an explicit
@@ -2461,4 +2499,27 @@ fn the_card_is_home_enter_does_nothing_and_tab_reaches_restart_then_replace(
     assert!(!drawn(main.cx, "prompt-confirm"));
     assert_eq!(sent(&mut main.helm), []);
     assert_eq!(focused_id(main.cx).as_deref(), Some("session-card-replace"));
+}
+
+/// The card can remain interrupted through a replacement. Neither an inline
+/// question nor a late Restart reply should affect the new agent’s card.
+#[gpui::test]
+fn a_replacement_retires_the_cards_old_question(cx: &mut TestAppContext) {
+    let mut main = open_main(
+        cx,
+        snapshot(&[(interrupted("a"), 0), (session("b"), 0)], false),
+    );
+    lifecycle(&mut main.helm);
+    test_support::click(main.cx, "session-card-replace");
+    assert!(drawn_inside(main.cx, "prompt-confirm", CARD));
+    push_a(&mut main, interrupted("a").agent_instance("second"));
+    assert!(drawn(main.cx, CARD));
+    assert!(!drawn(main.cx, "prompt-confirm"));
+    assert!(sent(&mut main.helm).is_empty());
+
+    main.cx.update(|_, cx| {
+        super::card::restart_finished("a", Some(&json!({"terminal_missing":false})), cx)
+    });
+    test_support::settle(main.cx);
+    assert!(drawn(main.cx, CARD));
 }

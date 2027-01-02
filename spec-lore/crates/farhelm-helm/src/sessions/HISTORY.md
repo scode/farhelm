@@ -14,6 +14,9 @@ current rule.
 
 ## Decisions
 
+- 2027-01-02 (R-4DZA6) A session can still be listed with its previous agent when the supervisor attaches the next one.
+  Use the ID from that attachment even for replay already waiting at the helm.
+
 - 2026-12-31 (R-WBB7X) In plan `agent-replace` the maintainer made an exception for the command line. An agent needs
   both full session IDs to tell the original from its replacement and act on the right one. The app still describes them
   by name.

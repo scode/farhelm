@@ -13,7 +13,7 @@ use farhelm_proto::{LaunchOrder, SessionInfo, SessionLaunch, SessionStatus};
 
 use super::direct_agents::runs_direct;
 use super::relaunch::{OldAgent, ReplaceFailure, ReplaceOpening};
-use super::replace::{Consent, NeedsCleanup, Prepared, ReplaceRequest, Source};
+use super::replace::{NeedsCleanup, NeedsUnknownConsent, Prepared, ReplaceRequest, Source};
 use super::{
     ActivitySample, KeyedGuard, RunCells, SessionEntry, Supervisor, initial_permission_summary,
     launch_scope_unit,
@@ -132,7 +132,7 @@ impl Supervisor {
                     .is_none_or(|old| old.status().agent_running().is_some())
         } else {
             // A failed confirmation write leaves even a readable terminal
-            // marked Launching. Admission still requires unconditional
+            // marked Launching. Admission still requires separate
             // consent, but keep that terminal for undo if the start fails.
             match entry_evidence(entry) {
                 TerminalEvidence::Owned(_) => true,
@@ -172,14 +172,19 @@ impl Supervisor {
             // Only a pre-stop observation can change the stop method.
             // Reuse the admission listing. The same lifecycle claim
             // protects it throughout both attempts.
-            let retry = matches!(&refusal, ReplaceFailure::Refused(error)
-            if request.consent == Consent::Always && match error.downcast_ref::<NeedsCleanup>() {
-                Some(NeedsCleanup::OtherAgent) => request.source != Source::Agent,
-                Some(NeedsCleanup::Unreadable) => true,
-                None => false,
-            });
-            if !retry {
+            let ReplaceFailure::Refused(error) = &refusal else {
                 return Err(refusal);
+            };
+            match error.downcast_ref::<NeedsCleanup>() {
+                None => return Err(refusal),
+                Some(NeedsCleanup::OtherAgent) if request.source == Source::Agent => {
+                    return Err(refusal);
+                }
+                Some(NeedsCleanup::LostRuntime) => (),
+                Some(_) if !request.allow_unknown => {
+                    return Err(ReplaceFailure::Refused(NeedsUnknownConsent.into()));
+                }
+                Some(_) => (),
             }
         }
         let stopped = self
@@ -212,9 +217,6 @@ impl Supervisor {
         lifecycle: &KeyedGuard,
         files: LaunchFiles,
     ) -> Result<Stopped<Lost<'a>>, ReplaceFailure> {
-        if request.consent != Consent::Always {
-            return Err(ReplaceFailure::Refused(NeedsCleanup::Unreadable.into()));
-        }
         // This path ends the chat without reading its host. A batch
         // can't authorize that loss even if the row shows an exit.
         if request.source == Source::Bulk && runs_direct(entry.snapshot.kind) {
@@ -226,6 +228,9 @@ impl Supervisor {
         let mut hosts = self
             .replacement_hosts(entry, files, request.source != Source::Agent)
             .await?;
+        if !hosts.check_consent(request.allow_unknown) {
+            return Err(ReplaceFailure::Refused(NeedsUnknownConsent.into()));
+        }
         let mut units =
             super::ScopeUnits::recorded(entry.scope.clone()).with_main_launch(&entry.info.launch);
         units.extend_derived(
@@ -246,33 +251,51 @@ impl Supervisor {
         );
         self.recheck_bulk_replace(entry, request).await?;
         self.recheck_replace_goal(request, prepared).await?;
-        if entry.direct.is_none() {
-            request.check_consent(entry, false, false)?;
+        if super::replace::unknown_agent(entry) {
+            request.check_unknown(entry)?;
         }
+        if entry.direct.is_none() {
+            // A spare can send a perfectly readable terminal down
+            // this path. Its work may have changed during preflight.
+            if !runs_direct(entry.snapshot.kind)
+                && matches!(entry_evidence(entry), TerminalEvidence::Owned(_))
+            {
+                request.check_terminal_consent(entry)?;
+            } else {
+                request.check_consent(entry, false, false)?;
+            }
+        }
+        let failure = super::direct_agents::ChatFailure::of(entry);
         self.close_chat(
             entry,
-            |reading| super::direct_agents::check_lost_chat(request, &reading.status).is_ok(),
+            |reading| {
+                super::direct_agents::check_lost_chat(failure, request, &reading.status).is_ok()
+            },
             |reading, _| {
-                super::direct_agents::check_lost_chat(request, &reading.status)
+                super::direct_agents::check_lost_chat(failure, request, &reading.status)
                     .expect_err("the same reading refused the close")
             },
         )
         .await?;
         // The runtime could have adopted its child during preflight.
         // Until the sweep succeeds it can still serve a retry.
-        let sweep: anyhow::Result<()> = async {
-            if let Some(old) = &entry.direct {
-                hosts
-                    .roots
-                    .extend(old.pinned_child_root().map_err(anyhow::Error::msg)?);
+        if let Some(old) = &entry.direct {
+            match old.pinned_child_root() {
+                Ok(root) => hosts.roots.extend(root),
+                Err(why) => {
+                    // Nothing has been swept yet. Closing the input
+                    // alone doesn't make the stop uncertain.
+                    self.reopen_closed_direct_runtime(entry).await;
+                    return Err(ReplaceFailure::Refused(anyhow::Error::msg(why)));
+                }
             }
-            self.sweep_agent_roots(entry, units, hosts.roots.iter().copied())
-                .await
         }
-        .await;
-        if let Err(error) = sweep {
+        if let Err(error) = self
+            .sweep_agent_roots(entry, units, hosts.roots.iter().copied())
+            .await
+        {
             self.reopen_closed_direct_runtime(entry).await;
-            return Err(ReplaceFailure::Stopped(error.context(
+            return Err(ReplaceFailure::StopUnclear(error.context(
                 "Farhelm couldn't confirm that the old agent stopped. No new agent started. Try again."
             )));
         }
@@ -283,14 +306,14 @@ impl Supervisor {
             (None, Recovery::default())
         };
         hosts.end(self, entry).await.map_err(|error| {
-            ReplaceFailure::Stopped(error.context(
-            "The old agent was stopped. Farhelm couldn't confirm that its host ended. Try again."
-        ))
+            ReplaceFailure::stopped(error.context(
+                "The old agent was stopped. Farhelm couldn't confirm that its host ended. Try again."
+            ))
         })?;
         self.commit_direct_config_overrides(entry, Some(lifecycle))
             .await
             .map_err(|error| {
-                ReplaceFailure::Stopped(error.context(
+                ReplaceFailure::stopped(error.context(
                     "The old agent was stopped, but Farhelm couldn't save its model and effort.",
                 ))
             })?;
@@ -323,6 +346,11 @@ impl Supervisor {
             // A late hook can still commit after the drain. Keep the
             // capture stable until the claim fences the old generation.
             let capture = self.capture_locks.claim(&entry.info.id).await;
+            if request.source == Source::Bulk && !runs_direct(entry.snapshot.kind) {
+                let dir = crate::hook_report::session_dir(&self.state_dir, &entry.info.id)
+                    .ok_or_else(super::RequestError::bulk_unverified)?;
+                self.bulk_snapshot(entry, &dir).await?;
+            }
             let conversation = match stopped.conversation.as_ref() {
                 Some(id) => Some(id.clone()),
                 // If the row is gone, let the claim handle deletion
@@ -340,7 +368,7 @@ impl Supervisor {
             Ok(values) => values,
             Err(error) => {
                 stopped.old.refused(self).await;
-                return Err(ReplaceFailure::Stopped(error.context(
+                return Err(ReplaceFailure::stopped(error.context(
                     "The old agent was stopped. Farhelm couldn't start its replacement",
                 )));
             }
@@ -437,6 +465,7 @@ impl FreshAgent {
         let session = previous.session.clone();
         let id = &previous.info.id;
         let info = SessionInfo {
+            agent_instance: claim.agent_instance.clone(),
             id: id.clone(),
             title: self.title.clone(),
             cwd: previous.info.cwd.clone(),

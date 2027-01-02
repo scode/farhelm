@@ -416,7 +416,10 @@ fn control_frame(message: &TerminalServerMessage) -> ws::Message {
 /// supervisor from its own queue (this module's "Bounds and flow control").
 /// A `pause` or `resume` from a client is an unknown message, ignored.
 ///
-/// Server → client, all text: `{"type":"pong"}`,
+/// For a replacement the helm sends the instance id as text before the first replay frame.
+/// No such frame precedes a shell tab's replay or that of the session's first agent.
+///
+/// Other server → client controls, all text: `{"type":"pong"}`,
 /// `{"type":"detached","reason":...}` and, as of PLAN_M5.md item 4,
 /// `{"type":"replay_complete"}` — the attach's
 /// catch-up boundary, forwarded on this SAME socket after the binary
@@ -579,6 +582,9 @@ async fn serve_term(
     // attachment starting here and ending exactly once, however it ends.
     let _traced = TracedAttachment::start(&session_id, q.tab.as_deref());
     let mut outbound = tokio::spawn(async move {
+        // Use the same interruptible write as for data. Even a backlog that arrived before the
+        // supervisor's attach reply belongs to the agent that reply names.
+        let mut identity = events.agent_instance.take();
         loop {
             // A pong does not queue behind the terminal's events: a
             // heartbeat is only ever sent when that queue has been silent,
@@ -589,39 +595,45 @@ async fn serve_term(
             // one-frame write — and through the same sink, since two halves
             // writing to one socket is exactly the interleaving that would
             // let a pong land in the middle of a terminal frame.
-            let next = tokio::select! {
-                event = events.recv() => match event {
-                    Some(event) => Some(event),
-                    None => break,
-                },
-                // `None` stands for the pong: the signal carries no
-                // payload, because the only thing a ping conveys is that it
-                // arrived.
-                _ = pong_outbound.notified() => None,
-            };
-            let message = match next {
-                None => control_frame(&TerminalServerMessage::Pong),
-                Some(TermEvent::Data(bytes)) => ws::Message::Binary(bytes.into()),
-                // The catch-up boundary (PLAN_M5.md item 4). Built as an
-                // ordinary outbound `Message` rather than sent inline like
-                // `Detached` below, deliberately: it must go through the
-                // SAME `select!` — racing the client's detach signal —
-                // as a `Data` message would, so a viewer that vanished
-                // between the marker and this send abandons it exactly
-                // like abandoned data, instead of the marker getting a
-                // priority path data never had.
-                Some(TermEvent::ReplayComplete) => {
-                    control_frame(&TerminalServerMessage::ReplayComplete)
-                }
-                Some(TermEvent::Detached(reason)) => {
-                    let notice = detached_notice(&reason);
-                    // Bound this notice because a peer that cannot accept a
-                    // hundred-byte notice within the grace period is one the
-                    // reason would never have reached anyway.
-                    let _ =
-                        tokio::time::timeout(WS_TEARDOWN_GRACE, ws_tx.send(control_frame(&notice)))
-                            .await;
-                    break;
+            let message = if let Some(agent_instance) = identity.take() {
+                control_frame(&TerminalServerMessage::AgentInstance { agent_instance })
+            } else {
+                let next = tokio::select! {
+                    event = events.recv() => match event {
+                        Some(event) => Some(event),
+                        None => break,
+                    },
+                    // `None` stands for the pong: the signal carries no
+                    // payload, because the only thing a ping conveys is that it
+                    // arrived.
+                    _ = pong_outbound.notified() => None,
+                };
+                match next {
+                    None => control_frame(&TerminalServerMessage::Pong),
+                    Some(TermEvent::Data(bytes)) => ws::Message::Binary(bytes.into()),
+                    // The catch-up boundary (PLAN_M5.md item 4). Built as an
+                    // ordinary outbound `Message` rather than sent inline like
+                    // `Detached` below, deliberately: it must go through the
+                    // SAME `select!` — racing the client's detach signal —
+                    // as a `Data` message would, so a viewer that vanished
+                    // between the marker and this send abandons it exactly
+                    // like abandoned data, instead of the marker getting a
+                    // priority path data never had.
+                    Some(TermEvent::ReplayComplete) => {
+                        control_frame(&TerminalServerMessage::ReplayComplete)
+                    }
+                    Some(TermEvent::Detached(reason)) => {
+                        let notice = detached_notice(&reason);
+                        // Bound this notice because a peer that cannot accept a
+                        // hundred-byte notice within the grace period is one the
+                        // reason would never have reached anyway.
+                        let _ = tokio::time::timeout(
+                            WS_TEARDOWN_GRACE,
+                            ws_tx.send(control_frame(&notice)),
+                        )
+                        .await;
+                        break;
+                    }
                 }
             };
             tokio::select! {
@@ -916,6 +928,7 @@ mod tests {
             };
             assert_eq!(session_id, "sess-1");
             peer.send(&ControlMsg::Attached {
+                agent_instance: None,
                 req_id,
                 channel,
                 stream: farhelm_proto::StreamKind::Grid,
@@ -1056,6 +1069,7 @@ mod tests {
             };
             writer
                 .write_control(&ControlMsg::Attached {
+                    agent_instance: None,
                     req_id,
                     channel,
                     stream: farhelm_proto::StreamKind::Grid,
@@ -1518,6 +1532,7 @@ mod tests {
         assert_eq!(stream, expected);
         writer
             .write_control(&ControlMsg::Attached {
+                agent_instance: None,
                 req_id,
                 channel,
                 stream,
@@ -1527,18 +1542,8 @@ mod tests {
         (reader, writer, channel)
     }
 
-    /// Data that reached the helm ahead of the supervisor's answer is the
-    /// socket's first frame, unchanged.
-    ///
-    /// Why: the supervisor enqueues `Attached` before it starts the
-    /// catch-up, but the catch-up's first frames can already be in the
-    /// helm's queue when the caller awaiting the attach resumes, so the
-    /// channel is registered before the request goes out. This peer sends
-    /// its data even before the reply, a robustness case beyond what a
-    /// supervisor does, which a helm that registered the channel only on
-    /// the reply would drop. Spec: the supervisor sends a data frame and
-    /// then `Attached`; the client's first frame is that data frame, as a
-    /// binary frame, unchanged.
+    /// The supervisor can fill the queue before the caller sees the attach reply. A replacement's
+    /// identity must still precede the very first byte of replay, which must arrive unedited.
     #[farhelm_testtrace::test]
     async fn data_that_beat_the_attach_reply_reaches_the_browser_first() {
         let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
@@ -1564,6 +1569,7 @@ mod tests {
                 .unwrap();
             writer
                 .write_control(&ControlMsg::Attached {
+                    agent_instance: Some("second".into()),
                     req_id,
                     channel,
                     stream: farhelm_proto::StreamKind::Grid,
@@ -1580,6 +1586,17 @@ mod tests {
         );
         let _peer_halves = peer.unwrap();
 
+        let (opcode, identity) = tokio::time::timeout(Duration::from_secs(5), ws.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(opcode, 1);
+        assert_eq!(
+            serde_json::from_slice::<TerminalServerMessage>(&identity).unwrap(),
+            TerminalServerMessage::AgentInstance {
+                agent_instance: "second".into()
+            }
+        );
         let (opcode, payload) = tokio::time::timeout(Duration::from_secs(5), ws.recv())
             .await
             .expect("the early data frame never arrived")
@@ -1666,6 +1683,7 @@ mod tests {
                 .unwrap();
             writer
                 .write_control(&ControlMsg::Attached {
+                    agent_instance: None,
                     req_id,
                     channel,
                     stream: farhelm_proto::StreamKind::Grid,
@@ -2310,6 +2328,7 @@ mod tests {
                 assert_eq!(stream, expected_stream, "for query {query:?}");
                 writer
                     .write_control(&ControlMsg::Attached {
+                        agent_instance: None,
                         req_id,
                         channel,
                         stream,
@@ -2376,6 +2395,7 @@ mod tests {
             assert_eq!(stream, StreamKind::DirectAgent);
             writer
                 .write_control(&ControlMsg::Attached {
+                    agent_instance: None,
                     req_id,
                     channel,
                     stream,
@@ -2471,6 +2491,7 @@ mod tests {
             assert_eq!(lease, "client-abc");
             writer
                 .write_control(&ControlMsg::Attached {
+                    agent_instance: None,
                     req_id,
                     channel,
                     stream: farhelm_proto::StreamKind::Grid,

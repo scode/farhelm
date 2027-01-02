@@ -33,7 +33,7 @@
 //!   or keyboard press on its row, or a pick in the quick switcher) in an active window, and that session reads as
 //!   waiting ([`SessionRow::effectively_waiting`]; by the switcher's own row when the sidebar does not hold the
 //!   session), the helm is told the user attended to it
-//!   (`POST /api/sessions/{id}/attention`, `switch`), which clears a blocked mark its agent left (R-KAMR0).
+//!   (`POST /api/sessions/{id}/attention`, `switch`), which clears only the blocked mark of that row's agent (R-KAMR0).
 //!   An automatic choice never says so: the session opening under the user is not evidence they looked at it. Nor does
 //!   a launch or a Replace opening its new session, which no agent can have marked yet. Choosing a session that does
 //!   not read as waiting sends nothing, so ordinary switching costs no traffic (R-B7W3Y); a waiting session's switch
@@ -468,48 +468,42 @@ pub(crate) fn choose(key: &str, cx: &mut App) {
 /// every host, while the store holds only what the sidebar's query returned and the open session, so a session the
 /// sidebar filters out or a cap cuts has no row there. The store's row wins when there is one, being the newer.
 pub(crate) fn switch_to(key: &str, seen_as: Option<&SessionRow>, window: &Window, cx: &mut App) {
-    let waiting = reads_waiting(key, seen_as, cx);
+    // Take the agent ID and waiting state from the same row before opening the session. A switcher's row
+    // may still name the previous agent, and a missing row is no evidence of a wait by the first agent.
+    let store = session::current_store(cx);
+    let switch = store
+        .as_ref()
+        .and_then(|store| store.read(cx).collections().get::<SessionRow>(key))
+        .or(seen_as)
+        .filter(|row| row.effectively_waiting())
+        .map(|row| SessionAttentionRequest {
+            kind: SessionAttention::Switch,
+            agent_instance: row.info.agent_instance.clone(),
+            age_ms: None,
+        });
     choose(key, cx);
-    if waiting {
-        attend(key, window, cx);
+    if let Some(request) = switch
+        && ticker::is_active(window, cx)
+    {
+        send_attention(key, request, cx);
     }
 }
 
-/// Whether `key` reads as waiting ([`SessionRow::effectively_waiting`]): by the store's row, or else by `seen_as`.
-fn reads_waiting(key: &str, seen_as: Option<&SessionRow>, cx: &App) -> bool {
-    let stored = session::current_store(cx).and_then(|store| {
-        store
-            .read(cx)
-            .collections()
-            .get::<SessionRow>(key)
-            .map(SessionRow::effectively_waiting)
-    });
-    stored.unwrap_or_else(|| seen_as.is_some_and(SessionRow::effectively_waiting))
+/// The pane already checked that the user acted in an active window while this session read as waiting.
+/// A throttled send carries the age of that interaction so it can't withdraw an alert that began later.
+pub(crate) fn send_interaction(key: &str, age: Option<std::time::Duration>, cx: &mut App) {
+    let request = SessionAttentionRequest {
+        kind: SessionAttention::Interaction,
+        agent_instance: None,
+        // An age past `u32` milliseconds is far past the helm's limit, which refuses it either way.
+        age_ms: age.map(|age| u32::try_from(age.as_millis()).unwrap_or(u32::MAX)),
+    };
+    send_attention(key, request, cx);
 }
 
-/// Send the `switch` attention signal for `key`, the session the user just switched to while it read as waiting, if
-/// `window` is active ([`ticker::is_active`], which honors the test bridge's override).
-fn attend(key: &str, window: &Window, cx: &mut App) {
-    if ticker::is_active(window, cx) {
-        send_attention(key, SessionAttention::Switch, None, cx);
-    }
-}
-
-/// Send the attention signal `kind` for `key`, a session that read as waiting when the user switched to it (`switch`)
-/// or acted on it in the session pane (`interaction`, from `session_pane`). The caller has already checked that this
-/// happened in an active window and that the session reads as waiting; the pane's throttled signal is sent after the
-/// event, when the window may no longer be active. Sent unordered, since nothing else the window sends depends on it,
-/// and best effort like the seen mark: a lost one leaves the mark (or the alert) until the next signal or keystroke
-/// withdraws it, so a failure is logged, never shown.
-///
-/// `age` is how long ago the user acted, for a signal sent later than that (the pane's trailing interaction signal), so
-/// the helm dates the attention by the act, not the send; `None` means now.
-pub(crate) fn send_attention(
-    key: &str,
-    kind: SessionAttention,
-    age: Option<std::time::Duration>,
-    cx: &mut App,
-) {
+/// Attention is best effort and unordered. Nothing else the window sends depends on it. A lost signal leaves
+/// the mark or alert until the next signal or keystroke withdraws it, so a failure is logged, never shown.
+fn send_attention(key: &str, request: SessionAttentionRequest, cx: &mut App) {
     let path = match ApiPath::api(&["sessions", key, "attention"]) {
         Ok(path) => path,
         Err(error) => {
@@ -517,15 +511,10 @@ pub(crate) fn send_attention(
             return;
         }
     };
-    let request = SessionAttentionRequest {
-        kind,
-        // Saturating: an age past `u32` milliseconds is far past the helm's limit, which refuses it either way.
-        age_ms: age.map(|age| u32::try_from(age.as_millis()).unwrap_or(u32::MAX)),
-    };
     operations::send_unordered(
         Method::Post,
         path,
-        // A unit enum in a struct always encodes, so `json!` cannot fail here.
+        // A unit enum, a string and an integer always encode, so `json!` cannot fail here.
         Some(serde_json::json!(request)),
         "POST /api/sessions/[session]/attention",
         cx,

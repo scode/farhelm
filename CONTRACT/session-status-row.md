@@ -135,8 +135,10 @@ part; each harness's own status reading is in its harness part.
 - R-KAMR0: The blocked mark clears when the user switches to the session (accepted gap in detail) or sends user input to
   its terminal (forwarded clicks and drags only while mouse reporting is on; a directly integrated agent's prompt,
   retraction, answer, stop, conversation clear or manual compaction included), or when the session stops, restarts,
-  ends, is replaced, deleted or unlisted (details in detail).
-- R-F8MVJ: Blocked marks survive helm restarts; a host keeps at most as many marks as its session listing can show.
+  ends, is replaced, deleted or unlisted (details in detail). A mark belongs to the agent that set it. A listing of
+  another agent clears it only if the launch is known to be later. A late report from the old agent sets none (R-GXX3A).
+- R-F8MVJ: Blocked marks survive helm restarts, including which agent set each mark and its launch number. A host keeps
+  at most as many marks as its session listing can show.
 - R-ECBZT: A supervisor-detected waiting status is separate from the blocked mark and clears only when the supervisor
   sees the question go.
 
@@ -709,6 +711,8 @@ The mark clears:
   enabled (forwarding those mouse events to the program); clicks and drags while mouse reporting is off, the app's own
   focus reports, pointer motion with no button held and wheel scrolling do not count;
 - when the session stops, restarts, ends, is replaced or deleted, or no longer appears in its host's complete listing.
+- when a listing shows another agent from a later launch. A listing of an earlier agent, even one that ended, doesn't
+  clear the new agent's mark. Neither does a change of agent on a row whose launch number the helm only guessed.
 
 For a directly integrated agent, sending a prompt, retracting a queued prompt, answering a permission question,
 answering, declining or cancelling a form question, stopping what the surface shows (a turn, a manual compaction, a
@@ -736,7 +740,8 @@ review
 
 ### R-F8MVJ: Blocked marks persist, bounded per host
 
-The bound is the listing cap.
+The bound is the listing cap. A mark saved without an agent or launch number belongs to the session's first agent and
+predates any numbered launch.
 
 enforced_by:
 test:crates/farhelm-helm/src/store/session_blocked.rs::a_mark_is_set_once_read_back_cleared_once_and_survives_reopening,

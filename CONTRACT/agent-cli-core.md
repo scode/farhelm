@@ -45,8 +45,9 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 - R-RG3RX: Spawn generates a title when none is given.
 - R-ZEPEX: An optional idempotency key makes spawn retries safe: re-running with the same key returns the existing child
   instead of creating another (exceptions in detail).
-- R-76B1T: Idempotency keys are scoped to the asking session on its host and live as long as the child; another
-  session's key never replays it, and a replay never returns the asking session.
+- R-76B1T: Idempotency keys are scoped to the asking agent in its session on its host and live as long as the child.
+  Neither another session nor another agent in the same session can replay the key. A replay never returns the asking
+  session.
 - R-9W2C0: `farhelm agent create` and `clone` keys have the same caller scoping and created-session lifetime, also when
   they target another host.
 - R-EVMXY: Refusals recorded before any session exists are replayed for 24 hours, for spawn, `farhelm agent create` and
@@ -95,11 +96,12 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
   session's full IDs first, then the sandbox or container that was kept, if any. It says whether the old session remains
   or its removal is unconfirmed, and not to run replace again. The notices bell tells the user too, without IDs. A lost
   reply means the outcome is unknown.
-- R-1K60C: The Stop heading names the session's main program and all terminal tabs that Stop closes. Approval covers
-  even a new run while waiting and requires the same target connection. Show live status and open tab count, flag stale
-  or unavailable information and briefly pause answers on changes. Directly above the answers, pin the live tab count or
-  its unavailability and say whether Stop will close all open tabs or refuse if any are open. In a window too short to
-  pin it, scroll it into view once on each tab status change (R-ZGZWJ, R-AVDHZ). If the card shows zero when answered,
+- R-1K60C: The Stop heading names the session's main program and all terminal tabs that Stop closes. Approval covers a
+  new run of the same agent while waiting. Only a card that couldn't describe its target in time covers another agent
+  (R-5PPQY). The target connection must still match. Show live status and open tab count, flag stale or unavailable
+  information and briefly pause answers on changes. Directly above the answers, pin the live tab count or its
+  unavailability and say whether Stop will close all open tabs or refuse if any are open. In a window too short to pin
+  it, scroll it into view once on each tab status change (R-ZGZWJ, R-AVDHZ). If the card shows zero when answered,
   refuse Stop if any tab is open at the check. Explain beside each Always allow offer on a Stop card that the zero-tab
   check covers only this request. A saved permission survives a refused Stop and a later Stop can close tabs without
   asking.
@@ -143,7 +145,8 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 - R-7CNC8: The helm collapses whitespace in a notify reason, removes control and invisible formatting characters
   (variation selectors stay), and refuses an empty reason or one over 500 characters.
 - R-GXX3A: A valid notify marks the session blocked and sends the blocked ntfy alert when that is on, then prints one
-  confirmation line and exits zero.
+  confirmation line and exits zero. If another agent has a later launch, refuse the old agent's notify with a nonzero
+  exit and change nothing (R-KAMR0). An older or guessed launch number doesn't establish that change.
 - R-MJVWY: Agent notify works the same on every kind of host; the session needs neither ntfy settings nor network access
   of its own.
 
@@ -160,7 +163,8 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 - R-FK4GN: In `farhelm agent sessions --json`, a session started from an agent or shell choice has a `launch` object
   with its recorded agent type, custom agent ID, model, effort and permissions, and whether a wrapper is set. Clone, and
   Replace without launch flags, copy this stored launch. It doesn't follow changes made inside the session. A missing
-  object or `permissions` doesn't mean defaults (cases in detail).
+  object or `permissions` doesn't mean defaults (cases in detail). Each session also lists its agent's ID, absent for
+  the session's first agent.
 - R-G98D3: The discovery listings have `--json` forms with a versioned envelope, exact names, the caller's host identity
   and completeness fields.
 - R-2634H: The templates listing shows a wrapper prefix's words; prefixes are visible in argv and process listings, so
@@ -356,8 +360,8 @@ review
 
 ### R-76B1T: Key scope and lifetime
 
-The helm namespaces every agent key by the asking session and its host, so a key only ever replays for the session that
-used it. The same key from another session is an unrelated request, never a replay of someone else's child.
+A Restart keeps the asking agent's keys. A different agent in the same session can use the same key for a child of its
+own. A session's first agent has no agent ID and its keys stay exactly as they were, so a retry can cross the update.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::agent_intent_keys_are_scoped_to_the_registry_host_and_session,
@@ -555,9 +559,11 @@ test:crates/farhelm/tests/agent_cli.rs::lost_replace_reply_calls_for_a_second_se
 
 The verb is `farhelm agent stop --session <id>`.
 
-Approval covers the session, including a new main program started while the card waits. Stop ends its main program
-(R-C5WEG) and closes all its terminal tabs. Show the current status and open terminal tab count, identify stale or
-unavailable information, update both while the card waits and briefly pause answers when either changes.
+Approval covers the session's agent, including a new run of it started while the card waits. If another agent took its
+place, Stop is refused. A card that couldn't describe its target in time (R-CPAAY) has no agent to compare, so its Stop
+goes ahead subject to the connection and tab checks below. Stop ends the session's main program (R-C5WEG) and closes all
+its terminal tabs. Show the current status and open terminal tab count, identify stale or unavailable information,
+update both while the card waits and briefly pause answers when either changes.
 
 Pin a compact live summary directly above the answer bar so a change in what Stop will close stays visible while the
 user scrolls the card. Show the current or last known count, or say the count is unavailable. A zero count means Stop
@@ -698,6 +704,9 @@ test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_boun
 
 The blocked mark is the session-status-row part's; the alert is the notifications-alerts part's.
 
+On refusal the command prints the reason on stderr. A new agent can report before the host lists it. The helm can't
+reject that report just because the listing still names the old agent.
+
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::notify_marks_the_asking_session_blocked_and_writes_no_notice,
 test:crates/farhelm-helm/src/ntfy_tests.rs::blocked_alerts_follow_their_switch_and_carry_the_reason
@@ -738,6 +747,9 @@ test:crates/farhelm/tests/agent_cli.rs::templates_json_and_table_list_what_each_
 test:crates/farhelm-helm/src/agent_requests.rs::agent_template_shortcut_only_edit_and_listing
 
 ### R-FK4GN: Launch settings in the sessions listing
+
+`agent_instance` identifies the agent in the session, even when the launch settings are missing. A changed ID means
+another agent took its place. It doesn't say who replaced it or whether the new agent started. Restart keeps the ID.
 
 The listing uses the launch flags' spelling. A registered custom agent reads `agent: custom` with its ID in
 `custom_agent`, because the ID can equal a built-in type's word (R-8TTK1). Retired types can appear and are still

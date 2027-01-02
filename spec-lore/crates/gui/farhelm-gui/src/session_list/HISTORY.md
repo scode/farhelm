@@ -19,6 +19,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2027-01-02 (R-5939G, R-M29V6, R-WCVME, R-P529B) The session key alone no longer identifies the agent the user saw.
+  This applies even to a Delete override and a marked session waiting its turn behind another host request.
+
 - 2026-12-30 (R-08Z5Q, R-M29V6, R-WCVME): The landing monitor accepted the product council’s recommendation to wait for
   a fresh check rather than copy disputed settings. A late Rename could otherwise offer YOLO again after a switch to
   Guarded. A Guarded retry of plain Replace also copies launch settings. Source: the decision in

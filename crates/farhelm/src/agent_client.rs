@@ -582,6 +582,9 @@ pub(crate) async fn relay_request(
         ControlMsg::AgentRequest {
             req_id: REQUEST_ID,
             session_id: session_id.clone(),
+            // The credential names the session. Leave the run for the supervisor to identify (R-N9EVV).
+            agent_instance: None,
+            generation: 0,
             request,
         },
         remedy,

@@ -131,7 +131,7 @@ fn local_ipv4(ip: Ipv4Addr) -> bool {
 /// to the tunnel manager; it must never fall through to the ordinary raw sink.
 pub(crate) async fn open_url(
     state: &Arc<AppState>,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     session: &str,
     url: String,
 ) -> anyhow::Result<AgentReply> {
@@ -173,7 +173,7 @@ pub(crate) async fn open_url(
 /// user request may route any selected session, while an agent request has an origin.
 pub(crate) async fn tunnel_origin_matches(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     session: &crate::store::SessionKey,
 ) -> anyhow::Result<bool> {
     let (claim, client) = crate::sessions::route_active_session(state, session).await?;

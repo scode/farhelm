@@ -47,9 +47,9 @@ What history survives, how unusable hosts appear and which orphans startup can e
 
 **Hosts that cannot be used**
 
-- R-6EKEX: Unusable isn't gone. Persist nothing. Unknown for unsettled sessions, unadopted later launches and conflicts
-  (detail). No terminal for chat alone. Refuse except R-BQ832, R-NNGTQ or unconditional stop consent for in-place
-  Replace (undo stays unknown). No-tabs Delete rechecks the main startup placeholder's socket.
+- R-6EKEX: Unusable isn't gone. Persist nothing. Unknown for unsettled sessions, unadopted later launches and conflicts.
+  No terminal for chat alone. Refuse except R-BQ832, R-NNGTQ or in-place Replace with R-FWBYQ's separate consent (undo
+  stays unknown). No-tabs Delete rechecks the main startup placeholder's socket.
 - R-06A3M: Reload adopts usable live hosts tagged for the recorded session and tab. An unreadable record, wrong tag or
   unusable host that may run leaves a listed placeholder. Close refuses if it cannot verify the host from the record or
   confirm cleanup, with advice by cause (R-KW9AD, R-7KBNE, R-W9PAV; empty sockets and limits on Delete and Restart in
@@ -105,7 +105,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_
 
 Leave silent, busy or incompatible hosts alone. Likewise for wrong or unreadable tags, unpinnable children, failed scans
 or unreadable records. Ignore later sentinels. Exceptions for Delete (R-NNGTQ, R-DMQQK) and in-place Replace with
-consent to stop the agent whatever its state (R-FWBYQ).
+consent to end an agent Farhelm can't judge (R-FWBYQ).
 
 Both reloads (R-T4JF9) show authoritative unknown (R-PR742) for later launches still starting, unreadable, unadoptable
 or failing a row move, even another agent's exited host. At the row's generation include R-PJ6RK's wrong terminal agent

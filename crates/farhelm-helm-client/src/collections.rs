@@ -469,6 +469,7 @@ mod tests {
             host_name: "local".into(),
             session: farhelm_proto::approvals::ApprovalSession {
                 id: "s1".into(),
+                agent_instance: None,
                 title: None,
                 host_name: None,
                 launch_kind: None,

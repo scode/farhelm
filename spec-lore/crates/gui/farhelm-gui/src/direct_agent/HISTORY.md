@@ -30,6 +30,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2027-01-02 (R-5NGMH, R-F8PMQ, R-W4Y0S, R-A70GF) Another chat in the same session keeps the user's unsent work. The new
+  agent has its own checkpoint, so the old transcript and form answers go and even an unsaved echo counts as delivered.
+  Identical first messages on successive launches still need separate delivery evidence.
+
 - 2026-12-29 (R-Q76YA, R-9AFFA, R-7Q1B1) A selection press pauses following without switching it off. Choosing rows in
   `reach` around the end during that pause could replace the selected text with blank space after a screenful of output.
   Use the reader's row for both scrolling and drawing. Marking the new lines seen would lose them from the count if the

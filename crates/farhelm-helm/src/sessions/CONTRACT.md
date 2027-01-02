@@ -87,12 +87,13 @@ The merged list and the viewer marks are the session list module's.
 **Recording results**
 
 - R-86HKJ: Every mutation whose result changes what the helm has recorded records it before answering: create seeds,
-  Restart and Rename store the newest known launch. Rename updates the title, keeps status loss (R-PR742) and same-run
-  warnings, and requests an immediate check with retries (R-611TM). Withhold disputed launch defaults (R-YXP5M). Stop
-  turns a recorded live status into Exited and removes the closed tabs, opening or closing a tab stores the changed tab
-  list, a live permission change adds only the warnings its reply proves, delete forgets the row. On overlap keep
-  same-run warnings, withhold conflicting positive evidence and request a fresh listing (ordering and deferred fields in
-  detail).
+  Restart and Rename store the newest known launch. From an older launch of a different agent keep only the session's
+  recency maxima and a Rename's title. Rename updates the title, keeps the same agent's status loss (R-PR742) and
+  same-run warnings, and requests an immediate check with retries (R-611TM). Withhold disputed launch defaults
+  (R-YXP5M). Stop turns a recorded live status into Exited and removes the closed tabs only for the agent its reply
+  identifies. Opening or closing a tab stores the changed tab list, a live permission change adds only the warnings its
+  reply proves, delete forgets the row. On overlap keep same-run warnings, withhold conflicting positive evidence and
+  request a fresh listing (ordering and deferred fields in detail).
 - R-TD4PH: Recording a mutation's result is best effort and can never fail the mutation.
 - R-NH71F: Another entry's equal session suffix cannot refuse or redirect a create; output is qualified with the
   operation's own claim.
@@ -173,7 +174,8 @@ The merged list and the viewer marks are the session list module's.
 
 - R-4DZA6: The helm relays one grid or direct-agent message per data frame unchanged and in order, reading of an input
   message only its kind and mouse fields (R-QFDQ8), admitting outbound frames to 1 MiB, 4,096 frames and 16 MiB per
-  attachment; client messages over 64 KiB end the attachment.
+  attachment; client messages over 64 KiB end the attachment. When the attach reply names an agent instance, the helm
+  sends that ID before any replay.
 - R-9Z1BY: The helm, not the client, pauses the supervisor: `PauseOutput` at 2 MiB or 512 queued messages,
   `ResumeOutput` at 1.5 MiB and 384; client pause and resume are ignored.
 - R-G31KT: A paused grid or direct-agent stream is sent nothing, history included, until resumed, then what it owes;
@@ -353,16 +355,19 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_stale_sessions_detail_is_serve
 
 ### R-86HKJ: Mutations record before answering
 
-This covers every mutation whose result changes what the helm has recorded. Stop and opening or closing a tab get no
-`SessionInfo` back, so the helm edits its recorded row with only what the reply proves. The rest waits for the next
-listing, among it the exit code, the stop annotation (R-ZKTPS), the tabs when Stop's reply carries a cleanup notice, and
-any status that was not live. An Error keeps its `agent_ended` (R-CF6Z6) and an Unknown stays (R-PR742), because an
-ended status weakens Delete's question. Until then a stopped session reads as an exit with an unknown code. A permission
-change's reply can be older than a listing, so it never makes the recorded evidence safer. The next listing can. A
-listing or another mutation can also overtake a create, Rename or Restart. Record the mutation without losing warnings
-for the same run, including terminal screen observations. Use the launch number even before the first mode reading.
-Discard an older launch's settings and permission evidence. Keep a Rename's title, any authoritative loss with its own
-flags (R-PR742) and both recency maxima (R-TA3J8) regardless of launch order. A permission reply may advance direct
+Stop updates only a row for the agent in the reply (R-NBMWX). Clear only that agent's blocked mark, independently of the
+cached row. A replacement can report before the listing catches up.
+
+Stop and opening or closing a tab get no `SessionInfo` back, so the helm edits its recorded row with only what the reply
+proves. The rest waits for the next listing, among it the exit code, the stop annotation (R-ZKTPS), the tabs when Stop's
+reply carries a cleanup notice, and any status that was not live. An Error keeps its `agent_ended` (R-CF6Z6) and an
+Unknown stays (R-PR742), because an ended status weakens Delete's question. Until then a stopped session reads as an
+exit with an unknown code. A permission change's reply can be older than a listing, so it never makes the recorded
+evidence safer. The next listing can. A listing or another mutation can also overtake a create, Rename or Restart.
+Record the mutation without losing warnings for the same run, including terminal screen observations. Use the launch
+number even before the first mode reading. Discard an older launch's settings and permission evidence. Keep a Rename's
+title and both recency maxima (R-TA3J8) regardless of launch order. Those belong to the session. Keep authoritative loss
+with its own flags (R-PR742) regardless of launch order only for the same agent. A permission reply may advance direct
 evidence before the corresponding command arrives. Its generation orders warnings independently of launch settings. A
 terminal observation never establishes direct permission evidence. Missing or conflicting evidence cannot establish
 Guarded.
@@ -381,6 +386,7 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_session_created_on_an_identity
 test:crates/farhelm-helm/src/sessions_tests.rs::stop_and_tab_changes_are_listed_before_their_replies,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_open_after_disconnect_lists_the_tab_and_advances_its_number,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_stop_records_only_what_its_reply_proves,
+test:crates/farhelm-helm/src/sessions_tests.rs::stop_reply_leaves_the_replacement_running_and_blocked,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_late_permission_reply_survives_an_older_refresh,
 test:crates/farhelm-helm/src/manager.rs::a_late_rename_keeps_newer_permission_warnings,
 test:crates/farhelm-helm/src/session_cache.rs::rename_keeps_launch_warnings_separate_from_observations,
@@ -676,6 +682,10 @@ test:crates/farhelm-helm/src/sessions_tests.rs::folder_checks_do_not_list_or_ref
 
 ### R-4DZA6: Terminal relay bounds
 
+On either stream, if the supervisor's attach reply (R-NBMWX) gives an agent instance ID, the helm sends it in one
+`agent_instance` text control on `/term` before forwarding even the data that beat the reply to the helm. The first
+agent and shell tabs have no such control. The session list can lag the stream, so it cannot supply this ID.
+
 An attachment carries one message per data frame in each direction. One row of the widest grid with its links can run to
 hundreds of KiB, hence the 1 MiB frame bound. The helm forwards each client message as one data frame, in the order the
 client sent them, and ends the attachment on a message over the 64 KiB input bound rather than forward it.
@@ -692,6 +702,7 @@ the `/term` WebSocket, part `direct-agents`), over the same WebSocket with the s
 each direct-agent input message the relay reads only its `t` tag, never the prompt, answer or setting it carries.
 
 enforced_by: test:crates/farhelm-helm/src/terminal.rs::a_grid_stream_is_relayed_unread_in_both_directions,
+test:crates/farhelm-helm/src/terminal.rs::data_that_beat_the_attach_reply_reaches_the_browser_first,
 test:crates/farhelm-helm/src/attention.rs::every_direct_agent_input_variant_has_a_known_tag,
 test:crates/farhelm-helm/src/terminal.rs::term_ws_selector_and_lease_reach_the_attach_frame,
 test:crates/farhelm-helm/src/terminal.rs::a_direct_agent_attachments_prompt_clears_the_blocked_mark,

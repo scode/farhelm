@@ -212,7 +212,7 @@ async fn retired_session_refuses_prompts_uploads_and_downloads() {
     assert_eq!(std::fs::read(&path).unwrap(), b"outside host file");
     let errors = [
         h.client
-            .prompt_session(&session.id, "hello")
+            .prompt_session(&session.id, "hello", session.agent_instance.clone())
             .await
             .unwrap_err(),
         h.client

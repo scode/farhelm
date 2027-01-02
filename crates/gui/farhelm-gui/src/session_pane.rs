@@ -177,8 +177,8 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use farhelm_helm_client::Collections;
+use farhelm_proto::StreamKind;
 use farhelm_proto::ui_channel::{Collection, SessionRow};
-use farhelm_proto::{SessionAttention, StreamKind};
 use gpui::{
     AnyElement, App, AppContext as _, BorrowAppContext as _, Context, DispatchPhase, Div, Entity,
     FocusHandle, Global, HitboxBehavior, InteractiveElement as _, IntoElement, KeyDownEvent,
@@ -210,16 +210,26 @@ use crate::{session_list, theme, ticker};
 #[derive(Default)]
 struct ReadingPlaces(PerSession<HashMap<PlaceKey, SavedPlace>>);
 
-type PlaceKey = (String, Option<String>);
+// Two agents under one key can have the same run number. Shell tabs ignore both.
+type PlaceKey = (String, Option<String>, Option<String>);
 
 impl Global for ReadingPlaces {}
 
 /// Save the last view of this terminal, clearing any earlier place if the
 /// user returned to live output. The cap makes no recency guarantee.
-pub(crate) fn remember_place(target: &TerminalTarget, place: Option<SavedPlace>, cx: &mut App) {
+pub(crate) fn remember_place(
+    target: &TerminalTarget,
+    agent: Option<&str>,
+    place: Option<SavedPlace>,
+    cx: &mut App,
+) {
     cx.update_default_global::<ReadingPlaces, _>(|places, cx| {
         let places = places.0.current(cx);
-        let key = (target.session.clone(), target.tab.clone());
+        let key = (
+            target.session.clone(),
+            target.tab.clone(),
+            agent.map(str::to_owned),
+        );
         places.remove(&key);
         if let Some(place) = place {
             if places.len() >= 256
@@ -234,12 +244,20 @@ pub(crate) fn remember_place(target: &TerminalTarget, place: Option<SavedPlace>,
 
 /// The last frame can keep a departed viewer alive through a replay.
 /// Leave the saved place available for the viewer that replaces it.
-pub(crate) fn saved_place(target: &TerminalTarget, cx: &mut App) -> Option<SavedPlace> {
+pub(crate) fn saved_place(
+    target: &TerminalTarget,
+    agent: Option<&str>,
+    cx: &mut App,
+) -> Option<SavedPlace> {
     cx.update_default_global::<ReadingPlaces, _>(|places, cx| {
         places
             .0
             .current(cx)
-            .get(&(target.session.clone(), target.tab.clone()))
+            .get(&(
+                target.session.clone(),
+                target.tab.clone(),
+                agent.map(str::to_owned),
+            ))
             .copied()
     })
 }
@@ -350,7 +368,7 @@ pub struct SessionPane {
     /// out at the top of each frame like `spinner`.
     clock: Option<ticker::Clock>,
     /// Tells the pane when the open session's recovery card changes or its host comes into or out of reach,
-    /// when the fleet becomes empty or stops being so, and when a parked set's session is over ([`card::Follow`]).
+    /// when the fleet becomes empty or stops being so, and when a parked set's agent or session changes ([`card::Follow`]).
     _card: Entity<card::Follow>,
     /// Start a session stays home while busy over a proven empty fleet (R-R9CNH).
     ///
@@ -504,6 +522,24 @@ enum Parked {
 }
 
 impl Parked {
+    /// Kept views also own a stream when hidden. A row can replace its agent without changing
+    /// either the session key or the stream kind.
+    fn view(&self, cx: &App) -> Option<Entity<crate::direct_agent::DirectAgentView>> {
+        match self {
+            Self::Recent(direct) => Some(direct.view().clone()),
+            Self::Protected { set, .. } => set.read(cx).main().direct_agent().cloned(),
+        }
+    }
+
+    /// A hidden row may be missing for the duration of a filter. Keep its attachment until
+    /// the store actually names another agent or proves the session gone.
+    fn replaced(&self, key: &str, cx: &App) -> bool {
+        session::listed_agent(key, cx).is_some_and(|listed| {
+            self.view(cx)
+                .is_some_and(|view| view.read(cx).agent_instance() != listed.as_deref())
+        })
+    }
+
     /// Protected sets return with their tabs intact. Otherwise restore the remembered tab as on a fresh open,
     /// supplying the existing direct attachment before the set opens anything.
     fn bring_back(
@@ -694,7 +730,7 @@ impl SessionPane {
         // and on the store only for the open session's recovery card and reason, whether shell tabs are listed beside
         // it, whether its row's host is reached (a stale row shows the unavailable card), whether the session is
         // retired (the retired card, and never a terminal) and whether the fleet is empty (Start a session as home),
-        // and for removal of sessions with parked views or input warnings. The card's follower reports those changes.
+        // and for removals and agent changes affecting hidden views. The card's follower reports those changes.
         // Using `session::observe_current` here would add a sync on every pushed change, and its callback gets no
         // window, which every focus move of `sync` needs.
         if let Some(connection) = session::connection(cx) {
@@ -979,25 +1015,46 @@ impl SessionPane {
             }
             return;
         }
+        let owner = Self::protect(&key, set, &view, cx);
+        parking.owners.insert(key, owner);
+    }
+
+    /// A replacement keeps the protected set and shell viewers but changes which conversation
+    /// can settle the outstanding work. A late notification from the previous view cannot release it.
+    fn protect(
+        key: &str,
+        set: Entity<TerminalSet>,
+        view: &Entity<crate::direct_agent::DirectAgentView>,
+        cx: &mut Context<Self>,
+    ) -> Parked {
         let watched = set.entity_id();
-        let watched_key = key.clone();
-        // Once parked, even a note on a closed run has to survive until the user can see it (R-CZFGC).
-        let settled = cx.observe(&view, move |pane, view, cx| {
+        let watched_key = key.to_owned();
+        let settled = cx.observe(view, move |pane, view, cx| {
+            if pane
+                .parked
+                .read(cx)
+                .and_then(|parking| parking.owners.get(&watched_key))
+                .and_then(|owner| owner.view(cx))
+                .as_ref()
+                != Some(&view)
+            {
+                return;
+            }
             let view = view.read(cx);
             if view.holds_submitted_work() || view.names_unsent_work() {
                 return;
             }
             pane.parked.current(cx).settled(&watched_key, watched, cx);
         });
-        parking.owners.insert(
-            key,
-            Parked::Protected {
-                set,
-                _settled: settled,
-            },
-        );
+        Parked::Protected {
+            set,
+            _settled: settled,
+        }
     }
 
+    /// A change from one chat to another keeps the visit, and any protected shell viewers.
+    /// A change away from chat ends both reasons to keep the attachment.
+    ///
     /// Forget the visit and attachment together ([`parking_over`]). Prompts a set still held for the run that
     /// ended go with it, as they do when the open session goes into its card. Uploads have their own
     /// lifetime (R-DYVZK). A listed shell tab's upload can outlive both the set and its main surface.
@@ -1011,8 +1068,30 @@ impl SessionPane {
         input_warning::prune(cx);
         let parked = self.parked.current(cx);
         parked.owners.retain(|key, owner| {
+            let changed = owner.replaced(key, cx);
             if !parking_over(key, cx) {
+                if changed {
+                    match owner {
+                        Parked::Recent(direct) => {
+                            if let Some(session) = session::connection(cx)
+                                .and_then(|connection| connection.read(cx).session().cloned())
+                            {
+                                direct.replace(key, &session, cx);
+                            }
+                        }
+                        Parked::Protected { set, .. } => {
+                            set.update(cx, |set, cx| set.follow_agent(cx));
+                            let view = set.read(cx).main().direct_agent().cloned();
+                            if let Some(view) = view {
+                                *owner = Self::protect(key, set.clone(), &view, cx);
+                            }
+                        }
+                    }
+                }
                 return true;
+            }
+            if changed && let Some(view) = owner.view(cx) {
+                view.update(cx, |view, cx| view.retire_replaced(cx));
             }
             // Recovery can retire the direct surface while leaving the shells usable.
             if let Parked::Protected { set, .. } = owner {
@@ -1030,9 +1109,13 @@ impl SessionPane {
             || parked.is_some_and(|parked| {
                 parked
                     .owners
-                    .keys()
-                    .chain(&parked.recent)
-                    .any(|key| parking_over(key, cx))
+                    .iter()
+                    .any(|(key, owner)| owner.replaced(key, cx))
+                    || parked
+                        .owners
+                        .keys()
+                        .chain(&parked.recent)
+                        .any(|key| parking_over(key, cx))
             })
     }
 
@@ -1270,7 +1353,7 @@ impl SessionPane {
             self.trailing.remove(&key);
             self.interactions.held_back.remove(&key);
             let age = Some(now.saturating_duration_since(acted)).filter(|age| !age.is_zero());
-            session_list::selection::send_attention(&key, SessionAttention::Interaction, age, cx);
+            session_list::selection::send_interaction(&key, age, cx);
             return;
         };
         self.interactions.held_back.insert(key.clone(), acted);
@@ -1596,14 +1679,58 @@ impl Render for SessionPane {
 /// reachable, keep Copy above all three. Offline, the unavailable card owns the same action.
 /// The status tells us when to offer help, never whether the agent read its arguments. Even Error can
 /// describe a process that ran. Only a host prompt record can settle the message itself.
+/// Earlier agents have no current status, so leave their outstanding copies available.
 fn first_message(key: &str, row: &SessionRow, cx: &App) -> Option<AnyElement> {
     let slot = crate::drafts::last_queue(key, cx)?;
     let queue = slot.borrow();
-    let (text, not_sent) = queue.initial()?;
-    if !crate::drafts::offers_first_message(row) {
-        return None;
+    let current = queue
+        .initial()
+        .filter(|_| crate::drafts::offers_first_message(row));
+    let palette = theme::palette(cx);
+    let active = current.map(|(text, not_sent)| launch_copy(text, not_sent, None, palette));
+    if queue.earlier.is_empty() {
+        return active;
     }
-    let (lead, help) = if not_sent {
+    // A succession of replacements can leave several copies. Keep the
+    // editor reachable even when none of them could be accounted for.
+    Some(
+        div()
+            .id("launch-copies")
+            .flex_none()
+            .max_h(px(180.))
+            .overflow_y_scroll()
+            .children(active)
+            .children(queue.earlier.iter().enumerate().map(|(index, copy)| {
+                div().id(("earlier-launch", index)).child(launch_copy(
+                    &copy.text,
+                    copy.not_sent,
+                    Some(index),
+                    palette,
+                ))
+            }))
+            .into_any_element(),
+    )
+}
+
+/// The new agent's status can't establish delivery to a previous one.
+/// Each button copies the text of the launch it describes.
+fn launch_copy(
+    text: &str,
+    not_sent: bool,
+    earlier: Option<usize>,
+    palette: &theme::Palette,
+) -> AnyElement {
+    let (lead, help) = if earlier.is_some() && not_sent {
+        (
+            "Your first message for an earlier agent wasn't delivered. ",
+            "Copy it now if you want to send it again.",
+        )
+    } else if earlier.is_some() {
+        (
+            "Your first message for an earlier agent may have been delivered. ",
+            "Check before sending it again.",
+        )
+    } else if not_sent {
         (
             "Your first message wasn't delivered. ",
             "Copy it now if you want to send it again.",
@@ -1614,19 +1741,20 @@ fn first_message(key: &str, row: &SessionRow, cx: &App) -> Option<AnyElement> {
             "Check before sending it again.",
         )
     };
-    let palette = theme::palette(cx);
-    let copy = copy_first_message("copy-first-message", "Copy first message", text);
-    Some(
-        trust_band::strip("first-message", palette)
-            .child(trust_band::copy(
-                "first-message-status",
-                lead,
-                help,
-                palette,
-            ))
-            .child(trust_band::action_row().child(copy))
-            .into_any_element(),
-    )
+    let id = earlier.map_or_else(
+        || "copy-first-message".to_owned(),
+        |i| format!("copy-earlier-message-{i}"),
+    );
+    let copy = copy_first_message(id, "Copy first message", text);
+    trust_band::strip("first-message", palette)
+        .child(trust_band::copy(
+            "first-message-status",
+            lead,
+            help,
+            palette,
+        ))
+        .child(trust_band::action_row().child(copy))
+        .into_any_element()
 }
 
 /// The returned launcher and the session both copy the original, even when the editor spells out

@@ -526,6 +526,7 @@ async fn a_named_restart_bypasses_a_failed_report_read() {
         .restart_session_named(
             None,
             &waiting.entry.info.id,
+            None,
             false,
             true,
             Some(waiting.entry.info.launch.clone()),

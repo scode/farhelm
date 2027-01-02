@@ -49,6 +49,7 @@ fn link() -> PendingApproval {
         host_id: 2,
         host_name: "build".to_owned(),
         session: ApprovalSession {
+            agent_instance: None,
             id: SESSION.to_owned(),
             title: Some("asker".to_owned()),
             host_name: Some("build".to_owned()),

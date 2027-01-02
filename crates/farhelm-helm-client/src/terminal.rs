@@ -69,6 +69,10 @@
 //! or, when it goes quiet, [`TerminalEvent::ReplayIdle`]. A [`StreamState::Attached`] event precedes each attachment's
 //! first output, and the caller must reset its grid model there: the replay rebuilds it from nothing.
 //!
+//! The list and stream can see a replacement in either order. A socket for a different agent
+//! never gets as far as [`StreamState::Attached`]. This also applies on reconnect, when a view
+//! can still have the previous conversation's input queued.
+//!
 //! Input is stamped with the [`Attachment`] that event named, and a group of inputs travels as one request
 //! ([`TerminalHandle::input`]). The stream writes a group only to the attachment it was stamped for and drops it whole
 //! otherwise. Without the stamp, input the caller sent for an attachment that had just been lost could still be
@@ -173,6 +177,8 @@ impl Default for AttachmentLease {
 /// Which terminal to attach, and at what size.
 #[derive(Debug, Clone)]
 pub struct TerminalAttach {
+    /// Expected on every reconnect. None for the first agent or a shell tab.
+    pub agent_instance: Option<String>,
     /// The session's served id, as the sessions collection keys it.
     pub session: String,
     /// `None` is the agent terminal; `Some` is exactly that tab, as the session's tab list names it.
@@ -186,6 +192,8 @@ pub struct TerminalAttach {
 /// attached with [`TerminalAttach`]) and no size: the transcript is laid out by the viewer, not the agent.
 #[derive(Debug, Clone)]
 pub struct DirectAgentAttach {
+    /// Expected on every reconnect. None for the first agent or a shell tab.
+    pub agent_instance: Option<String>,
     /// The session's served id, as the sessions collection keys it.
     pub session: String,
     /// The session view's lease, shared with its shell tabs' streams (see [`AttachmentLease`]).
@@ -196,6 +204,7 @@ pub struct DirectAgentAttach {
 /// [`DirectAgentAttach`]. `size` is `None` for a stream that has none, and then no resize ever changes it.
 #[derive(Debug, Clone)]
 struct Target {
+    agent_instance: Option<String>,
     session: String,
     tab: Option<String>,
     lease: AttachmentLease,
@@ -205,6 +214,7 @@ struct Target {
 impl From<TerminalAttach> for Target {
     fn from(attach: TerminalAttach) -> Target {
         Target {
+            agent_instance: attach.agent_instance,
             session: attach.session,
             tab: attach.tab,
             lease: attach.lease,
@@ -216,6 +226,7 @@ impl From<TerminalAttach> for Target {
 impl From<DirectAgentAttach> for Target {
     fn from(attach: DirectAgentAttach) -> Target {
         Target {
+            agent_instance: attach.agent_instance,
             session: attach.session,
             tab: None,
             lease: attach.lease,
@@ -257,7 +268,7 @@ impl ReconnectOrigin {
 pub enum StreamState {
     Attaching,
     /// A new attachment began; reset the grid model (or the direct agent's transcript), a full replay follows. Input
-    /// for it is stamped with this [`Attachment`].
+    /// for it is stamped with this [`Attachment`]. The agent matches the one the caller asked for.
     Attached(Attachment),
     /// The stream is trying to attach again. Report each wait and the start of its attempt,
     /// so the status is always the current one. The outage ends at the next `Attached`, or when the stream stops.
@@ -957,6 +968,15 @@ impl<C: Codec> Stream<C> {
         let mut drain: Option<Duration> = None;
         let watchdog_period = self.config.watchdog;
         let mut attached = false;
+        // Each socket has to prove it belongs to this view before it earns an input stamp.
+        // The first agent and shell tabs have no preamble. A mismatch can just mean the list
+        // and stream caught opposite sides of a Replace, so use ordinary reconnect backoff.
+        let mut identity_matches = self.target.agent_instance.is_none();
+        let mismatch = || Ended::Dropped {
+            attached: false,
+            skip_wait: false,
+            cause: DropCause::default(),
+        };
         // Whether this attachment answered a ping: the evidence that the link worked, which alone earns an immediate
         // reconnect when the socket later drops.
         let mut answered = false;
@@ -1022,6 +1042,7 @@ impl<C: Codec> Stream<C> {
                         *left = left.saturating_sub(start.elapsed());
                     }
                     match frame {
+                        Some(Ok(Message::Binary(_))) if !identity_matches => break mismatch(),
                         Some(Ok(Message::Binary(bytes))) => match C::decode(&bytes) {
                             Ok(output) => {
                                 Self::mark_attached(&mut attached, &mut pending, &mut self.attachments);
@@ -1035,11 +1056,23 @@ impl<C: Codec> Stream<C> {
                             }
                         },
                         Some(Ok(Message::Text(text))) => match serde_json::from_str::<TerminalServerMessage>(&text) {
+                            Ok(TerminalServerMessage::AgentInstance { agent_instance }) => {
+                                if attached {
+                                    break Ended::ProtocolFault;
+                                }
+                                if self.target.agent_instance.as_ref() != Some(&agent_instance) {
+                                    break mismatch();
+                                }
+                                identity_matches = true;
+                            }
                             Ok(TerminalServerMessage::Pong) => {
                                 answered |= attached && ping_sent.is_some();
                                 ping_sent = None;
                             }
                             Ok(TerminalServerMessage::ReplayComplete) => if catch_up.take_marker(C::STREAM) {
+                                if !identity_matches {
+                                    break mismatch();
+                                }
                                 Self::mark_attached(&mut attached, &mut pending, &mut self.attachments);
                                 pending.push_back(StreamEvent::ReplayComplete);
                             },

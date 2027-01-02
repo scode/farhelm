@@ -69,7 +69,7 @@
 //!   before its first frame. It has no hover help: a tooltip over the whole card would cover the explanation it is
 //!   there to show.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use farhelm_proto::SessionStatus;
 use farhelm_proto::ui_channel::SessionRow;
@@ -185,7 +185,7 @@ fn row(key: &str, cx: &App) -> Option<SessionRow> {
 /// through `current` inside a global update, which takes the global off the app for the closure, so `current` can
 /// borrow the app to read the connection.
 #[derive(Default)]
-struct Restarted(PerSession<HashSet<String>>);
+struct Restarted(PerSession<HashMap<String, Option<String>>>);
 
 impl Global for Restarted {}
 
@@ -193,6 +193,14 @@ impl Global for Restarted {}
 /// listing as soon as it reports a terminal. A later reply reporting absence revokes that evidence, including when
 /// Restart came from the header during the gap.
 pub(crate) fn restart_finished(key: &str, reply: Option<&serde_json::Value>, cx: &mut App) {
+    // A late Restart can acknowledge the previous agent even while the new
+    // one needs its own recovery card. Use the identity in the reply even if the listing lags.
+    let agent = reply
+        .and_then(|body| body.get("agent_instance"))
+        .and_then(serde_json::Value::as_str);
+    if session::agent_changed(key, agent, cx) {
+        return;
+    }
     let terminal_missing = reply
         .and_then(|body| body.get("terminal_missing"))
         .and_then(serde_json::Value::as_bool)
@@ -205,7 +213,10 @@ pub(crate) fn restart_finished(key: &str, reply: Option<&serde_json::Value>, cx:
         }
     } else {
         cx.update_default_global::<Restarted, _>(|marks, cx| {
-            marks.0.current(cx).insert(key.to_owned());
+            marks
+                .0
+                .current(cx)
+                .insert(key.to_owned(), agent.map(str::to_owned));
         });
     }
 }
@@ -214,10 +225,11 @@ pub(crate) fn restart_finished(key: &str, reply: Option<&serde_json::Value>, cx:
 fn is_restarted(key: &str, cx: &App) -> bool {
     cx.try_global::<Restarted>()
         .and_then(|marks| marks.0.read(cx))
-        .is_some_and(|keys| keys.contains(key))
+        .and_then(|keys| keys.get(key))
+        .is_some_and(|agent| !session::agent_changed(key, agent.as_deref(), cx))
 }
 
-/// Drop marks as soon as the row has no recovery reason or leaves the listing. A mark matters only while the card
+/// Drop marks when the agent changes, recovers or leaves the listing. A mark matters only while the card
 /// would show. The open session always has a row unless it is gone. A row that left the listing (a filter, the cap,
 /// another session opened) could otherwise keep its mark until a later terminal loss and then hide that card. Changes
 /// the global (which notifies its observers) only when a mark goes, since the follower that calls this observes the global.
@@ -234,8 +246,12 @@ fn forget_settled(cx: &mut App) {
     };
     let gone: Vec<String> = keys
         .iter()
-        .filter(|key| row(key, cx).is_none_or(|row| reason(&row).is_none()))
-        .cloned()
+        .filter(|(key, agent)| {
+            row(key, cx).is_none_or(|row| {
+                reason(&row).is_none() || row.info.agent_instance.as_deref() != agent.as_deref()
+            })
+        })
+        .map(|(key, _)| key.clone())
         .collect();
     if gone.is_empty() {
         return;
@@ -260,14 +276,25 @@ fn forget_settled(cx: &mut App) {
 /// read through [`PerSession::read`], so a question a reset left behind is never drawn or counted under the new UI
 /// session, even before the pane drops it.
 #[derive(Default)]
-struct Asked(PerSession<Option<(String, Inline<replace::Frozen>)>>);
+struct Asked(PerSession<Option<CardQuestion>>);
+
+/// The recovery reason can stay the same across a replacement. The answer belongs to one agent.
+struct CardQuestion {
+    key: String,
+    agent: Option<String>,
+    question: Inline<replace::Frozen>,
+}
 
 impl Global for Asked {}
 
-/// Keep `question`, which the card of the session filed under `key` just asked, in place of any earlier one.
-fn keep_question(key: &str, question: Inline<replace::Frozen>, cx: &mut App) {
+/// Keep `question`, which the card for the displayed agent just asked, in place of any earlier one.
+fn keep_question(target: &menu::Actionable, question: Inline<replace::Frozen>, cx: &mut App) {
     cx.update_default_global::<Asked, _>(|asked, cx| {
-        *asked.0.current(cx) = Some((key.to_owned(), question));
+        *asked.0.current(cx) = Some(CardQuestion {
+            key: target.key.clone(),
+            agent: target.row.info.agent_instance.clone(),
+            question,
+        });
     });
 }
 
@@ -286,8 +313,9 @@ pub(super) fn drop_question(cx: &mut App) {
 /// The question the card of the session filed under `key` asked, if one is kept for it under the current UI session,
 /// open or answered: what the card draws while it is open.
 pub(super) fn question(key: &str, cx: &App) -> Option<Inline<replace::Frozen>> {
-    let (asked_for, question) = cx.try_global::<Asked>()?.0.read(cx)?.as_ref()?;
-    (asked_for == key).then(|| question.clone())
+    let asked = cx.try_global::<Asked>()?.0.read(cx)?.as_ref()?;
+    (asked.key == key && !session::agent_changed(key, asked.agent.as_deref(), cx))
+        .then(|| asked.question.clone())
 }
 
 /// Whether the recovery card of the session filed under `key` asks its Replace question now: one is kept for it
@@ -423,6 +451,15 @@ impl Follow {
     /// returned, so the pane is never being updated.
     fn check(&mut self, cx: &mut Context<Self>) {
         forget_settled(cx);
+        if let Some(asked) = cx
+            .try_global::<Asked>()
+            .and_then(|global| global.0.read(cx))
+            .and_then(Option::as_ref)
+            && session::agent_changed(&asked.key, asked.agent.as_deref(), cx)
+        {
+            drop_question(cx);
+            cx.notify();
+        }
         // A session can have an upload with no mounted or parked view left to see the card.
         // Check even when nothing about the open session changed. Listed shells survive (R-S4T8H).
         for target in attachments::active_targets(cx) {
@@ -865,7 +902,7 @@ impl SessionPane {
         )
         .map(|ask| prompt::ask_inline(ask(), mark, replace::confirm, window, cx));
         match asked {
-            Some(question) => keep_question(key, question, cx),
+            Some(question) => keep_question(target, question, cx),
             // Sent at once: an earlier question, answered by now, has nothing left to draw.
             None => drop_question(cx),
         }

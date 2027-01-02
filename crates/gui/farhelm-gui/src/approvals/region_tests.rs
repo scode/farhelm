@@ -114,6 +114,7 @@ pub(crate) fn stop(id: &str, host: &str) -> PendingApproval {
         host_id: 1,
         host_name: host.to_owned(),
         session: ApprovalSession {
+            agent_instance: None,
             id: "7f8c2b1e-6d0e-4c51-9a8e-1e2f3a4b5c6d:asker".to_owned(),
             title: None,
             host_name: None,
@@ -122,6 +123,7 @@ pub(crate) fn stop(id: &str, host: &str) -> PendingApproval {
         action: ApprovalAction::Stop {
             facts: None,
             target: ApprovalSession {
+                agent_instance: None,
                 id: "7f8c2b1e-6d0e-4c51-9a8e-1e2f3a4b5c6d:target".to_owned(),
                 title: None,
                 host_name: None,
@@ -1453,6 +1455,7 @@ fn a_short_window_gives_the_region_the_whole_window_without_waiting(cx: &mut Tes
 /// A session reference for the layout fixtures.
 fn session(name: &str) -> ApprovalSession {
     ApprovalSession {
+        agent_instance: None,
         id: format!("7f8c2b1e-6d0e-4c51-9a8e-1e2f3a4b5c6d:{name}"),
         title: Some(format!("{name} title")),
         host_name: Some("build-box".to_owned()),

@@ -11568,6 +11568,47 @@ mod recent {
         assert!(fleet.recent_visits().is_empty());
     }
 
+    /// A Replace requested by an agent can reach a hidden conversation through the list alone.
+    /// The visit stays in the same place and its stream starts over under the original lease.
+    /// A subsequent change to a terminal releases the visit without attaching that terminal.
+    #[gpui::test]
+    fn replacing_a_hidden_chat_refreshes_only_its_agent(cx: &mut TestAppContext) {
+        let (mut fleet, agents) = conversations(cx, &[direct("a"), session("b")]);
+        fleet.ready_agent(&agents, 0);
+        let a = fleet.conversation();
+        fleet.visit("b");
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Attached);
+        assert_eq!(fleet.recent_visits(), ["a"]);
+
+        let listed = |row, id: &str| {
+            let mut push = change(listing_meta(&["a", "b"], 2, false), &[row], &[]);
+            push.upsert[0].value["agent_instance"] = json!(id);
+            push
+        };
+        fleet.helm.push(listed(direct("a"), "second"));
+        settle(fleet.cx);
+        assert_eq!(fleet.selected().as_deref(), Some("b"));
+        assert_eq!(fleet.recent_visits(), ["a"]);
+        assert!(a.upgrade().is_none());
+        assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Closed);
+        assert_eq!(agents.borrow().len(), 2);
+        assert_eq!(
+            agents.borrow()[1].1.agent_instance.as_deref(),
+            Some("second")
+        );
+        assert_eq!(agents.borrow()[1].1.lease, agents.borrow()[0].1.lease);
+        fleet.visit("a");
+        fleet.ready_agent(&agents, 1);
+        fleet.visit("b");
+        let opened = fleet.attached();
+        assert_eq!(agents.borrow_mut()[1].0.phase(), FakePhase::Attached);
+        fleet.helm.push(listed(session("a"), "third"));
+        settle(fleet.cx);
+        assert_eq!(agents.borrow_mut()[1].0.phase(), FakePhase::Closed);
+        assert!(fleet.recent_visits().is_empty());
+        assert_eq!(fleet.attached(), opened);
+    }
+
     /// Opening an unavailable conversation counts as a visit even though the card keeps its
     /// surface off screen. The sixth visit must evict b. Once a can mount, its stream must
     /// skip the reconnect wait without opening a second stream.

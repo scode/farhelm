@@ -198,9 +198,9 @@ fn agent_command_with_args(socket: &std::path::Path, args: &[&str]) -> Command {
     command
 }
 
-/// Spec: `farhelm agent hosts` sends exactly one `AgentRequest` — its own
-/// `req_id`, the injected session id, and the `Hosts` verb — and renders
-/// the reply as an aligned table whose `*` column marks this session's own
+/// `farhelm agent hosts` sends one `AgentRequest` with the injected session
+/// ID and leaves the agent ID and launch number for the supervisor (R-N9EVV).
+/// It prints an aligned table whose `*` column marks this session's own
 /// host. The final `TAILSCALE` column says `yes` or `no` on every row, from
 /// the same flag `--json` carries, and a Tailscale host keeps `ssh` as its
 /// `KIND`: being a Tailscale host is a connection option of an SSH host,
@@ -222,6 +222,8 @@ fn hosts_asks_as_its_own_session_and_prints_the_marked_table() {
         let ControlMsg::AgentRequest {
             req_id,
             session_id,
+            agent_instance: None,
+            generation: 0,
             request,
         } = request
         else {
@@ -369,9 +371,10 @@ fn hosts_json_has_the_exact_discovery_envelope() {
 /// authenticated request. Comparing the whole envelope catches a schema bump that
 /// only fixes hosts or templates, or accidentally reuses an unrelated row as caller.
 ///
-/// The saved launch is additive within version 8. Hidden characters in a
-/// nested value need the same escaping as the title, so a terminal reader
-/// sees them and a program still decodes the exact values (R-RMDS0).
+/// The saved launch and agent ID are additive within version 8. Hidden
+/// characters in a nested value need the same escaping as the title, so
+/// a terminal reader sees them and a program still decodes the exact
+/// values (R-RMDS0).
 #[farhelm_testtrace::test]
 fn sessions_json_has_the_exact_entry_bound_discovery_envelope() {
     let temp = farhelm_teststate::tempdir().unwrap();
@@ -381,6 +384,7 @@ fn sessions_json_has_the_exact_entry_bound_discovery_envelope() {
             req_id,
             session_id,
             request,
+            ..
         } = request
         else {
             panic!("expected an authenticated agent request, got {request:?}");
@@ -393,6 +397,7 @@ fn sessions_json_has_the_exact_entry_bound_discovery_envelope() {
                 reply: AgentReply::Sessions {
                     caller_host_id: CALLER_ENTRY.to_string(),
                     sessions: vec![AgentSession {
+                        agent_instance: Some("replacement".into()),
                         id: format!("{OTHER_ENTRY}:other:session"),
                         host_id: OTHER_ENTRY.to_string(),
                         host: Some("builder".to_string()),
@@ -434,6 +439,7 @@ fn sessions_json_has_the_exact_entry_bound_discovery_envelope() {
                 "caller_host_id": CALLER_ENTRY,
                 "sessions": [{
                     "id": format!("{OTHER_ENTRY}:other:session"),
+                    "agent_instance": "replacement",
                     "host_id": OTHER_ENTRY,
                     "host": "builder",
                     "title": "re\u{202e}view",
@@ -494,6 +500,7 @@ fn sessions_table_keeps_full_selectors_and_the_callers_marker() {
                     ]
                     .into_iter()
                     .map(|(id, entry, current)| AgentSession {
+                        agent_instance: None,
                         id,
                         host_id: entry.to_string(),
                         host: Some("builder".to_string()),
@@ -562,6 +569,7 @@ async fn assert_restart_warning_at_dispatch(
                 req_id,
                 session_id,
                 request,
+                ..
             } = request
             else {
                 panic!("expected an authenticated agent request, got {request:?}");
@@ -594,6 +602,7 @@ async fn assert_restart_warning_at_dispatch(
                 );
                 AgentReply::Restarted {
                     session: AgentSession {
+                        agent_instance: None,
                         id: expected_target.clone(),
                         host_id: if warn { CALLER_ENTRY } else { OTHER_ENTRY }.to_string(),
                         host: Some("builder".to_string()),
@@ -829,7 +838,8 @@ fn templates_json_and_table_list_what_each_template_sets() {
 
 /// Spec: `farhelm agent sessions` sends the `Sessions` verb and renders the
 /// marked table, with staleness visible in the STATUS column and
-/// the non-secret restart capability in OFFER. Launch settings stay in
+/// the non-secret restart capability in OFFER. Only a replacement has
+/// an agent ID in the last column. Launch settings stay in
 /// JSON even when the helm supplies them for a row in this table.
 ///
 /// The column ORDER is the contract being pinned. `farhelm agent` is a
@@ -859,6 +869,7 @@ fn sessions_prints_the_marked_table_with_staleness() {
                     caller_host_id: "host-local".to_string(),
                     sessions: vec![
                         AgentSession {
+                            agent_instance: None,
                             id: "session-1".to_string(),
                             host_id: "1".to_string(),
                             host: Some("this machine".to_string()),
@@ -879,6 +890,7 @@ fn sessions_prints_the_marked_table_with_staleness() {
                             stale: false,
                         },
                         AgentSession {
+                            agent_instance: Some("replacement".into()),
                             id: "session-2".to_string(),
                             host_id: "1".to_string(),
                             host: Some("builder".to_string()),
@@ -892,6 +904,7 @@ fn sessions_prints_the_marked_table_with_staleness() {
                             stale: true,
                         },
                         AgentSession {
+                            agent_instance: None,
                             id: "session-3".to_string(),
                             host_id: "1".to_string(),
                             host: Some("builder".to_string()),
@@ -918,9 +931,9 @@ fn sessions_prints_the_marked_table_with_staleness() {
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         [
-            "  ID        HOST         TITLE CWD     AGENT  STATUS       OFFER",
+            "  ID        HOST         TITLE CWD     AGENT  STATUS       OFFER        AGENT_INSTANCE",
             "* session-1 this machine auth  /w/auth claude running      not-captured",
-            "  session-2 builder      docs  /w      codex  idle (stale) not-captured",
+            "  session-2 builder      docs  /w      codex  idle (stale) not-captured replacement",
             "  session-3 builder      old   /w      codex  exited       not-captured",
             "",
         ]
@@ -944,6 +957,7 @@ fn one_session(request: ControlMsg, truncated: bool) -> Option<ControlMsg> {
             reply: AgentReply::Sessions {
                 caller_host_id: CALLER_ENTRY.to_string(),
                 sessions: vec![AgentSession {
+                    agent_instance: None,
                     id: format!("{CALLER_ENTRY}:{SESSION}"),
                     host_id: CALLER_ENTRY.to_string(),
                     host: Some("this machine".to_string()),
@@ -1630,6 +1644,7 @@ fn rename_sends_the_title_and_named_target_and_prints_the_confirmation() {
             req_id,
             session_id,
             request,
+            ..
         } = request
         else {
             panic!("farhelm agent must send an AgentRequest, got {request:?}");
@@ -1648,6 +1663,7 @@ fn rename_sends_the_title_and_named_target_and_prints_the_confirmation() {
             outcome: AgentOutcome::Ok {
                 reply: AgentReply::Session {
                     session: AgentSession {
+                        agent_instance: None,
                         id: "resolved-session".to_string(),
                         host_id: "1".to_string(),
                         host: Some("this machine".to_string()),
@@ -1805,6 +1821,7 @@ fn replace_reports_the_new_id_and_cleanup() {
             outcome: AgentOutcome::Ok {
                 reply: AgentReply::Replaced {
                     session: AgentSession {
+                        agent_instance: None,
                         id: format!("{OTHER_ENTRY}:new"),
                         host_id: OTHER_ENTRY.into(),
                         host: Some("builder".into()),
@@ -1938,6 +1955,7 @@ fn a_rename_confirmation_escapes_and_delimits_both_of_its_fields() {
             outcome: AgentOutcome::Ok {
                 reply: AgentReply::Session {
                     session: AgentSession {
+                        agent_instance: None,
                         id: "sess\n1".to_string(),
                         host_id: "1".to_string(),
                         host: Some("this machine".to_string()),
@@ -2088,6 +2106,7 @@ fn a_rename_title_starting_with_a_hyphen_is_not_misparsed_as_a_flag() {
             outcome: AgentOutcome::Ok {
                 reply: AgentReply::Session {
                     session: AgentSession {
+                        agent_instance: None,
                         id: "session-1".to_string(),
                         host_id: "1".to_string(),
                         host: Some("this machine".to_string()),
@@ -2295,6 +2314,7 @@ fn create_sends_every_flag_and_prints_only_the_new_id_on_stdout() {
             req_id,
             session_id,
             request,
+            ..
         } = request
         else {
             panic!("farhelm agent must send an AgentRequest, got {request:?}");
@@ -2330,6 +2350,7 @@ fn create_sends_every_flag_and_prints_only_the_new_id_on_stdout() {
             outcome: AgentOutcome::Ok {
                 reply: AgentReply::Created {
                     session: AgentSession {
+                        agent_instance: None,
                         id: "new-session".to_string(),
                         host_id: "1".to_string(),
                         host: Some("builder".to_string()),
@@ -2537,6 +2558,7 @@ fn prompt_sends_literal_file_and_stdin_text() {
                 req_id,
                 session_id,
                 request,
+                ..
             } = request
             else {
                 panic!("expected agent request, got {request:?}");
@@ -2901,6 +2923,7 @@ fn a_clone_sends_every_option_and_escapes_control_characters_in_its_confirmation
             outcome: AgentOutcome::Ok {
                 reply: AgentReply::Created {
                     session: AgentSession {
+                        agent_instance: None,
                         id: "the-copy".to_string(),
                         host_id: "1".to_string(),
                         host: Some("buil\x1b[2Jder".to_string()),
@@ -3144,6 +3167,7 @@ fn hyphen_leading_create_values_are_not_misparsed_as_flags() {
             outcome: AgentOutcome::Ok {
                 reply: AgentReply::Created {
                     session: AgentSession {
+                        agent_instance: None,
                         id: "new-session".to_string(),
                         host_id: "1".to_string(),
                         host: Some("this machine".to_string()),
@@ -3211,6 +3235,7 @@ fn a_session_reply_to_a_creating_verb_is_refused() {
             outcome: AgentOutcome::Ok {
                 reply: AgentReply::Session {
                     session: AgentSession {
+                        agent_instance: None,
                         id: "an-existing-session".to_string(),
                         host_id: "1".to_string(),
                         host: Some("this machine".to_string()),

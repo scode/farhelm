@@ -2260,6 +2260,154 @@ pub(crate) async fn do_create_session(
     do_create_session_with_environment(state, claim, client, spec, None).await
 }
 
+/// The launch Create or Replace will send, with workspace trust already
+/// chosen. Recompiling here could change the launch on an approval card
+/// or discard a plain Replace's saved choice (R-JRBR8, R-6CE4M).
+struct LaunchForDispatch<'a> {
+    mode: &'a TrustResolvedLaunch,
+    prompt: Option<&'a str>,
+    named_start: Option<&'a farhelm_proto::NamedConversationStart>,
+    goal_consent: Option<ResumeGoalInspection>,
+    /// None only for a fresh checkout, whose binding supplies the folder.
+    cwd: Option<&'a str>,
+    /// The folder the app showed, if known. An agent's approved path
+    /// already occupies `cwd`.
+    expected_cwd: Option<&'a str>,
+    origin: CreateOrigin,
+    /// An agent's refusal must give advice specific to Replace (R-KWDGS).
+    agent_replace: bool,
+    confirm_yolo: bool,
+    settings_from_source: bool,
+    custom_registration: Option<crate::custom_agents::Registration>,
+}
+
+/// Dispatch uses the checked folder and consent on the same connection.
+/// The selection and registration are for bookkeeping only after success.
+struct CheckedLaunch {
+    /// Only an agent's Replace or an interactive Claude (Farhelm) launch
+    /// needs a separate canonical path. Other creates use the original
+    /// spelling, which for an agent can itself be an approved path.
+    approved_cwd: Option<String>,
+    goal_consent: Option<ResumeGoalConsent>,
+    setup_persistent_hooks: bool,
+    extra_instructions: Option<String>,
+    synthetic_prompt: bool,
+    explicit_selection: Option<farhelm_proto::LaunchSelection>,
+    custom_registration: Option<crate::custom_agents::Registration>,
+}
+
+/// Check the resolved launch immediately before sending it. In particular,
+/// reject an invalid prompt or stale goal answer before asking about YOLO.
+/// Only the folder check can contact the supervisor. Its failure leaves
+/// no mutation in doubt.
+async fn check_launch_for_dispatch(
+    state: &AppState,
+    claim: &manager::SessionClaim,
+    client: &SupervisorClient,
+    request: LaunchForDispatch<'_>,
+) -> anyhow::Result<CheckedLaunch> {
+    let launch = request.mode.as_launch();
+    launch
+        .validate_initial_prompt(request.prompt, request.named_start.is_some())
+        .map_err(invalid_request)?;
+    check_launch_endpoint(state, claim.host, launch).await?;
+    let goal_consent = check_goal_consent(
+        claim,
+        request.goal_consent,
+        None,
+        Some(launch),
+        request.named_start,
+        false,
+    )?;
+    // The host setting may have changed since approval. An agent's
+    // wrapper approval can never stand in for a user's YOLO answer.
+    match request.origin {
+        CreateOrigin::Agent {
+            agent_wrapper_supplied,
+            wrapper_approved,
+        } => {
+            crate::yolo_guard::check_agent_approved(
+                state,
+                claim.host,
+                launch,
+                agent_wrapper_supplied,
+                wrapper_approved,
+                request.agent_replace,
+            )
+            .await?;
+        }
+        CreateOrigin::User => {
+            let is_yolo = crate::yolo_guard::create_is_yolo(launch);
+            crate::yolo_guard::check(state, claim.host, is_yolo, request.confirm_yolo).await?;
+        }
+    }
+    let requires_claude_consent = launch
+        .agent_selection()
+        .is_some_and(|s| s.harness.requires_claude_consent());
+    // Agent approvals already bound the folder before Allow. Looking it
+    // up again could follow a new symlink at the approved path (R-FEC0R).
+    let approved_cwd = if request.origin == CreateOrigin::User
+        && requires_claude_consent
+        && let Some(cwd) = request.cwd
+    {
+        let mut supervisor_cwd = cwd.to_owned();
+        // Replace and late notices need to distinguish a lost browse
+        // reply from a lost answer to the mutation.
+        request
+            .mode
+            .pin_trusted_approval_cwd(client, &mut supervisor_cwd)
+            .await
+            .context(crate::agent_requests::ReadOnlyPhase(
+                "Could not verify the folder",
+            ))?;
+        if request
+            .expected_cwd
+            .is_some_and(|shown| shown != supervisor_cwd)
+        {
+            return Err(invalid_request(
+                "The folder changed. Check the folder before launching Claude (Farhelm) again."
+                    .into(),
+            ));
+        }
+        Some(supervisor_cwd)
+    } else if request.agent_replace {
+        request.cwd.map(str::to_owned)
+    } else {
+        None
+    };
+    // Even a user's request can copy settings from a remote host. Only
+    // an explicit selection can teach the launcher defaults (R-0S4WZ).
+    let explicit_selection =
+        if request.origin == CreateOrigin::User && !request.settings_from_source {
+            launch.agent_selection().cloned()
+        } else {
+            None
+        };
+    let custom_registration = request
+        .custom_registration
+        .filter(|_| explicit_selection.is_some());
+    let setup_persistent_hooks = state
+        .store
+        .agent_hook_setup_enabled(launch.agent_kind())
+        .await?;
+    let extra_instructions = launch_instructions(state).await;
+    check_claude_dispatch(state, claim.host, launch).await?;
+    // Use the submitting side even for a template. A person's approval
+    // authorizes the launch without changing who supplied the message.
+    let synthetic_prompt = request.prompt.is_some()
+        && matches!(request.origin, CreateOrigin::Agent { .. })
+        && requires_claude_consent;
+    Ok(CheckedLaunch {
+        approved_cwd,
+        goal_consent,
+        setup_persistent_hooks,
+        extra_instructions,
+        synthetic_prompt,
+        explicit_selection,
+        custom_registration,
+    })
+}
+
 /// Preserve helm-captured placement through ordinary create without teaching
 /// agent or Replace callers to manufacture new environment history.
 async fn do_create_session_with_environment(
@@ -2291,43 +2439,35 @@ async fn do_create_session_with_environment(
         spawned,
         request_fingerprint,
     } = spec;
-    mode.as_launch()
-        .validate_initial_prompt(prompt.as_deref(), named_start.is_some())
-        .map_err(invalid_request)?;
-    check_launch_endpoint(state, claim.host, mode.as_launch()).await?;
-    let goal_consent = check_goal_consent(
-        claim,
+    let CheckedLaunch {
+        approved_cwd,
         goal_consent,
-        None,
-        Some(mode.as_launch()),
-        named_start.as_ref(),
-        false,
-    )?;
-    // Before any bookkeeping or dispatch: a YOLO launch on a host that asks before YOLO
-    // launches is refused unless the caller confirmed it (see `yolo_guard`). An agent's
-    // create has no confirmation to give and is held to the agent rule instead, here at
-    // the last step before dispatch as well as before its approval card, so a setting
-    // that changed in between is judged as it stands now.
-    match origin {
-        CreateOrigin::Agent {
-            agent_wrapper_supplied,
-            wrapper_approved,
-        } => {
-            crate::yolo_guard::check_agent_approved(
-                state,
-                claim.host,
-                mode.as_launch(),
-                agent_wrapper_supplied,
-                wrapper_approved,
-                agent_replace.is_some(),
-            )
-            .await?;
-        }
-        CreateOrigin::User => {
-            let is_yolo = crate::yolo_guard::create_is_yolo(mode.as_launch());
-            crate::yolo_guard::check(state, claim.host, is_yolo, confirm_yolo).await?;
-        }
-    }
+        setup_persistent_hooks,
+        extra_instructions,
+        synthetic_prompt,
+        explicit_selection,
+        custom_registration,
+    } = check_launch_for_dispatch(
+        state,
+        claim,
+        client,
+        LaunchForDispatch {
+            mode: &mode,
+            prompt: prompt.as_deref(),
+            named_start: named_start.as_ref(),
+            goal_consent,
+            // A fresh checkout keeps the preview spelling for history.
+            // Only its resolved binding may supply the destination.
+            cwd: github_checkout.is_none().then_some(cwd.as_str()),
+            expected_cwd: expected_cwd.as_deref(),
+            origin,
+            agent_replace: agent_replace.is_some(),
+            confirm_yolo,
+            settings_from_source,
+            custom_registration,
+        },
+    )
+    .await?;
     if let (
         Some(checkout),
         CreateOrigin::Agent {
@@ -2342,54 +2482,6 @@ async fn do_create_session_with_environment(
         checkout.agent_wrapper_supplied = agent_wrapper_supplied;
         checkout.wrapper_approved = wrapper_approved;
     }
-    // REST carries the displayed preview cwd as part of the retained client
-    // request identity. The supervisor's fresh-create destination instead
-    // comes exclusively from the resolved binding; its ordinary cwd input
-    // must remain empty. Keep the original spelling for history bookkeeping.
-    let mut supervisor_cwd = if github_checkout.is_some() {
-        String::new()
-    } else {
-        cwd.clone()
-    };
-    // Agent approvals already bound the folder before Allow. Looking it
-    // up again could follow a new symlink at the approved path (R-FEC0R).
-    if matches!(origin, CreateOrigin::User)
-        && github_checkout.is_none()
-        && mode
-            .as_launch()
-            .agent_selection()
-            .is_some_and(|s| s.harness.requires_claude_consent())
-    {
-        // A lost browse reply leaves no Create in doubt. Replace and
-        // late notices use this marker to distinguish the two RPCs.
-        mode.pin_trusted_approval_cwd(client, &mut supervisor_cwd)
-            .await
-            .context(crate::agent_requests::ReadOnlyPhase(
-                "Could not verify the folder",
-            ))?;
-        if expected_cwd
-            .as_ref()
-            .is_some_and(|shown| shown != &supervisor_cwd)
-        {
-            return Err(invalid_request(
-                "The folder changed. Check the folder before launching Claude (Farhelm) again."
-                    .into(),
-            ));
-        }
-    }
-    // The selection the user explicitly chose in the GUI, which is what
-    // remembered defaults and the recent-setups history record. Only a
-    // user-initiated agent launch has one; an agent's create does not speak
-    // for the user, and a command launch has no selection.
-    let explicit_selection = match (mode.as_launch(), origin) {
-        (SessionLaunch::Agent { selection, .. }, CreateOrigin::User) if !settings_from_source => {
-            Some(selection.clone())
-        }
-        _ => None,
-    };
-    // Paired with the selection it was compiled for; without a selection
-    // there is nothing to remember on it.
-    let custom_registration = custom_registration.filter(|_| explicit_selection.is_some());
     // A create matched by its request can come back as an EARLIER attempt's
     // session, created from what the request resolved to then: a template it
     // names, or a clone's source, may have moved the folder since. The
@@ -2397,23 +2489,14 @@ async fn do_create_session_with_environment(
     // history takes the reply's spelling instead (the cwd as that attempt
     // sent it, `~` expanded). Every other create's reply is this request's.
     let matched_by_request = request_fingerprint.is_some();
-    let setup_persistent_hooks = state
-        .store
-        .agent_hook_setup_enabled(mode.as_launch().agent_kind())
-        .await?;
-    let extra_instructions = launch_instructions(state).await;
-    check_claude_dispatch(state, claim.host, mode.as_launch()).await?;
-    // Use the submitting side even for a template. A person's approval
-    // authorizes the launch without changing who supplied the message.
-    let synthetic_prompt = prompt.is_some()
-        && matches!(origin, CreateOrigin::Agent { .. })
-        && mode
-            .as_launch()
-            .agent_selection()
-            .is_some_and(|s| s.harness.requires_claude_consent());
+    let supervisor_cwd = if github_checkout.is_some() {
+        ""
+    } else {
+        approved_cwd.as_deref().unwrap_or(&cwd)
+    };
     let session = client
         .create_session_with_extras(
-            &supervisor_cwd,
+            supervisor_cwd,
             mode.into_launch(),
             title,
             cols,
@@ -3664,32 +3747,47 @@ fn validate_stop_request(request: &farhelm_proto::SessionStopRequest) -> anyhow:
 /// exactly "route, then ask the owning supervisor to stop it". The outcome
 /// carries any unresolved tab cleanup for the caller to present.
 /// An agent's approval binds the dispatch to the connection that described
-/// the target, even when the same session ID appears on a new connection.
+/// the target and to the agent shown there, if it could be read (R-CPAAY).
 ///
-/// What the reply proves is recorded before this returns (R-86HKJ): the agent
-/// no longer runs, and without a cleanup notice no tab is left. The exit code
-/// and the reason for the stop are not in the reply, so until the host's next
-/// listing the session reads as an exit with an unknown code.
+/// Record only what the reply proves about the agent the supervisor
+/// stopped (R-86HKJ). With no cleanup notice its tabs closed too. An
+/// unchecked Stop can land on either side of a Replace, so only the
+/// reply tells us which agent that was.
 pub(crate) async fn do_stop_session(
     state: &AppState,
     key: &store::SessionKey,
     request: farhelm_proto::SessionStopRequest,
-    agent_connection: Option<u64>,
+    approval: Option<(u64, farhelm_proto::AgentTarget)>,
 ) -> anyhow::Result<farhelm_proto::SessionStopOutcome> {
+    use farhelm_proto::AgentTarget;
     let _mutation = state.manager.activity().mutation(key.host);
     validate_stop_request(&request)?;
     let (claim, client) = route_active_session(state, key).await?;
-    if agent_connection.is_some_and(|expected| expected != client.connection_id()) {
+    if approval
+        .as_ref()
+        .is_some_and(|(expected, _)| *expected != client.connection_id())
+    {
         return Err(anyhow::Error::new(SupervisorError::helm(
             ErrorKind::Conflict,
             "the target host's connection changed while this Stop waited for approval. Nothing was stopped. Ask again to approve its current state.".into(),
         )));
     }
-    let outcome = client
-        .stop_session_with_request(&key.session_id, request)
+    // Only a card without target details can authorize an unchecked Stop.
+    // An omitted app field still identifies the first agent.
+    let target = match approval {
+        Some((_, target)) => target,
+        None => AgentTarget::Exact(request.expected_agent_instance.clone()),
+    };
+    let (stopped_agent, outcome) = client
+        .stop_session_targeted(&key.session_id, request, target)
         .await?;
     let tabs_closed = outcome.notice.is_none();
     record_change(state, &claim, &key.session_id, |session| {
+        // A listing of the replacement can beat the Stop reply. The
+        // reply then tells us nothing about that agent or its open tabs.
+        if session.agent_instance != stopped_agent {
+            return;
+        }
         // Only a status that claims a running agent is contradicted by the
         // reply. An `Error` carries `agent_ended` and an `Unknown` says that
         // nobody has classified the session, and replacing either with an
@@ -3707,8 +3805,9 @@ pub(crate) async fn do_stop_session(
         }
     })
     .await;
-    // A stopped agent is no longer blocked on anything (R-KAMR0).
-    crate::attention::clear_blocked(state, key).await;
+    // Even an unchecked Stop has a definite result. A replacement's
+    // report can get here before its listing, so check the mark separately.
+    crate::attention::clear_stopped_agent(state, key, stopped_agent.as_deref()).await;
     Ok(outcome)
 }
 
@@ -3935,13 +4034,9 @@ pub(crate) async fn get_session(
         Ok(map) => map.get(&key).copied().unwrap_or_default(),
         Err(e) => return http_error(e),
     };
-    // And the blocked mark, from the table as the listing reads it.
-    let blocked = match state
-        .store
-        .blocked_sessions(std::slice::from_ref(&key))
-        .await
-    {
-        Ok(blocked) => blocked.contains(&key),
+    // The detail read can span a replacement. Match the mark against the agent in whichever row we serve.
+    let blocked_agents = match state.store.blocked_agents(std::slice::from_ref(&key)).await {
+        Ok(blocked) => blocked,
         Err(e) => return http_error(e),
     };
 
@@ -3957,6 +4052,7 @@ pub(crate) async fn get_session(
         };
         return match cached {
             Some(mut info) => {
+                let blocked = blocked_agents.get(&key) == Some(&info.agent_instance);
                 let notifications_read_through =
                     aggregate::apply_notification_marks(&mut info, marks);
                 let info = match qualify_session_info(&status.entry_uuid, info) {
@@ -3998,6 +4094,7 @@ pub(crate) async fn get_session(
                 .find(|s| s.id == *id)
             {
                 Some(mut info) => {
+                    let blocked = blocked_agents.get(&key) == Some(&info.agent_instance);
                     let notifications_read_through =
                         aggregate::apply_notification_marks(&mut info, marks);
                     let info = match qualify_session_info(&status.entry_uuid, info) {
@@ -4046,6 +4143,8 @@ pub(crate) async fn get_session(
 /// or hand-written body never kills a live agent by omission.
 #[derive(Deserialize)]
 pub(crate) struct RestartReq {
+    /// The agent shown when the user chose Restart, even for an unedited launch.
+    expected_agent_instance: Option<String>,
     /// The matching inspection travels even if there was no active goal.
     goal_consent: Option<ResumeGoalInspection>,
     /// A row the marked bar queued must still be eligible at its turn.
@@ -4323,6 +4422,7 @@ pub(crate) async fn restart_session(
             &state,
             RestartTarget {
                 key: &key,
+                expected_agent_instance: req.expected_agent_instance,
                 goal_consent: req.goal_consent,
                 bulk: req.bulk,
                 expected_incarnation: req.expected_incarnation,
@@ -4352,7 +4452,7 @@ pub(crate) async fn restart_session(
     .await
 }
 
-/// Keep an agent's approval tied to the connection and launch it described.
+/// Keep an agent's approval tied to the connection, agent and launch it described.
 ///
 /// Owner resolution can see a reconnect even after the relay's last
 /// check. Compare the connection again on the dispatch path (R-VRPSF).
@@ -4370,11 +4470,13 @@ pub(crate) async fn do_restart_session(
     approved_incarnation: u64,
     expected_launch: farhelm_proto::SessionLaunch,
     goal_consent: Option<ResumeGoalInspection>,
+    expected_agent_instance: Option<String>,
 ) -> anyhow::Result<(manager::SessionClaim, farhelm_proto::SessionInfo)> {
     resolve_and_restart_session(
         state,
         RestartTarget {
             key,
+            expected_agent_instance,
             goal_consent,
             bulk: false,
             expected_incarnation: Some(approved_incarnation),
@@ -4388,8 +4490,10 @@ pub(crate) async fn do_restart_session(
     .await
 }
 
-/// A session key survives reconnects. An optional incarnation keeps a connection-scoped decision from doing so.
+/// A session key survives both reconnects and agent changes. A decision
+/// about an agent survives only the former, and only without an incarnation.
 struct RestartTarget<'a> {
+    expected_agent_instance: Option<String>,
     goal_consent: Option<ResumeGoalInspection>,
     key: &'a store::SessionKey,
     bulk: bool,
@@ -4437,6 +4541,7 @@ async fn resolve_and_restart_session(
 ) -> anyhow::Result<(manager::SessionClaim, farhelm_proto::SessionInfo)> {
     let RestartTarget {
         key,
+        expected_agent_instance,
         goal_consent,
         bulk,
         expected_incarnation,
@@ -4489,6 +4594,7 @@ async fn resolve_and_restart_session(
         &client,
         id,
         RestartSpec {
+            expected_agent_instance,
             source,
             bulk,
             stop_if_running,
@@ -4588,6 +4694,7 @@ async fn resolve_resume_target(
 /// is instead the stored launch shown on an agent's approval card: it remains
 /// raw because the supervisor compares it, rather than starting it as an edit.
 struct RestartSpec {
+    expected_agent_instance: Option<String>,
     /// Plain Restart has no edit. Keep the original selection for the
     /// policy check after any intervening goal inspection.
     source: Option<SessionLaunch>,
@@ -4614,6 +4721,7 @@ async fn do_restart_session_named(
     spec: RestartSpec,
 ) -> anyhow::Result<farhelm_proto::SessionInfo> {
     let RestartSpec {
+        expected_agent_instance,
         source,
         goal_consent,
         bulk,
@@ -4662,12 +4770,18 @@ async fn do_restart_session_named(
             goal_consent,
             setup_persistent_hooks,
             extra_instructions,
+            expected_agent_instance.clone(),
         )
         .await
         .map_err(mark_unanswered_restart)?;
     // A restarted agent starts over, so whatever it said it was blocked on is
     // gone with the run that said it (R-KAMR0).
-    crate::attention::clear_blocked(state, &store::SessionKey::new(claim.host, id)).await;
+    crate::attention::clear_stopped_agent(
+        state,
+        &store::SessionKey::new(claim.host, id),
+        expected_agent_instance.as_deref(),
+    )
+    .await;
     // Cache publication is best effort; the supervisor's successful reply stands.
     record_sample(state, claim, &session, manager::Sample::Restart(before)).await;
     Ok(session)
@@ -5131,6 +5245,8 @@ pub(crate) async fn within_host_read_bound_until<T>(
 /// one of the explicit confirmations below.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct DeleteQuery {
+    /// Even a force-delete names the agent the confirmation described.
+    expected_agent_instance: Option<String>,
     // Keep presence distinct from false. A confirmed force-delete has its
     // own query and must never silently discard another field of consent.
     only_if_nothing_alive: Option<bool>,
@@ -5318,8 +5434,14 @@ pub(crate) async fn delete_session(
         async move {
             let session_title = listed_title(&state, &key).await;
             let result = if environment {
-                sandbox::delete_environment_session(&state, &key, &session_title, query.failed_run)
-                    .await
+                sandbox::delete_environment_session(
+                    &state,
+                    &key,
+                    &session_title,
+                    query.failed_run,
+                    query.expected_agent_instance.clone(),
+                )
+                .await
             } else {
                 do_delete_session(
                     &state,
@@ -5328,6 +5450,7 @@ pub(crate) async fn delete_session(
                     DeleteCaller::User {
                         force_damaged_records: query.force_damaged_records,
                     },
+                    query.expected_agent_instance.clone(),
                 )
                 .await
             };
@@ -5595,6 +5718,7 @@ pub(crate) async fn do_delete_session(
     key: &store::SessionKey,
     guard: farhelm_proto::DeleteGuard,
     caller: DeleteCaller,
+    expected_agent_instance: Option<String>,
 ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
     // This helper also serves agents. Resource deletion has its own explicit
     // user consent above; Replace removes its source directly on the supervisor.
@@ -5604,7 +5728,7 @@ pub(crate) async fn do_delete_session(
     {
         return Err(sandbox::user_only_delete());
     }
-    delete_session_teardown(state, key, guard, caller).await
+    delete_session_teardown(state, key, guard, caller, expected_agent_instance).await
 }
 
 /// Session-only deletion inside a disposable environment, for an agent that
@@ -5622,8 +5746,57 @@ pub(crate) async fn delete_session_within_environment(
     key: &store::SessionKey,
     guard: farhelm_proto::DeleteGuard,
     agent_connection: u64,
+    expected_agent_instance: Option<String>,
 ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
-    delete_session_teardown(state, key, guard, DeleteCaller::Agent(agent_connection)).await
+    delete_session_teardown(
+        state,
+        key,
+        guard,
+        DeleteCaller::Agent(agent_connection),
+        expected_agent_instance,
+    )
+    .await
+}
+
+/// Don't deny cards or end launch waits for a Delete we already know is stale.
+/// A missing or undecodable row says nothing about the agent (R-9J13N).
+/// The host still gets the original expectation, even on a cache hit.
+async fn check_delete_target(
+    state: &AppState,
+    key: &store::SessionKey,
+    expected: Option<&str>,
+) -> anyhow::Result<()> {
+    if let Some(live) = state
+        .manager
+        .status(key.host)
+        .and_then(|status| status.live_sessions)
+    {
+        if let Some(info) = live.iter().find(|info| info.id == key.session_id) {
+            return check_agent_instance(info, expected);
+        }
+    } else if let Some(info) = state
+        .store
+        .cached_session(key.host, &key.session_id)
+        .await?
+    {
+        return check_agent_instance(&info, expected);
+    }
+    Ok(())
+}
+
+/// Two agents can have identical launch settings and still need separate consent.
+pub(crate) fn check_agent_instance(
+    info: &farhelm_proto::SessionInfo,
+    expected: Option<&str>,
+) -> anyhow::Result<()> {
+    if info.agent_instance.as_deref() != expected {
+        return Err(SupervisorError::helm(
+            ErrorKind::Conflict,
+            "This session has a different agent now. Check the session before trying again.".into(),
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// The teardown both deletion entry points share once they have decided the
@@ -5633,6 +5806,7 @@ async fn delete_session_teardown(
     key: &store::SessionKey,
     guard: farhelm_proto::DeleteGuard,
     caller: DeleteCaller,
+    expected_agent_instance: Option<String>,
 ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
     let _mutation = state.manager.activity().mutation(key.host);
     let id = key.session_id.as_str();
@@ -5657,7 +5831,11 @@ async fn delete_session_teardown(
     } else {
         LaunchWaits::Keep
     };
-    let _deleting = state.approvals.deny_session(key, launch_waits);
+    check_delete_target(state, key, expected_agent_instance.as_deref()).await?;
+    let _deleting =
+        state
+            .approvals
+            .deny_session(key, expected_agent_instance.as_deref(), launch_waits);
     let outcome = client
         .delete_session_fenced(
             id,
@@ -5665,6 +5843,7 @@ async fn delete_session_teardown(
             agent_connection.is_some(),
             false,
             force_damaged_records,
+            expected_agent_instance,
         )
         .await?;
     // An archived checkout is new Trash content. Windows whose listing cannot
@@ -6136,6 +6315,7 @@ async fn raise_notification_marks(
 /// doc for what a retry after a fully successful replace answers instead.
 #[derive(Deserialize)]
 pub(crate) struct ReplaceReq {
+    expected_agent_instance: Option<String>,
     /// Marks a batch request independently of the launch override a
     /// guarded YOLO answer can supply (R-M429Y).
     #[serde(default)]
@@ -6224,10 +6404,12 @@ pub(crate) struct ReplaceReq {
     expected_launch: Option<SessionLaunch>,
 }
 
-/// An approval to copy one particular launch binds the live source read.
+/// An approval binds the live source read to one agent and, for a copy
+/// or a YOLO answer, to one particular launch.
 /// Only a user initiating Replace in the app can also confirm YOLO.
 #[derive(Default)]
 pub(crate) struct ReplaceConsent {
+    pub(crate) expected_agent_instance: Option<String>,
     /// Start a YOLO replacement although the host asks first.
     pub(crate) confirm_yolo: bool,
     /// The source launch behind the app's YOLO answer or an agent's copy.
@@ -6380,6 +6562,7 @@ fn environment_retained(name: &str, mut error: anyhow::Error) -> anyhow::Error {
 /// What the helm showed before waiting for the agent's Allow. Even on a
 /// standing grant, use the same connection and the same resolved launch.
 pub(crate) struct AgentReplacement {
+    pub(crate) expected_agent_instance: Option<String>,
     pub(crate) target_incarnation: u64,
     pub(crate) entry_uuid: String,
     pub(crate) source_title: String,
@@ -6428,6 +6611,7 @@ pub(crate) async fn replace_for_agent(
         std::mem::take(&mut request.source_title)
     };
     let consent = ReplaceConsent {
+        expected_agent_instance: request.expected_agent_instance.take(),
         confirm_yolo: false,
         expected_launch: request.expected_launch.take(),
     };
@@ -6492,6 +6676,7 @@ async fn replace_session_inner(
     replacement: Replacement,
     guard: farhelm_proto::DeleteGuard,
     ReplaceConsent {
+        expected_agent_instance,
         confirm_yolo,
         expected_launch,
     }: ReplaceConsent,
@@ -6620,6 +6805,7 @@ async fn replace_session_inner(
                     .to_string(),
             ))
         })?;
+    check_agent_instance(&source, expected_agent_instance.as_deref())?;
     refuse_retired_source(&source)?;
     // Avoid asking about YOLO if the original host's list already rules
     // out Replace, even for a filtered-out row. The list can lag the
@@ -6831,6 +7017,7 @@ async fn replace_session_inner(
     })?;
     let original = Original {
         id,
+        expected_agent_instance,
         viewer_state,
         guard,
         bulk,
@@ -7053,6 +7240,7 @@ fn unconfirmed_agent_create(original: &str, environment: Option<&str>) -> Superv
 /// The session that Replace removes once its replacement runs.
 struct Original<'a> {
     id: &'a str,
+    expected_agent_instance: Option<String>,
     /// Read before the host confirmed that it had the session, for the case that
     /// another Delete takes the session before the copy.
     viewer_state: store::OriginalState,
@@ -7075,6 +7263,7 @@ async fn finish_replacement(
     client: &SupervisorClient,
     Original {
         id,
+        expected_agent_instance,
         viewer_state,
         guard,
         bulk,
@@ -7097,7 +7286,7 @@ async fn finish_replacement(
             "replacement created but Replace did not finish cleanly"
         );
     };
-    // As for Delete, refuse pending approvals until teardown answers. An
+    // As for Delete, refuse the old agent's approvals until teardown answers. An
     // agent tries the target's fence without waiting, so it doesn't need
     // to interrupt an environment launch wait to release that fence.
     let _deleting = {
@@ -7111,7 +7300,10 @@ async fn finish_replacement(
         } else {
             LaunchWaits::End
         };
-        let deleting = state.approvals.deny_session(&source, waits);
+        let deleting =
+            state
+                .approvals
+                .deny_session(&source, expected_agent_instance.as_deref(), waits);
         // The store judges by its own list whether the original is gone. The
         // sessions of a host without an identity are only in memory.
         let live = state
@@ -7151,7 +7343,7 @@ async fn finish_replacement(
         Some(source) => client.delete_replaced_session(source).await,
         None => {
             client
-                .delete_session_fenced(id, guard, false, bulk, false)
+                .delete_session_fenced(id, guard, false, bulk, false, expected_agent_instance)
                 .await
         }
     };
@@ -7250,6 +7442,7 @@ pub(crate) async fn replace_session(
             }),
             guard,
             ReplaceConsent {
+                expected_agent_instance: req.expected_agent_instance,
                 confirm_yolo: req.confirm_yolo,
                 expected_launch: req.expected_launch,
             },

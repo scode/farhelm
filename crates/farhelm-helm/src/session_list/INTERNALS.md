@@ -41,10 +41,13 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
   never moves backward.
 - R-FPCJ7: Old helm cache JSON without the work-start field is not migrated: its decode default and the creation-time
   fallback apply until an authoritative refresh.
-- R-DGZFS: A mutation reply's provisional `unknown` status preserves the cached status, a cached authoritative `unknown`
-  mark, restart and background work flags and the failed run's identity on a direct Error. An authoritative `unknown`
-  replaces them regardless of launch order. A definite reply from an older launch keeps the cached status and flags.
-  Even a definite Rename reply keeps cached authoritative `unknown` with its flags (R-PR742).
+- R-DGZFS: For the same agent a mutation reply's provisional `unknown` status preserves the cached status, a cached
+  authoritative `unknown` mark, restart and background work flags and the failed run's identity on a direct Error. An
+  authoritative `unknown` about that agent replaces them regardless of launch order. A definite reply from an older
+  launch keeps the cached status and flags. Even a definite Rename reply keeps cached authoritative `unknown` with its
+  flags (R-PR742). When a listing names a different agent, take its status, flags and failed run as they are. Do the
+  same for a mutation reply unless it carries an older launch number. From another agent's older mutation reply keep
+  only a Rename's title and the session's recency maxima (R-86HKJ), even on authoritative `unknown`.
 - R-2WM17: After its epoch bump a mutation write keeping a definite status over provisional `unknown` wakes that host's
   refresh. Recording Rename wakes it immediately for the post-write check in R-611TM, even with a definite reply.
 
@@ -77,8 +80,9 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
   persisted (known gap).
 - R-VPW6S: Mutes live in `session_mutes` keyed by the pins' (entry, session) pair; a row holds an optional ms deadline,
   the held work-start key, and after unmute the stamp observed at unmute.
-- R-M52H9: Blocked marks live in their own `session_blocked` table keyed by (entry, session) with the latest report
-  time, not in `session_seen` or the cache.
+- R-M52H9: Blocked marks live in their own `session_blocked` table keyed by (entry, session) with the latest report time
+  and the reporting agent's ID (absent for a session's first agent) and launch number, outside `session_seen` and the
+  cache.
 - R-5D6N1: Pins live in `session_pins` keyed by (host_id, session_id) with a NOT NULL signed position.
 - R-KYY30: The 73→74 upgrade seeds pin positions from the oldest positive cached creation time, then unknown times, ties
   by (host_id, session_id); a version-only rewind keeps existing positions.
@@ -105,8 +109,9 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
   clears on its own per-session task (one at a time, retry no sooner than 5 s after failure), so typing never waits on
   the database; the relay forwards the frame unchanged (R-4DZA6). The same input verdict resets host idle time in memory
   (R-AM9XZ). A forwarded manual compaction counts even on later refusal.
-- R-7GK73: Every blocked-mark removal ends in `attention::cleared_marks` (revision bump, blocked-alert withdrawal);
-  host-entry removal cascades instead, so per-session state hung there must also drop with the host.
+- R-7GK73: Every blocked-mark removal, including replacement by another agent's mark, ends in `attention::cleared_marks`
+  (revision bump and withdrawal of the former agent's blocked alert). Host-entry removal cascades instead, so
+  per-session state hung there must also drop with the host.
 - R-1CJ8X: Both attention kinds and each counted terminal input frame go to `Alerts::note_attention`, which withdraws
   the session's alerts during their grace period.
 - R-T0W1T: A trailing interaction send carries the latest interaction's age, and the helm withdraws only alerts that
@@ -281,17 +286,17 @@ enforced_by: test:crates/farhelm-proto/src/lib.rs::effective_work_start_falls_ba
 
 ### R-DGZFS: A provisional unknown never overwrites a definite status
 
-This applies when recording a mutation reply. Create replies and a terminal's Restart reply always carry a provisional
-`unknown`: it means "not yet known" (the terminal exists but the agent's exec inside it has not been observed), not "not
-running". List and rename replies, and a direct agent's Restart reply, compute a fresh status, which can be a
-provisional `unknown` too, as while a direct agent's new runtime is still connecting (R-N0Z5E). No provisional `unknown`
-mutation reply overwrites a definite status, its `restart_settling`, `has_background_work` and `background_work_unknown`
-flags, a direct Error's failed run, or a cached authoritative `unknown` mark. An authoritative `unknown` replaces them
-all regardless of launch order. A definite status replaces them unless the reply carries a lower launch number (R-86HKJ)
-or a Rename would clear a cached authoritative `unknown`. A whole-host listing carrying provisional `unknown` clears
-only a cached authoritative `unknown` mark while still keeping a cached definite status and its flags (R-PR742). Keeping
-a direct Error also keeps the failed run that produced it. Substituting the identity of a Restart's new run could
-authorize stopping that run from the previous one's Error.
+This applies when recording a mutation reply for the same agent. Create replies and a terminal's Restart reply always
+carry a provisional `unknown`: it means "not yet known" (the terminal exists but the agent's exec inside it has not been
+observed), not "not running". List and rename replies, and a direct agent's Restart reply, compute a fresh status, which
+can be a provisional `unknown` too, as while a direct agent's new runtime is still connecting (R-N0Z5E). No provisional
+`unknown` mutation reply overwrites a definite status, its `restart_settling`, `has_background_work` and
+`background_work_unknown` flags, a direct Error's failed run, or a cached authoritative `unknown` mark. An authoritative
+`unknown` about the same agent replaces them all regardless of launch order. A definite status replaces them unless the
+reply carries a lower launch number (R-86HKJ) or a Rename would clear a cached authoritative `unknown`. A whole-host
+listing carrying provisional `unknown` clears only a cached authoritative `unknown` mark while still keeping a cached
+definite status and its flags (R-PR742). Keeping a direct Error also keeps the failed run that produced it. Substituting
+the identity of a Restart's new run could authorize stopping that run from the previous one's Error.
 
 enforced_by: test:crates/farhelm-helm/src/session_cache.rs::only_a_provisional_unknown_keeps_the_previous_status,
 test:crates/farhelm-helm/src/session_cache.rs::provisional_reply_preserves_background_work_and_gaps,
@@ -520,6 +525,9 @@ permission route instead and starts that path itself (R-X79PX).
 The same verdict resets the host's idle clock (R-AM9XZ). Recording input takes no database or fleet feed write. An
 attention route call, including a switch to a session, does not count as terminal input.
 
+The input task clears only the report the in-memory gate held when the helm forwarded the input. Another agent can take
+the same session and report a block before that task runs. Check the report again inside the write transaction.
+
 enforced_by: test:crates/farhelm-helm/src/attention.rs::terminal_clears_run_one_at_a_time_and_space_out_retries,
 test:crates/farhelm-helm/src/attention.rs::only_counted_input_resets_host_idle_time_without_a_feed_bump,
 test:crates/farhelm-helm/src/ntfy_tests.rs::attention_keeps_a_held_alert_from_being_sent,
@@ -529,10 +537,11 @@ test:crates/farhelm-helm/src/attention.rs::every_direct_agent_input_variant_has_
 ### R-7GK73: One exit for a blocked mark
 
 Every removal, including the cap's evictions, ends in `attention::cleared_marks`, which bumps the fleet-events revision
-and withdraws the session's held blocked alert; it is the one place for anything else that must follow a removal. A host
-entry's removal is the exception: its rows cascade away without passing through it. For the alerts, the two paths that
-abort a removed host's actor (`ConnectionManager::stop_actor` and the registry reconcile, through `Alerts::cancel_host`)
-do that drop.
+and withdraws the held blocked alert of the agent whose mark it was. Another agent's report that replaces the mark also
+removes the old mark in this sense. The new agent can already have an alert of its own by the time the withdrawal runs.
+A host entry's removal is the exception: its rows cascade away without passing through it. For the alerts, the two paths
+that abort a removed host's actor (`ConnectionManager::stop_actor` and the registry reconcile, through
+`Alerts::cancel_host`) do that drop.
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::a_cleared_mark_withdraws_its_held_blocked_alert,
 test:crates/farhelm-helm/src/store/session_blocked.rs::removing_a_host_removes_its_marks, review
@@ -540,9 +549,10 @@ test:crates/farhelm-helm/src/store/session_blocked.rs::removing_a_host_removes_i
 ### R-1CJ8X: Attention reaches the alert sender
 
 Beyond R-8XZ82 (attending to a session withdraws its alerts during their grace period): the helm's hook for it is the
-ntfy sender's `Alerts::note_attention`.
+ntfy sender's `Alerts::note_attention`. A switch withdraws only alerts for the agent the app showed (R-7MAKJ).
 
-enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::attention_since_an_alert_began_withdraws_it, review
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::attention_since_an_alert_began_withdraws_it,
+test:crates/farhelm-helm/src/ntfy_tests.rs::a_replacement_can_notify_before_the_host_lists_it, review
 
 ### R-T0W1T: Dated interaction sends
 

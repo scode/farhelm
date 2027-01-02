@@ -3187,3 +3187,73 @@ fn a_reset_drops_every_waiting_form(cx: &mut TestAppContext) {
     assert_eq!(draft(cx).name.value(), "a");
     assert_eq!(shown_refusal(cx), None);
 }
+
+/// Keep the same host, session and status. An answer must still distinguish the two agents.
+fn replace_running_source(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    let row = session("a")
+        .host(9)
+        .agent_kind("antigravity-acp")
+        .agent_instance("second");
+    let mut update = change(listing_meta(&["a", "b", "c", "d"], 5, false), &[row], &[]);
+    update.upsert[0].value["host_identity"] = json!("identity9");
+    helm.push(update);
+    settle(cx);
+}
+
+/// A press can straddle a replacement that leaves the form and the
+/// consequences unchanged. Show the change before accepting a new press.
+#[gpui::test]
+fn replace_with_ignores_a_click_held_across_agents(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    list_source(&mut helm, cx, Source::Running);
+    let body = replace_after_held_click(&mut helm, cx, |helm, cx| {
+        replace_running_source(helm, cx);
+        assert!(
+            name_of(cx, "launcher-source-warning")
+                .unwrap()
+                .contains("main program was replaced")
+        );
+    });
+    assert_eq!(body["expected_agent_instance"], "second");
+}
+
+/// Once the form shows the replacement, another press must explain what's blocking
+/// the launch now. Reviewing the new agent again won't settle a pending host change.
+#[gpui::test]
+fn replace_with_explains_a_refusal_after_the_agent_changes(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    replace_running_source(&mut helm, cx);
+    assert!(
+        name_of(cx, "launcher-source-warning")
+            .unwrap()
+            .contains("main program was replaced")
+    );
+    super::launch_tests::start_host_change(cx, super::launch_tests::HostChange::Remove);
+    let busy = "Wait for the host change to finish";
+    assert_eq!(launch_help(cx).as_deref(), Some(busy));
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(shown_refusal(cx), Some(format!("Not launched. {busy}")));
+    assert!(replaces(&mut helm, cx).is_empty());
+}
+
+/// A YOLO confirmation can wait behind its notice for as long as the user wants.
+/// Reopening the form after a replacement must leave no answer to that old question.
+#[gpui::test]
+fn a_waiting_replace_with_drops_the_old_agents_question(cx: &mut TestAppContext) {
+    let (mut helm, cx) = waiting_yolo(cx);
+    replace_running_source(&mut helm, cx);
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    settle(cx);
+    assert!(name_of(cx, "prompt").is_none());
+    assert!(
+        name_of(cx, "launcher-source-warning")
+            .unwrap()
+            .contains("main program was replaced")
+    );
+    let request = pressed(&mut helm, cx);
+    let body = request.body.unwrap();
+    assert_eq!(body["expected_agent_instance"], "second");
+    assert_ne!(body["confirm_yolo"], true);
+}

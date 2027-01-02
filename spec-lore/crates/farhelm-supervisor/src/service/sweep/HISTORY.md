@@ -10,6 +10,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Stop consent
 
+- 2027-01-02 (R-JGQCF, R-EY962, R-DCQ1C) The maintainer confirmed that an approval doesn't carry over to the next agent
+  in the same session. A Stop card without target details is the exception. The supervisor needs to check too, since the
+  agent can change after the helm sends the request. See R-1K60C.
+
 - 2026-12-28 (R-JGQCF) The maintainer chose to reject new messages once Stop finds an idle chat agent. Otherwise a
   message could start work during the stop and lose it without consent. A failed stop must let the user try again if the
   sweep has not finished. See `trailing-guarded-desktop-stop-accept-turn.md`.

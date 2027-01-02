@@ -71,8 +71,9 @@ behind these promises are in this module's INTERNALS.
 
 **Delete and terminal hosts**
 
-- R-DCQ1C: Delete ends every terminal host and agent host of the session except one known only by a record skipped under
-  R-M9NRD. Hosts outlive their programs and carry no session marker.
+- R-DCQ1C: Before teardown, Delete (including Delete or seal) checks the agent's ID under the session's lifecycle claim
+  (R-9BG71). Delete ends every terminal host and agent host of the session except one known only by a record skipped
+  under R-M9NRD. Hosts outlive their programs and carry no session marker.
 - R-QNMRT: Delete acts only on what the session records (agent runtime, tab runtimes, launch records), never on a scan
   of the socket directory; it checks every direct-agent launch record before teardown, keeping the active runtime in
   place and the other hosts' checked connections through cleanup, and roots and ends verified unheld recorded agent
@@ -100,8 +101,8 @@ behind these promises are in this module's INTERNALS.
   hidden tab whose host may still run. For a tab record, check the process's full socket argument before sealing or
   sweeping and again at signal time. An unknown process, an unreadable agent-host tag or a refused socket directory
   (R-9K9QQ) refuses every Delete. A known reason to refuse even after confirmation rules out both override kinds (order
-  and read-only check for an unconfirmed launch in detail). An in-place Replace with consent to stop the agent whatever
-  its state follows unconditional Delete's rules for agents' hosts only (R-FWBYQ).
+  and read-only check for an unconfirmed launch in detail). An in-place Replace with consent to end an agent Farhelm
+  can't judge follows unconditional Delete's rules for agents' hosts only (R-FWBYQ).
 - R-FYA95: After sweep, Delete ends terminal and agent hosts by `Shutdown`, counted only once the process or socket is
   gone, else by the verified signal to the adopted process (or the known process under R-JTD92), never targeting a
   replacement. Verified unheld recorded hosts are shut down over their checked connections (detail). The same limits
@@ -123,7 +124,7 @@ behind these promises are in this module's INTERNALS.
 - R-1P2ZG: Some host states keep a session undeletable until a person deals with them (known gap, list in detail).
   Suggest retrying when a fresh warning can cover a listed tab or pending cleanup may finish. Give no retry advice for
   damaged records, unknown processes or unreadable recorded agent hosts. A single session's Delete in the app can
-  recover with a warning in the cases in R-9BG71. An in-place Replace with consent to stop the agent whatever its state
+  recover with a warning in the cases in R-9BG71. An in-place Replace with consent to end an agent Farhelm can't judge
   can end a silent agent's host through its known process under R-JTD92.
 
 **Process markers across versions**
@@ -135,18 +136,19 @@ behind these promises are in this module's INTERNALS.
 
 **Stop**
 
-- R-JGQCF: Before recording intent or signalling, Stop checks every requested guard (verified no-tabs, authoritative
-  exit for ended-agent including direct Error with `agent_ended`, same failed run for non-ended direct Error, and the
-  independent check for a working agent when requested). For a live directly integrated agent, Stop blocks new input
-  except queue-only stops (R-HCKBW) atomically with the liveness and work check. Release the block on refusal or failure
-  before the reap completes. After the reap keep it until the exit is observed. With `refuse_if_tabs_open`, uncertainty
-  about even a hidden tab refuses (R-EQ4P1 limit in detail). A matched failed run still requires Delete's guarded host
-  checks under the request's tab coverage (R-FECXS, R-JTD92). Only a single session's Delete in the app can ask to
-  override a failed-run refusal (R-9BG71).
+- R-JGQCF: Before recording intent or signalling, Stop checks the agent's ID (except a Stop card without target details)
+  and every requested guard (verified no-tabs, authoritative exit for ended-agent including direct Error with
+  `agent_ended`, same failed run for non-ended direct Error, and the independent check for a working agent when
+  requested). For a live directly integrated agent, Stop blocks new input except queue-only stops (R-HCKBW) atomically
+  with the liveness and work check. Release the block on refusal or failure before the reap completes. After the reap
+  keep it until the exit is observed. With `refuse_if_tabs_open`, uncertainty about even a hidden tab refuses (R-EQ4P1
+  limit in detail). A matched failed run still requires Delete's guarded host checks under the request's tab coverage
+  (R-FECXS, R-JTD92). Only a single session's Delete in the app can ask to override a failed-run refusal (R-9BG71). Only
+  an in-place Replace with separate consent can accept an unidentified failure that was shown as unknown (R-FWBYQ).
 - R-2ABHP: Agent-approved Stop is otherwise unrestricted, but every Stop refuses an unconfirmed launch with no main
   terminal (`terminal_less_launch_may_be_live`).
 - R-EY962: Stop guards require compatible peers. Protocol 70 gates the tab and ended-agent flags, protocol 104 gates
-  `failed_run` and protocol 128 gates `refuse_if_working`.
+  `failed_run` and protocol 128 gates `refuse_if_working`. Protocol 136 gates the agent's ID.
 - R-R9KTJ: Stop includes dead-but-unreaped tabs, tries the remaining tabs after a close failure, and returns unresolved
   cleanup, or that open tabs could not be checked (R-06A3M), in `SessionStopped.notice`, shown by the GUI.
 - R-EJ80N: After a timed-out scope probe, Stop and tab close on a recorded scope, tab close of a startup placeholder
@@ -180,6 +182,9 @@ behind these promises are in this module's INTERNALS.
 ## Rules
 
 ### R-DCQ1C: Delete ends every host of the session
+
+Both forms of Delete must still find the requested agent under the lifecycle claim. An absent ID names the session's
+first agent. Even unconditional consent to stop that agent doesn't cover its replacement.
 
 Delete ends every terminal host of the session (`crates/farhelm-supervisor/src/service/session_hosts.rs`), since nothing
 else would: a host outlives its program and carries no session marker, so marker sweeps and scope kills do not reach it.
@@ -345,7 +350,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_uncon
 
 ### R-JTD92: A recorded socket that does not answer usefully
 
-For an in-place Replace with consent to stop the agent whatever its state, apply the same checks and limits as
+For an in-place Replace with consent to end an agent Farhelm can't judge, apply the same checks and limits as
 unconditional Delete to agents' hosts only. Never apply either Delete override (R-FWBYQ).
 
 A recorded host may be stopped, wedged, busy or speaking another protocol. For a terminal host even a valid `Info` with
@@ -403,7 +408,7 @@ review
 
 ### R-FYA95: How hosts are ended
 
-When an in-place Replace has consent to stop the agent whatever its state and Farhelm lost track of that agent, it ends
+When an in-place Replace has consent to end an agent Farhelm can't judge and Farhelm lost track of that agent, it ends
 agents' hosts only, as an unconditional Delete would. Never end a tab. Refuse if an agent's record names a socket held
 by a tab or another session (R-FWBYQ).
 
@@ -570,10 +575,10 @@ the same way. No Restart reaches it: a terminal host's Restart leaves an earlier
 (`crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md`, R-R68CG) and refuses over a later one it cannot
 settle, as a direct agent's Restart refuses that host
 (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-RZ3CE). Only an unconditional Delete or an
-in-place Replace with consent to stop the agent whatever its state ends it (R-JTD92). A session in a sandbox or
-container is deleted with consent to stop its agent unless its row shows a directly integrated agent's Error whose agent
-is not shown as ended, when that consent is limited as R-9BG71 says (R-KDK57), and one showing Error can still be
-removed with its environment (R-9953G, R-0RC7R).
+in-place Replace with consent to end an agent Farhelm can't judge ends it (R-JTD92). A session in a sandbox or container
+is deleted with consent to stop its agent unless its row shows a directly integrated agent's Error whose agent is not
+shown as ended, when that consent is limited as R-9BG71 says (R-KDK57), and one showing Error can still be removed with
+its environment (R-9953G, R-0RC7R).
 
 In the cases in the last two paragraphs, a single session's Delete in the app, except an environment session's, offers
 recovery with a warning (R-9BG71). A force-delete skips unreadable records (R-M9NRD). An unconditional Delete can end a
@@ -622,7 +627,10 @@ enforced_by: test:/crates/farhelm-supervisor/src/service/sweep.rs::a_sweep_passe
 
 ### R-JGQCF: Stop's guards
 
-Stop checks each requested guard under the lifecycle claim before recording intent or signalling anything (R-9BG71).
+Stop checks the agent's ID and each requested guard under the lifecycle claim before recording intent or signalling
+anything (R-9BG71). Only a Stop card that couldn't describe its target can omit the check. An absent ID in a checked
+request requires the session's first agent.
+
 `StopSession.refuse_if_tabs_open` requires a successful listing with no open tabs. A tab hidden because its socket
 disappeared still counts as open until its host is confirmed gone or its shell has exited. This covers both placeholders
 and adopted tabs.
@@ -647,16 +655,17 @@ A direct agent can keep running after its protocol fails. The app sends `failed_
 listing does not show `agent_ended`; one listed with it takes the ended-agent guard like any ended agent. `failed_run`,
 when present, requires the same identified failure as the one displayed, and keeps matching once that run's agent has
 ended, so a request sent while the agent still showed alive is not refused for the exit alone. An unknown identity never
-matches. The identity follows the verified agent host tag (R-KMFRF), even after the agent exits or a failed Restart
-advances the row's generation and restores that host. An unreadable checkpoint can still leave that identity available
-for Delete. Stop refuses with the cause (R-BQ832). If the host has no checkpoint or its tag fails validation, a fresh
-listing can still lack that identity. A guarded Delete from that Error row refuses. If an unconditional Delete could end
-everything in the way, it refuses with `DeleteNeedsUnconditional` and the app asks for unconditional consent for that
-session alone. The app's Stop, Replace, bulk Delete and environment session Delete stay blocked (R-9BG71). An agent's
-Delete or Replace never retries with broader consent. Its card describes what it may stop without displaying a
-particular failed run (R-WEFWM, R-2TJWS). A tag that names another session or cannot be read blocks every Delete
-(R-EEMBV, R-FYA95). An unknown run in the request when the supervisor can identify one or the row now shows something
-else is a plain conflict. A fresh listing can supply the right guard.
+matches except for an in-place Replace with separate consent when the run was shown as unknown and the host still
+reports a failure it can't identify (R-FWBYQ). The identity follows the verified agent host tag (R-KMFRF), even after
+the agent exits or a failed Restart advances the row's generation and restores that host. An unreadable checkpoint can
+still leave that identity available for Delete. Stop refuses with the cause (R-BQ832). If the host has no checkpoint or
+its tag fails validation, a fresh listing can still lack that identity. A guarded Delete from that Error row refuses. If
+an unconditional Delete could end everything in the way, it refuses with `DeleteNeedsUnconditional` and the app asks for
+unconditional consent for that session alone. The app's Stop, Replace, bulk Delete and environment session Delete stay
+blocked (R-9BG71). An agent's Delete or Replace never retries with broader consent. Its card describes what it may stop
+without displaying a particular failed run (R-WEFWM, R-2TJWS). A tag that names another session or cannot be read blocks
+every Delete (R-EEMBV, R-FYA95). An unknown run in the request when the supervisor can identify one or the row now shows
+something else is a plain conflict. A fresh listing can supply the right guard.
 
 A retained create refusal without a host, and a recorded launch error whose host the runtime finds gone before adoption
 (R-1PMHJ), have no run to identify; both list `agent_ended` (`crates/farhelm-supervisor/src/service/status/CONTRACT.md`,
@@ -704,8 +713,9 @@ test:crates/farhelm/tests/e2e/host_creates.rs::stop_refuses_an_unconfirmed_start
 ### R-EY962: Stop guards are not additive
 
 Protocol 70 gates the tab and ended-agent flags on Stop. Protocol 104 gates `failed_run` and protocol 128 gates
-`refuse_if_working`. These changes require compatible peers despite the decode defaults. A peer that omits or ignores a
-guard can close tabs, stop a replacement or interrupt work the user never agreed to stop.
+`refuse_if_working`. Protocol 136 gates the agent's ID. These changes require compatible peers despite the decode
+defaults. A peer that omits or ignores a guard can close tabs, stop a replacement or interrupt work the user never
+agreed to stop.
 
 enforced_by: review
 

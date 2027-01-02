@@ -171,14 +171,15 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   R-P529B).
 - R-VFSWX: Stop and suspend uses typed helm markers and grouped results to distinguish Stop failures, withheld
   suspension, post-Stop recovery and the neutral deadline notice.
-- R-5939G: Beyond R-9BG71, Stop and Stop-and-suspend guard no-tabs, ended-agent and work independently, non-ended direct
-  Errors pin the snapshot's failed run across Stop/Delete/Replace (even with confirmations skipped), and a run or
-  ended-state change requires a fresh action or bulk answer (accepted same-text bulk re-arming gap in detail). When a
-  direct Error counts as ended, Delete and Replace say the agent failed without claiming it ended, may still run or
-  never started. An interruption can require a Delete question even with the nothing-alive guard (R-PAD9D).
+- R-5939G: Stop, Stop and suspend, session Delete, Restart and Replace pin the agent shown. Beyond R-9BG71, Stop and
+  Stop-and-suspend guard no-tabs, ended-agent and work independently, non-ended direct Errors pin the snapshot's failed
+  run across Stop/Delete/Replace (even with confirmations skipped), and a run or ended-state change requires a fresh
+  action or bulk answer (accepted same-text bulk re-arming gap in detail). When a direct Error counts as ended, Delete
+  and Replace say the agent failed without claiming it ended, may still run or never started. An interruption can
+  require a Delete question even with the nothing-alive guard (R-PAD9D).
 - R-M29V6: Plain Replace asks the shared YOLO question unless launch records conflict and cannot be ordered. Its guarded
   answer sends the Replace-with request, marked as copied from the source (R-2ET33), with the original host incarnation,
-  the Delete guard and a Guarded permission selection.
+  the original agent, the Delete guard and a Guarded permission selection.
 - R-GR8HA: The guarded Replace answer reads the source's title and directory from the session's current entry when
   answered, also while a filter leaves the open session's row out (R-4J40Y): a concurrent rename can carry over, and the
   directory stays fixed for that session.
@@ -188,18 +189,18 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   carries the source (a filter alone does not remove the open session, R-4J40Y), the source moves to another host, its
   saved launch changes or becomes disputed, or it gains a draft or a failed or unconfirmed message recovery copy
   (R-WP6AH) the user was not warned about, the desktop sends no Replace and asks the user to choose Replace again. A
-  permanent answer checks before and after saving the host setting. Report a saved change with any Replace failure
-  (timeout and unlisted-source cases in detail).
+  change of agent closes the question unanswered. A permanent answer checks before and after saving the host setting.
+  Report a saved change with any Replace failure (timeout and unlisted-source cases in detail).
 - R-GX1XF: The desktop app's Replace with sends no `intent_key`.
 - R-HTBMC: A single ordinary Delete from a row, the header or its shortcut can ask once on either override marker, even
   when the first question was skipped. Keep the refusal. Ask only if the user hasn't moved on and the session still
   accepts actions (header checks, placement and warning contents in detail). Confirming sends the escalated Delete once
   and never asks again.
-- R-P529B: Desktop environment-session Delete sends `?delete_environment_session=true` (plus `failed_run` for non-ended
-  direct Errors), while whole-environment consent covers all sessions. A reconnect replaces an open whole-environment
-  offer with a fresh session question that explains last-session removal. On a 504 carry-on, a session Delete keeps the
-  helm's words as a neutral notice (R-1CJK0), and a whole-environment Delete drops the pending op and follows pushes
-  (detail).
+- R-P529B: Desktop environment-session Delete sends `?delete_environment_session=true` (plus `expected_agent_instance`
+  when present and `failed_run` for non-ended direct Errors), while whole-environment consent covers all sessions. A
+  reconnect replaces an open whole-environment offer with a fresh session question that explains last-session removal.
+  On a 504 carry-on, a session Delete keeps the helm's words as a neutral notice (R-1CJK0), and a whole-environment
+  Delete drops the pending op and follows pushes (detail).
 
 ## Rules
 
@@ -612,6 +613,12 @@ test:bulk_environment_tests.rs::only_a_marked_deadline_is_neutral
 
 Refines R-7KJS4 and R-9BG71.
 
+Stop (including Stop and suspend), session Delete (including an override), Restart and Replace keep the agent the user
+acted on, including for marked sessions, skipped questions and both launchers. No instance ID means the first agent. A
+filter hiding the row doesn't release this check. Close a single agent's question if another agent takes over. A bulk
+question can change in place (R-BW9DK), but a batch already under way can't switch targets. Deleting the whole
+environment covers every agent in it (R-P529B).
+
 Stop sets the tab guard when the row shows no tabs and the ended-agent guard when it shows an ended agent, including a
 terminal agent's Error. Stop and suspend sends the same guards. Skipping a question keeps both guards. Unless the user
 skips session confirmations or the question covered work on this target, also refuse if the agent is working when the
@@ -633,6 +640,8 @@ Accepted gap: that fresh answer needs only one frame of the reworded question on
 failed with the same error text, the user sees no change, and Confirm then carries the newer run (R-G7ACS).
 
 enforced_by: test:lifecycle_tests.rs::stop_asks_about_work_and_tabs_and_carries_what_its_row_showed,
+test:lifecycle_tests.rs::a_stop_question_ends_with_its_agent, test:delete.rs::delete_overrides_keep_the_displayed_agent,
+test:bulk_start_tests.rs::a_waiting_restart_skips_a_replacement_agent,
 test:lifecycle_tests.rs::an_idle_stop_refused_by_the_host_does_not_prompt_again,
 test:lifecycle_tests.rs::a_live_shell_asks_without_tabs_unless_skipped,
 test:bulk_tests.rs::a_tabless_bulk_stop_asks_once_and_keeps_the_idle_rows_guard,
@@ -666,14 +675,16 @@ test:lifecycle_tests.rs::a_moved_yolo_questions_guarded_answer_sends_the_frozen_
 
 ### R-WCVME: A source that changed before the answer gets a note, not a Replace
 
+If the listing shows a different agent, retire the waiting question and unlock editing even if a filter hid the row.
+
 The read-only prompt box (R-DEXZZ) prevents typing a new draft while the question waits. A message already sent can
 still fail or go unconfirmed. Check each recovery copy against what the original warning covered, including the initial
 message and interrupted queued prompts (R-WP6AH). A warning about an earlier draft or another recovery copy never covers
 a new one. Cancelling the question leaves no refusal note.
 
 A permanent answer checks again after the host has saved the setting. Because the listing can lag behind the host, the
-one-time and the permanent answer also send the launch that the question showed, and the helm refuses the Replace, with
-nothing created, if the session's launch on the host differs (`crates/farhelm-helm/src/sessions/INTERNALS.md`, R-QT4W7).
+one-time and the permanent answer also send the agent and launch that the question showed, and the helm refuses the
+Replace, with nothing created, if either differs on the host (`crates/farhelm-helm/src/sessions/INTERNALS.md`, R-QT4W7).
 If a permanent answer saved the setting and the Replace is then refused or fails, in this check, in the app (such as for
 a host change in flight) or at the helm, the session's message also says that the host now starts YOLO sessions without
 asking. A Replace whose reply timed out (`HelmMarker::HostReplyBound`) goes on. Its message gets no note about the
@@ -726,12 +737,12 @@ review
 ### R-P529B: Environment session Delete on the wire and after a 504
 
 Beyond R-6T8VQ, the request is `DELETE /api/sessions/{id}?delete_environment_session=true` (`environment_delete.rs`),
-with `failed_run` when R-5939G requires it, so never for a row that shows its agent ended. The separate
-whole-environment confirmation covers all sessions and runs. When the sandbox or container reconnects while the user
-decides about session deletion, withdraw that offer and require fresh per-session consent, including the last-session
-consequence. A timely success can show the remaining-session count and any cleanup notice. After a 504 that says the
-Delete carries on, R-1CJK0 covers the notice a session Delete keeps and the missing count and R-6T8VQ the
-whole-environment Delete that is not offered at once. R-19PR4 covers both for containers.
+with `expected_agent_instance` when listed and `failed_run` when R-5939G requires it, so never a run for a row that
+shows its agent ended. The separate whole-environment confirmation covers all sessions and runs. When the sandbox or
+container reconnects while the user decides about session deletion, withdraw that offer and require fresh per-session
+consent, including the last-session consequence. A timely success can show the remaining-session count and any cleanup
+notice. After a 504 that says the Delete carries on, R-1CJK0 covers the notice a session Delete keeps and the missing
+count and R-6T8VQ the whole-environment Delete that is not offered at once. R-19PR4 covers both for containers.
 
 enforced_by: test:environment_delete_tests.rs::each_lane_sends_its_own_flag_as_environment_delete_work,
 test:environment_delete_tests.rs::reconnect_before_a_rows_answer_replaces_the_whole_container_offer,

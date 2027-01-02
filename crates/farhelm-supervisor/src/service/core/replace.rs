@@ -19,8 +19,8 @@ use farhelm_proto::{
 
 pub(super) use super::replace_start::Stopped;
 use super::{
-    SessionEntry, Supervisor, canonical_cwd_text, check_failed_run, ensure_cwd_identity,
-    ensure_cwd_usable, ensure_title_printable, relaunch::ReplaceFailure, require_active_launch,
+    SessionEntry, Supervisor, canonical_cwd_text, ensure_cwd_identity, ensure_cwd_usable,
+    ensure_title_printable, relaunch::ReplaceFailure, require_active_launch,
     require_supported_launch, resume_goal::Resume, runs_direct, truncate_for_error,
     validate_launch_start,
 };
@@ -30,10 +30,6 @@ use crate::store::LastOutcome;
 
 /// Who requested the replacement determines which preconditions apply.
 /// Only the app's single-session request can name a conversation.
-#[allow(
-    dead_code,
-    reason = "Milestone 6 connects the callers of in-place Replace"
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Source {
     App,
@@ -43,10 +39,6 @@ pub(crate) enum Source {
 
 /// Permission to stop the old agent. Even Always is subject to the
 /// caller's launch and failed-run checks.
-#[allow(
-    dead_code,
-    reason = "Milestone 6 connects the callers of in-place Replace"
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Consent {
     Ended,
@@ -54,11 +46,23 @@ pub(crate) enum Consent {
     Always,
 }
 
-/// Only these two observations during ordinary settlement warrant
+/// The caller can ask for permission and retry this same launch.
+/// Keep this distinct from conflicts that no answer can resolve.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Farhelm can't verify this agent's state. Confirm that you want to end it before trying Replace again."
+)]
+pub(crate) struct NeedsUnknownConsent;
+
+/// Only these observations during ordinary settlement warrant
 /// trying the stronger cleanup. A failed pin, for instance, must refuse
 /// even if the caller is willing to stop a working agent.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum NeedsCleanup {
+    /// No host accounted for the launch. Check its scopes even if
+    /// the recorded exit still stands.
+    #[error("Farhelm couldn't find the old agent's host.")]
+    LostRuntime,
     #[error(
         "Another agent started in this session after the one shown. Farhelm couldn't replace it."
     )]
@@ -82,19 +86,8 @@ pub(super) fn unknown_agent(entry: &SessionEntry) -> bool {
 }
 
 impl Consent {
-    /// A host found during settlement can prove its child is running
-    /// without saying what it's doing. Neither an exit nor an idle
-    /// reading on the listed run covers that other launch.
-    pub(super) fn check_unobserved(self) -> anyhow::Result<()> {
-        ensure!(
-            self == Self::Always,
-            "Another launch of this session is still running. Farhelm can't tell whether it is working."
-        );
-        Ok(())
-    }
-
-    /// Apply to each running agent found in settlement as well as the
-    /// one listed. A leftover background process alone isn't an agent.
+    /// Apply only to the listed run. Settlement verifies the identity
+    /// of leftovers separately (R-FWBYQ).
     pub(super) fn check(self, running: bool, working: bool) -> anyhow::Result<()> {
         ensure!(
             !running || self != Self::Ended,
@@ -127,11 +120,49 @@ pub(crate) struct ReplaceRequest {
     pub(crate) extra_instructions: Option<String>,
     pub(crate) setup_persistent_hooks: bool,
     pub(crate) consent: Consent,
+    /// Permission to end a run whose state Farhelm can't establish.
+    /// Even Always only answers the question about work.
+    pub(crate) allow_unknown: bool,
     pub(crate) failed_run: Option<FailedRun>,
     /// The real path the caller approved, even for a session that
     /// predates recording the real path. Required for an agent's request.
     pub(crate) approved_cwd: Option<String>,
     pub(crate) source: Source,
+}
+
+/// Keep the caller's observations and both answers intact until we can
+/// check them against the session under its lifecycle lock.
+impl From<farhelm_proto::ReplaceAgentRequest> for ReplaceRequest {
+    fn from(request: farhelm_proto::ReplaceAgentRequest) -> Self {
+        use farhelm_proto::{ReplaceConsent, ReplaceSource};
+        Self {
+            session_id: request.session_id,
+            expected_generation: request.expected_generation,
+            expected_agent_instance: request.expected_agent_instance,
+            expected_launch: request.expected_launch,
+            launch: request.launch,
+            named_start: request.named_start,
+            goal_consent: request.goal_consent,
+            prompt: request.prompt,
+            synthetic_prompt: request.synthetic_prompt,
+            title: request.title,
+            extra_instructions: request.extra_instructions,
+            setup_persistent_hooks: request.setup_persistent_hooks,
+            consent: match request.consent {
+                ReplaceConsent::Ended => Consent::Ended,
+                ReplaceConsent::Idle => Consent::Idle,
+                ReplaceConsent::Always => Consent::Always,
+            },
+            allow_unknown: request.allow_unknown,
+            failed_run: request.failed_run,
+            approved_cwd: request.approved_cwd,
+            source: match request.source {
+                ReplaceSource::App => Source::App,
+                ReplaceSource::Bulk => Source::Bulk,
+                ReplaceSource::Agent => Source::Agent,
+            },
+        }
+    }
 }
 
 /// Only this launch may use the resolved command, credential snapshot
@@ -184,6 +215,30 @@ impl ReplaceRequest {
         Ok(argv)
     }
 
+    /// Losing a runtime needn't invalidate a recorded exit. Conversely,
+    /// a readable screen doesn't establish that a launch was confirmed.
+    pub(super) fn check_unknown(&self, entry: &SessionEntry) -> anyhow::Result<()> {
+        if !self.allow_unknown {
+            let reading = entry.direct.as_ref().map(|old| old.reading());
+            let shown = status::agent_info_with_direct(entry, reading.as_ref());
+            ensure!(shown.agent_known_ended(), NeedsUnknownConsent);
+        }
+        Ok(())
+    }
+
+    /// An unidentified failure can match only another unidentified
+    /// failure of this launch. A healthy chat can also have no run ID.
+    pub(super) fn check_failure(&self, current: Option<FailedRun>) -> anyhow::Result<()> {
+        let Some(expected) = self.failed_run else {
+            return Ok(());
+        };
+        if expected == FailedRun::Unknown && current == Some(FailedRun::Unknown) {
+            ensure!(self.allow_unknown, NeedsUnknownConsent);
+            return Ok(());
+        }
+        expected.check(current).map_err(anyhow::Error::msg)
+    }
+
     /// A failed chat can keep running and can exit before the user
     /// answers. Compare the raw identity even after that exit.
     pub(super) fn check_consent(
@@ -192,8 +247,8 @@ impl ReplaceRequest {
         running: bool,
         working: bool,
     ) -> anyhow::Result<()> {
-        if let Some(expected) = self.failed_run {
-            check_failed_run(entry, expected).map_err(anyhow::Error::msg)?;
+        if self.failed_run.is_some() {
+            self.check_failure(status::entry_info_and_failed_run(entry).1)?;
         }
         self.consent.check(running, working)
     }
@@ -337,11 +392,16 @@ impl ReplaceRequest {
             "Farhelm couldn't list this session's launches. Try again."
         );
         if unknown_agent(entry) {
-            ensure!(self.consent == Consent::Always, NeedsCleanup::Unreadable);
             if let Some(old) = &entry.direct {
-                super::direct_agents::check_lost_chat(self, &old.status())?;
+                super::direct_agents::check_lost_chat(
+                    super::direct_agents::ChatFailure::of(entry),
+                    self,
+                    &old.status(),
+                )?;
+            } else {
+                self.check_consent(entry, false, false)?;
             }
-            return self.check_consent(entry, false, false);
+            return self.check_unknown(entry);
         }
         if let Some(old) = &entry.direct {
             let reading = old.status();
@@ -398,25 +458,18 @@ impl ReplaceRequest {
 }
 
 impl Supervisor {
-    /// Finish even if the caller disconnects while waiting for the old
-    /// agent. This task owns admission. A future handler must take no
-    /// second slot. Before dispatching a user request, arrange the approval
+    /// Spawn before returning so even a disconnect before the first poll
+    /// of the reply waiter leaves the task running. This task owns admission.
+    /// Before dispatching a user request, arrange the approval
     /// exclusion in R-2K7GT and end any environment launch wait per R-XMMNT.
     /// Leave both alone for an agent request. Two agents can ask to replace
     /// each other, each already holding its own lock.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "Milestone 6 connects the callers of in-place Replace"
-        )
-    )]
-    pub(crate) async fn replace_agent(
+    pub(crate) fn replace_agent(
         self: &Arc<Self>,
         request: ReplaceRequest,
-    ) -> Result<SessionInfo, ReplaceFailure> {
+    ) -> impl Future<Output = Result<SessionInfo, ReplaceFailure>> + use<> {
         let sup = Arc::clone(self);
-        tokio::spawn(async move {
+        let mutation = tokio::spawn(async move {
             let argv = request.validate(&sup)?;
             let id = &request.session_id;
             let _fence = match request.source {
@@ -468,13 +521,39 @@ impl Supervisor {
             } else {
                 None
             };
-            sup.stop_and_replace(&entry, &request, prepared, &lifecycle, files)
-                .await
-        })
-        .await
-        // A panic can precede even the first check. Keep the join
-        // failure separate from an unclear start after a known stop.
-        .map_err(ReplaceFailure::TaskFailed)?
+            let mut result = sup
+                .stop_and_replace(&entry, &request, prepared, &lifecycle, files)
+                .await;
+            if let Err(ReplaceFailure::Stopped(record) | ReplaceFailure::Restored(record)) =
+                &mut result
+            {
+                // Undo publishes a different entry. Read the same offer as
+                // List while another lifecycle operation still can't race us.
+                let current = sup.sessions.lock().await.get(id).cloned();
+                record.restart_offered = !record.deleted
+                    && current.is_some_and(|entry| {
+                        status::entry_info(&entry).restart_offer.can_restart()
+                    });
+            }
+            let reply = match &mut result {
+                Ok(session) => Some(session),
+                Err(ReplaceFailure::Published(_, session)) => Some(session.as_mut()),
+                Err(_) => None,
+            };
+            if let Some(reply) = reply {
+                // A terminal starts with Unknown. It could even have exited
+                // during old-host cleanup or the checkout metadata read.
+                let current = sup.sessions.lock().await.get(id).cloned();
+                if let Some(entry) = current {
+                    let mut listed = status::entry_info(&entry);
+                    listed.github_repo = reply.github_repo.take();
+                    listed.working_copy = reply.working_copy.take();
+                    *reply = listed;
+                }
+            }
+            result
+        });
+        async move { mutation.await.map_err(ReplaceFailure::TaskFailed)? }
     }
 
     /// Both stop paths call this again after settlement. The lifecycle

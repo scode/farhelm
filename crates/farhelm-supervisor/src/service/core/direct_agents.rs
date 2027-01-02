@@ -86,7 +86,7 @@ use tracing::{info, warn};
 use super::host_handover::{LaterLaunch, LaterLaunches, stand_for_later_launch};
 use super::host_launch::{EndedStart, HostLeft, HostSpawnFailure, agent_host_child_env};
 use super::relaunch::{self, NewAgent, OldAgent, Opening, RelaunchFailure, Started};
-use super::replace::{Consent, NeedsCleanup, ReplaceRequest, Source};
+use super::replace::{NeedsCleanup, NeedsUnknownConsent, ReplaceRequest, Source};
 use super::replace_start::FreshAgent;
 use super::{
     FarhelmArgsMode, LaunchesClosed, PreparedLaunch, SessionEntry, ShellSource, Supervisor,
@@ -962,6 +962,13 @@ enum RefusedAction {
     Delete,
 }
 
+/// A failed host shutdown can leave a chat's record behind even after
+/// the sweep proved its agent stopped. Keep the proof for Replace.
+enum ChatStopFailure {
+    Sweep(anyhow::Error),
+    AfterSweep(anyhow::Error),
+}
+
 /// The Restart wording exercised by the recovery-message tests.
 #[cfg(test)]
 pub(super) fn history_read_refusal(
@@ -1622,7 +1629,7 @@ pub(super) fn retrying_host_refusal_for(
 /// ([`Supervisor::settle_earlier_agent_hosts`]).
 #[derive(Default)]
 pub(crate) struct EarlierLaunches {
-    /// At the highest consent, losing the history still leaves a host
+    /// With permission to discard unreadable history there is still a host
     /// to end. Keep its identity and its pin through the sweep.
     discard_unreadable: Option<super::replace::Source>,
     /// Even a missing record can leave a scope. Only a lost agent's
@@ -3332,9 +3339,8 @@ impl Supervisor {
     /// hosts checked before it are left running with their records, since
     /// none was ended.
     ///
-    /// For Replace, every running child needs consent. A spare terminal
-    /// can never supply a work reading here. Leave the chat check to the
-    /// caller, which can still recover a reading from the newest host.
+    /// For Replace, a verified spare contributes a sweep root even
+    /// without a work reading. Leave the listed run to the caller.
     pub(super) async fn settle_earlier_agent_hosts(
         &self,
         id: &str,
@@ -3351,14 +3357,13 @@ impl Supervisor {
             Some((_, files, _)) => files.clone(),
             None => self.launch_files_of(id).await?,
         };
-        let cleanup = replace.filter(|(request, _, _)| {
-            request.consent == Consent::Always && request.source != Source::Bulk
-        });
+        let cleanup = replace
+            .filter(|(request, _, _)| request.allow_unknown && request.source != Source::Bulk);
         let replace = replace.map(|(request, _, _)| request);
         let mut spares = crate::service::session_hosts::LaunchFiles::default();
         let mut earlier = EarlierLaunches {
             discard_unreadable: replace
-                .filter(|request| request.consent == Consent::Always)
+                .filter(|request| request.allow_unknown)
                 .map(|request| request.source),
             highest: files.highest,
             retire_profiles: files.has_profile_record,
@@ -3435,7 +3440,7 @@ impl Supervisor {
                     && match error.downcast_ref::<NeedsCleanup>() {
                         Some(NeedsCleanup::Unreadable) => true,
                         Some(NeedsCleanup::OtherAgent) => request.source != Source::Agent,
-                        None => false,
+                        Some(NeedsCleanup::LostRuntime) | None => false,
                     }
                 {
                     spares.records.push(path);
@@ -3550,10 +3555,6 @@ impl Supervisor {
         let (child, info) = pin_child(&mut *connection).await?;
         match child {
             Child::Running(root) => {
-                // No runtime can tell whether a spare terminal is idle.
-                if let Some(request) = replace {
-                    request.consent.check_unobserved()?;
-                }
                 earlier.roots.push(root);
             }
             Child::Reaped => {}
@@ -3771,6 +3772,9 @@ impl Supervisor {
                         keep_until_publish: false,
                     });
                     return Ok(None);
+                }
+                if action == RefusedAction::Replace {
+                    return Err(NeedsUnknownConsent.into());
                 }
                 // No need to check undeletable_direct_host here. A runtime
                 // that refused its host for good already failed
@@ -5099,7 +5103,7 @@ impl Supervisor {
                 entry,
                 earlier,
                 RefusedAction::Restart,
-                |reading, socket, _| {
+                |reading, socket, _, _| {
                     if !restart_may_close(reading, stop_if_running) {
                         return Err(restart_close_refusal(reading, socket, stop_if_running).into());
                     }
@@ -5198,7 +5202,10 @@ impl Supervisor {
         let stopped_agent = root.is_some() || recovered_running;
         let may_have_run = was_running || root.is_some() || !earlier.roots.is_empty();
         self.stop_closed_chat(entry, &mut earlier, root, false, RefusedAction::Restart)
-            .await?;
+            .await
+            .map_err(|failure| match failure {
+                ChatStopFailure::Sweep(error) | ChatStopFailure::AfterSweep(error) => error,
+            })?;
 
         // `check_restart_scope` has found a usable manager, so this does not
         // fail; if it did, the session would keep its previous run.
@@ -5293,16 +5300,31 @@ impl Supervisor {
             .await?;
         self.recheck_bulk_replace(entry, request).await?;
         let (mut earlier, recovered) = self
-            .recover_chat(entry, earlier, RefusedAction::Replace, |reading, _, run| {
-                // Neither bulk check could see this detached run. A
-                // resumable capture would already have refused, so
-                // any usable ID recovered here needs protecting.
-                if request.source == super::replace::Source::Bulk {
-                    super::check_bulk_conversation(entry, run.conversation.as_deref(), None)?;
-                    super::check_bulk_chat_status(&reading.status)?;
-                }
-                check_chat_replacement(request, reading)
-            })
+            .recover_chat(
+                entry,
+                earlier,
+                RefusedAction::Replace,
+                |reading, _, run, generation| {
+                    // Neither bulk check could see this detached run. A
+                    // resumable capture would already have refused, so
+                    // any usable ID recovered here needs protecting.
+                    if request.source == super::replace::Source::Bulk {
+                        super::check_bulk_conversation(entry, run.conversation.as_deref(), None)?;
+                        super::check_bulk_chat_status(&reading.status)?;
+                    }
+                    // A settled host can be the only surviving copy of an
+                    // earlier chat. Its activity says nothing about the run
+                    // whose stop the user approved.
+                    if generation != entry.generation
+                        || (entry.direct.is_none()
+                            && crate::service::status::agent_info_with_direct(entry, None)
+                                .agent_known_ended())
+                    {
+                        return Ok(());
+                    }
+                    check_chat_replacement(ChatFailure::of(entry), request, reading)
+                },
+            )
             .await?;
         if entry.direct.is_none()
             && earlier.carried.is_none()
@@ -5311,13 +5333,16 @@ impl Supervisor {
         {
             // No host accounted for this run, and no spare has already
             // made us check the scopes with no record left.
-            return Err(ReplaceFailure::Refused(NeedsCleanup::Unreadable.into()));
+            return Err(ReplaceFailure::Refused(NeedsCleanup::LostRuntime.into()));
         }
 
-        let checked = match check_other_chat_launches(entry, request, &earlier) {
-            Ok(()) => self.recheck_replace_goal(request, prepared).await,
-            Err(error) => Err(error),
-        };
+        let checked = async {
+            if entry.direct.is_none() {
+                request.check_consent(entry, false, false)?;
+            }
+            self.recheck_replace_goal(request, prepared).await
+        }
+        .await;
         if let Err(refusal) = checked {
             // Even an idle chat needs reconnecting if another launch
             // or a change to the requested conversation vetoes the stop.
@@ -5329,11 +5354,12 @@ impl Supervisor {
             }
             return Err(refusal.into());
         }
+        let failure = ChatFailure::of(entry);
         self.close_chat(
             entry,
-            |reading| check_chat_replacement(request, reading).is_ok(),
+            |reading| check_chat_replacement(failure, request, reading).is_ok(),
             |reading, _| {
-                check_chat_replacement(request, reading)
+                check_chat_replacement(failure, request, reading)
                     .expect_err("the same reading refused the close")
             },
         )
@@ -5366,7 +5392,10 @@ impl Supervisor {
             RefusedAction::Replace,
         )
         .await
-        .map_err(ReplaceFailure::Stopped)?;
+        .map_err(|failure| match failure {
+            ChatStopFailure::Sweep(error) => ReplaceFailure::StopUnclear(error),
+            ChatStopFailure::AfterSweep(error) => ReplaceFailure::stopped(error),
+        })?;
 
         // A model change could have completed during settlement. Only
         // the old run's undo can use it. The conversation seen above is
@@ -5392,7 +5421,7 @@ impl Supervisor {
             .await
         {
             stopped.old.refused(self).await;
-            return Err(ReplaceFailure::Stopped(error.context(
+            return Err(ReplaceFailure::stopped(error.context(
                 "The old agent stopped, but Farhelm couldn't save its model and effort.",
             )));
         }
@@ -5440,7 +5469,7 @@ impl Supervisor {
         entry: &SessionEntry,
         mut earlier: EarlierLaunches,
         action: RefusedAction,
-        check: impl FnOnce(&ClosingReading, &Path, &CarriedRun) -> anyhow::Result<()>,
+        check: impl FnOnce(&ClosingReading, &Path, &CarriedRun, i64) -> anyhow::Result<()>,
     ) -> anyhow::Result<(EarlierLaunches, Option<CarriedRun>)> {
         let Some((run, reading)) = self
             .read_newest_settled_host(entry, entry.direct.as_ref(), &mut earlier, action)
@@ -5452,7 +5481,7 @@ impl Supervisor {
             .carried
             .take()
             .expect("a successful read kept its host");
-        if let Err(refusal) = check(&reading, &host.socket, &run) {
+        if let Err(refusal) = check(&reading, &host.socket, &run, host.generation) {
             drop(earlier);
             self.reconnect_working_chat(entry, host).await;
             return Err(refusal);
@@ -5556,7 +5585,7 @@ impl Supervisor {
         running: Option<ProcessRoot>,
         restore_unknown: bool,
         action: RefusedAction,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), ChatStopFailure> {
         use super::{ErrorKind, RequestError};
         let verb = action.verb();
         if let Err(error) = self
@@ -5564,13 +5593,15 @@ impl Supervisor {
             .await
         {
             self.reopen_previous_runtime(entry, None).await;
-            return Err(anyhow::Error::msg(super::cleanup_failure(
-                &error,
-                if action == RefusedAction::Restart {
-                    super::CleanupAction::Restart
-                } else {
-                    super::CleanupAction::Stop
-                },
+            return Err(ChatStopFailure::Sweep(anyhow::Error::msg(
+                super::cleanup_failure(
+                    &error,
+                    if action == RefusedAction::Restart {
+                        super::CleanupAction::Restart
+                    } else {
+                        super::CleanupAction::Stop
+                    },
+                ),
             )));
         }
         // The closed runtime can't report who stopped its agent. Record
@@ -5606,7 +5637,7 @@ impl Supervisor {
             // even after the original socket comes back for a retry.
             self.check_kept_chat_host(entry, old).await.context(
                 "The old agent stopped. Farhelm couldn't verify its host. Nothing was replaced. Try again.",
-            )?;
+            ).map_err(ChatStopFailure::AfterSweep)?;
         }
         let result = match earlier.discard_unreadable {
             Some(source) => {
@@ -5626,14 +5657,16 @@ impl Supervisor {
         if let Err(error) = result {
             self.reopen_previous_runtime(entry, None).await;
             let whose = settled_process(entry);
-            return Err(RequestError::new(
-                ErrorKind::Conflict,
-                format!(
-                    "Farhelm stopped the agent's processes but couldn't confirm that {whose} \
-                     recorded for this session ended ({error:#}). Nothing was {verb}. Try again."
-                ),
-            )
-            .into());
+            return Err(ChatStopFailure::AfterSweep(
+                RequestError::new(
+                    ErrorKind::Conflict,
+                    format!(
+                        "Farhelm stopped the agent's processes but couldn't confirm that {whose} \
+                         recorded for this session ended ({error:#}). Nothing was {verb}. Try again."
+                    ),
+                )
+                .into(),
+            ));
         }
         Ok(())
     }
@@ -5665,27 +5698,6 @@ impl Supervisor {
     }
 }
 
-/// Recovery took the host it read out of the list. No other chat
-/// supplied a work reading. Even a session listed as exited can have
-/// another live agent here, and it may be working.
-fn check_other_chat_launches(
-    entry: &SessionEntry,
-    request: &ReplaceRequest,
-    earlier: &EarlierLaunches,
-) -> anyhow::Result<()> {
-    if earlier
-        .hosts
-        .iter()
-        .any(|host| host.info.child_exit.is_none())
-    {
-        request.consent.check_unobserved()?;
-    }
-    if entry.direct.is_none() {
-        request.check_consent(entry, false, false)?;
-    }
-    Ok(())
-}
-
 /// A recovered host has already merged the prompts its last checkpoint
 /// missed. A failed start can also leave only a copy in memory, with no
 /// runtime at all. Take the queue only after closing input.
@@ -5713,19 +5725,67 @@ pub(super) fn replacement_chat_state(
     (conversation, run.undelivered_only())
 }
 
-/// An unconditional stop still has to name the same failed run and
+/// Take the launch's part of the listing before closing input. The
+/// close holds the runtime lock and must decide from the closing
+/// reading alone whether the chat itself failed and which run it was.
+#[derive(Clone, Copy)]
+pub(super) enum ChatFailure {
+    Withheld,
+    Launch,
+    Runtime { user_ended: bool },
+}
+
+impl ChatFailure {
+    /// A launch error can outlive the runtime, including an error
+    /// cached while its write to the store is pending. Ask the listing
+    /// what it would show without a runtime to report its own failure.
+    pub(super) fn of(entry: &SessionEntry) -> Self {
+        if entry.run.recovery.unreadable() {
+            Self::Withheld
+        } else if crate::service::status::agent_info_with_direct(entry, None)
+            .failed_run()
+            .is_some()
+        {
+            Self::Launch
+        } else {
+            Self::Runtime {
+                user_ended: stopped_by_user(&entry.run.outcome.lock().unwrap()),
+            }
+        }
+    }
+
+    /// The protocol can see a Stop during startup as a failure to open.
+    /// Suppress that report just as the listing does (R-BDDCN).
+    fn run(self, status: &DirectStatus) -> Option<FailedRun> {
+        let failed = match self {
+            Self::Withheld => false,
+            Self::Launch => true,
+            Self::Runtime { user_ended } => status.core.as_ref().is_some_and(|core| {
+                core.error.is_some() && !(user_ended && core.ended_before_opening)
+            }),
+        };
+        failed.then(|| status.run_id().unwrap_or(FailedRun::Unknown))
+    }
+}
+
+/// Even a lost agent has to match the same failed run and
 /// respect ownership refusals. The runtime can learn either during
 /// settlement, so repeat the check in the same lock as the close.
 pub(super) fn check_lost_chat(
+    failure: ChatFailure,
     request: &ReplaceRequest,
     status: &DirectStatus,
 ) -> anyhow::Result<()> {
-    if let Some(expected) = request.failed_run {
-        expected
-            .check(status.run_id())
-            .map_err(anyhow::Error::msg)?;
-    }
+    request.check_failure(failure.run(status))?;
     let Some(stopped) = status.stopped_for_good() else {
+        if let Some(running) = status.agent_running() {
+            request.consent.check(
+                running,
+                status
+                    .session_status()
+                    .reports_work(status.has_background_work()),
+            )?;
+        }
         return Ok(());
     };
     // The held socket isn't contacted again until after the sweep.
@@ -5734,18 +5794,20 @@ pub(super) fn check_lost_chat(
     if stopped == Stopped::Tab {
         anyhow::bail!(stopped.cause());
     }
-    if let Stopped::OtherAgent { generation } = stopped
-        && request.source == super::replace::Source::Agent
-        && generation >= request.expected_generation
-    {
-        return Err(super::host_restart::other_agent_replace_refusal());
-    }
     if !stopped.delete_ends_host() {
         anyhow::bail!(stopped_direct_refusal(
             status.run_id().is_none(),
             stopped,
             RefusedAction::Replace
         ));
+    }
+    if let Stopped::OtherAgent { generation } = stopped
+        && generation >= request.expected_generation
+    {
+        if request.source == Source::Agent {
+            return Err(super::host_restart::other_agent_replace_refusal());
+        }
+        anyhow::ensure!(request.allow_unknown, NeedsUnknownConsent);
     }
     Ok(())
 }
@@ -5754,15 +5816,12 @@ pub(super) fn check_lost_chat(
 /// failed run here would try to lock the same runtime again. The run ID
 /// survives an exit, even when the agent failed while still running.
 fn check_chat_replacement(
+    failure: ChatFailure,
     request: &ReplaceRequest,
     reading: &ClosingReading,
 ) -> anyhow::Result<()> {
     let status = &reading.status;
-    if let Some(expected) = request.failed_run {
-        expected
-            .check(status.run_id())
-            .map_err(anyhow::Error::msg)?;
-    }
+    request.check_failure(failure.run(status))?;
     if let Some(stopped) = status.stopped_for_good() {
         anyhow::bail!(stopped_direct_refusal(
             status.run_id().is_none(),

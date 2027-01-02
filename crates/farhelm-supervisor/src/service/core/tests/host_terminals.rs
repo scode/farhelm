@@ -339,7 +339,7 @@ async fn an_unreadable_host_records_nothing_and_its_verbs_refuse() {
         );
     }
     let refused = sup
-        .prompt_session("s1", "hello")
+        .prompt_session("s1", None, "hello")
         .await
         .expect_err("an unreadable host takes no prompt");
     assert!(
@@ -1120,6 +1120,7 @@ async fn bulk_replace_keeps_the_source_on_a_retry_and_on_a_late_resume() {
         control_reply(
             &sup,
             ControlMsg::DeleteSession {
+                expected_agent_instance: None,
                 force_damaged_records: false,
                 req_id: 1,
                 session_id: "s1".into(),
@@ -1546,6 +1547,7 @@ async fn bulk_replace_takes_a_session_whose_report_lost_its_terminal() {
     let reply = control_reply(
         &sup,
         ControlMsg::DeleteSession {
+            expected_agent_instance: None,
             force_damaged_records: false,
             req_id: 1,
             session_id: "s1".into(),
@@ -2151,6 +2153,7 @@ async fn bulk_replace_finishes_when_the_last_tab_closed_after_admission() {
     let stopped = control_reply(
         &sup,
         ControlMsg::StopSession {
+            expected_agent: farhelm_proto::AgentTarget::Exact(None),
             failed_run: None,
             req_id: 1,
             session_id: id.clone(),
@@ -2186,6 +2189,7 @@ async fn bulk_replace_finishes_when_the_last_tab_closed_after_admission() {
         control_reply(
             &sup,
             ControlMsg::DeleteSession {
+                expected_agent_instance: None,
                 force_damaged_records: false,
                 req_id: 2,
                 session_id: id.clone(),
@@ -2241,6 +2245,7 @@ async fn unconfirmed_stop_rechecks_terminal_work() {
     assert_eq!(shown.status, SessionStatus::Idle);
     assert!(shown.tabs.iter().any(|shown| shown.id == tab.id));
     let stop = |req_id| ControlMsg::StopSession {
+        expected_agent: farhelm_proto::AgentTarget::Exact(None),
         req_id,
         session_id: shown.id.clone(),
         failed_run: None,
@@ -2307,6 +2312,7 @@ async fn bulk_restart_refuses_a_live_idle_agent() {
     let reply = control_reply(
         &sup,
         ControlMsg::RestartSession {
+            expected_agent_instance: None,
             req_id: 1,
             session_id: "s1".into(),
             bulk: true,
@@ -2412,7 +2418,7 @@ async fn a_prompt_to_a_host_agent_is_gated_on_its_paste_mode() {
         .insert("s1".to_string(), Arc::new(entry));
 
     let refused = sup
-        .prompt_session("s1", "first\nsecond")
+        .prompt_session("s1", None, "first\nsecond")
         .await
         .expect_err("paste mode is off");
     assert!(
@@ -2436,7 +2442,7 @@ async fn a_prompt_to_a_host_agent_is_gated_on_its_paste_mode() {
         "premise: the large paste does not fit one input"
     );
     for prompt in [small, large] {
-        sup.prompt_session("s1", &prompt)
+        sup.prompt_session("s1", None, &prompt)
             .await
             .expect("the prompt is delivered");
         expected.extend_from_slice(b"\x1b[200~");
@@ -2541,6 +2547,7 @@ async fn a_stop_before_the_exit_record_records_no_launch_failure() {
     let reply = control_reply(
         &sup,
         ControlMsg::StopSession {
+            expected_agent: farhelm_proto::AgentTarget::Exact(None),
             failed_run: None,
             req_id: 1,
             session_id: "s1".to_string(),
@@ -2614,6 +2621,7 @@ async fn a_stop_classifies_a_host_launch_from_its_exit_record() {
             control_reply(
                 &sup,
                 ControlMsg::StopSession {
+                    expected_agent: farhelm_proto::AgentTarget::Exact(None),
                     failed_run: None,
                     req_id: 1,
                     session_id: "s1".to_string(),
@@ -2731,6 +2739,7 @@ async fn a_stop_before_the_exit_record_still_records_the_shims_report() {
     let reply = control_reply(
         &sup,
         ControlMsg::StopSession {
+            expected_agent: farhelm_proto::AgentTarget::Exact(None),
             failed_run: None,
             req_id: 1,
             session_id: "s1".to_string(),
@@ -2936,6 +2945,7 @@ pub(super) async fn delete_with_force(
     control_reply(
         sup,
         ControlMsg::DeleteSession {
+            expected_agent_instance: sup.current_agent_for_test(id).await,
             force_damaged_records,
             bulk_replace: false,
             req_id: 1,
@@ -3200,6 +3210,7 @@ async fn delete_refuses_an_unreadable_launch_record_and_keeps_the_session() {
                     control_reply(
                         &sup,
                         ControlMsg::DeleteSessionOrSeal {
+                            expected_agent_instance: None,
                             req_id: 1,
                             session_id: "s1".into(),
                             failed_run: None,
@@ -3697,7 +3708,7 @@ async fn a_prompt_waits_for_a_recovered_host_terminal_to_catch_up() {
         host.status()
     );
     let refused = sup
-        .prompt_session("s1", "hello")
+        .prompt_session("s1", None, "hello")
         .await
         .expect_err("a terminal still replaying takes no prompt");
     assert!(
@@ -3715,7 +3726,7 @@ async fn a_prompt_waits_for_a_recovered_host_terminal_to_catch_up() {
         host.modes().bracketed_paste,
         "premise: paste mode is still on"
     );
-    sup.prompt_session("s1", "hello")
+    sup.prompt_session("s1", None, "hello")
         .await
         .expect("the prompt is delivered once caught up");
     assert_eq!(test_host.received(), b"\x1b[200~hello\x1b[201~\r");
@@ -4913,6 +4924,7 @@ async fn delete_after_a_failed_readoption(
 
     let delete = async |guard| {
         let request = ControlMsg::DeleteSession {
+            expected_agent_instance: None,
             force_damaged_records: false,
             bulk_replace: false,
             req_id: 1,
@@ -5876,6 +5888,7 @@ async fn readoption_keeps_a_tabs_adopted_process_through_a_failed_retry_then_gon
     // it. Keeping its identity is what makes close refuse to forget it.
     assert_eq!(adopted.pid, std::process::id());
     let request = ControlMsg::DeleteSession {
+        expected_agent_instance: None,
         force_damaged_records: false,
         bulk_replace: false,
         req_id: 1,
@@ -9383,9 +9396,11 @@ pub(super) async fn store_row(state: &StateDir, row: StoredSession) -> StoredSes
 /// supervisor's answer so that no app keeps showing an older status; a pass of
 /// the ticker's observer records nothing; and the Delete an app would send for
 /// a session it shows as ended, without a warning about a running agent, is
-/// refused. Stop and Restart must reach their launch checks, so the
-/// fixture supplies a resumable conversation and checks each failure
-/// by cause. The row stays unchanged through all three requests.
+/// refused. Target the agent the listing shows, even when the backup
+/// already records a replacement. Naming the first agent in that case
+/// would make Stop and Delete refuse before checking the launch.
+/// Restart needs a resumable conversation for the same reason.
+/// The row stays unchanged through all three requests.
 pub(super) async fn assert_shows_unread_launch(
     sup: &Arc<Supervisor>,
     stored: &StoredSession,
@@ -9397,6 +9412,7 @@ pub(super) async fn assert_shows_unread_launch(
     let shown = crate::service::status::entry_info(&entry);
     assert_eq!(shown.status, SessionStatus::Unknown, "{what}");
     assert!(shown.unknown_authoritative, "{what}");
+    assert_eq!(shown.agent_instance, stored.agent_instance, "{what}");
     assert_eq!(row().await.as_ref(), Some(stored), "{what}: the reload");
     sup.reconcile_for_test().await;
     assert_eq!(row().await.as_ref(), Some(stored), "{what}: an observation");
@@ -9405,6 +9421,7 @@ pub(super) async fn assert_shows_unread_launch(
         control_reply(
             sup,
             ControlMsg::StopSession {
+                expected_agent: farhelm_proto::AgentTarget::Exact(shown.agent_instance.clone()),
                 failed_run: None,
                 req_id: 1,
                 session_id: stored.id.clone(),
@@ -9441,6 +9458,7 @@ pub(super) async fn assert_shows_unread_launch(
         control_reply(
             sup,
             ControlMsg::DeleteSession {
+                expected_agent_instance: shown_ended.agent_instance.clone(),
                 force_damaged_records: false,
                 bulk_replace: false,
                 req_id: 1,
@@ -12313,6 +12331,7 @@ async fn closing_a_gone_placeholder_needs_tab_consent_before_stop() {
     let reply = control_reply(
         &f.sup,
         ControlMsg::StopSession {
+            expected_agent: farhelm_proto::AgentTarget::Exact(None),
             req_id: 1,
             session_id: f.id.clone(),
             failed_run: None,
@@ -13111,6 +13130,7 @@ async fn launch_directory_recovery_moves_only_the_unknown_terminal() {
         control_reply(
             &sup,
             ControlMsg::StopSession {
+                expected_agent: farhelm_proto::AgentTarget::Exact(None),
                 req_id: 1,
                 session_id: "s2".into(),
                 failed_run: None,
@@ -13245,6 +13265,7 @@ async fn unread_tabs_keep_a_stopped_agent_unknown_until_checked() {
     let reply = control_reply(
         &sup,
         ControlMsg::StopSession {
+            expected_agent: farhelm_proto::AgentTarget::Exact(None),
             req_id: 2,
             session_id: id.clone(),
             failed_run: None,
@@ -13364,6 +13385,7 @@ async fn unread_tabs_preserve_opens_and_closes_across_busy_retries() {
         let reply = control_reply(
             &sup,
             ControlMsg::StopSession {
+                expected_agent: farhelm_proto::AgentTarget::Exact(None),
                 req_id: 3,
                 session_id: id,
                 failed_run: None,

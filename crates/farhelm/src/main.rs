@@ -3662,7 +3662,7 @@ mod tests {
                     });
                     format!("{envelope}\n")
                 } else {
-                    " ID HOST TITLE CWD AGENT STATUS OFFER\n".to_owned()
+                    " ID HOST TITLE CWD AGENT STATUS OFFER AGENT_INSTANCE\n".to_owned()
                 };
                 let run = |out: &mut Output| {
                     let reply = super::AgentReply::Sessions {

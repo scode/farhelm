@@ -118,7 +118,7 @@ pub struct UiSession {
     /// with no GPUI context to read the session through, can still see the retirement (it holds this weakly, so a
     /// dropped session counts as retired too).
     retired: Rc<Cell<bool>>,
-    /// Commands in flight, each awaited by a task this session owns. Dropping a task cancels its callback.
+    /// Command replies and clipboard reads handed over by replaced chats. A reset cancels all of them.
     pending: HashMap<u64, Task<()>>,
     next_pending: u64,
 }
@@ -221,6 +221,14 @@ pub fn current_store(cx: &App) -> Option<Entity<HelmStore>> {
     let connection = connection(cx)?;
     let session = connection.read(cx).session.clone()?;
     Some(session.read(cx).store.clone())
+}
+
+/// The first agent has no instance id. An omitted row supplies no evidence either way, so callers
+/// comparing a live view with a push need to distinguish the two.
+pub(crate) fn listed_agent(key: &str, cx: &App) -> Option<Option<String>> {
+    let store = current_store(cx)?;
+    let row = store.read(cx).collections().get::<SessionRow>(key)?;
+    Some(row.info.agent_instance.clone())
 }
 
 /// The title of the session filed under `key` as the helm last pushed it, or `None` while its row isn't listed. For a
@@ -385,10 +393,19 @@ pub(crate) fn proven_gone(key: &str, cx: &App) -> bool {
     current_store(cx).is_some_and(|store| listing_proves_gone(store.read(cx).collections(), key))
 }
 
+/// True only when a listing shows a different agent. A filter can hide the row, so callers keep the
+/// original instance for dispatch in that case, including None for a first agent.
+pub(crate) fn agent_changed(key: &str, agent: Option<&str>, cx: &App) -> bool {
+    current_store(cx)
+        .and_then(|store| store.read(cx).collections().get::<SessionRow>(key))
+        .is_some_and(|row| row.info.agent_instance.as_deref() != agent)
+}
+
 impl Subject {
-    /// A layer about the session the helm files under `key`, for a question or editor that must go when the session
-    /// does: it closes once the current UI session's store proves the session gone ([`listing_proves_gone`]). A
-    /// truncated, filtered or unavailable listing proves nothing, so a confirmation stays open through a passing read
+    /// Watch for removal and, if the session is listed now, for a change of agent.
+    /// Use [`Self::session_with_agent`] when the question already has a target from an earlier press.
+    /// Absence alone counts only under [`listing_proves_gone`].
+    /// A truncated, filtered or unavailable listing can omit a session, so a confirmation stays open through a passing read
     /// error rather than vanishing under the user's pointer. A layer asked about a session already proven gone closes as
     /// soon as it opens.
     ///
@@ -401,9 +418,27 @@ impl Subject {
     /// store and the evidence rule through [`Subject::when`].
     pub fn session(key: impl Into<String>, cx: &App) -> Option<Subject> {
         let key: String = key.into();
+        let agent = listed_agent(&key, cx);
+        Self::session_with_agent(key, agent, cx)
+    }
+
+    /// A question that opens after a round trip needs the agent from the original press.
+    /// The listing can omit the session by the time the answer comes back. As in
+    /// [`listed_agent`], `Some(None)` pins the first agent and `None` watches only for removal.
+    pub(crate) fn session_with_agent(
+        key: String,
+        agent: Option<Option<String>>,
+        cx: &App,
+    ) -> Option<Subject> {
         let store = current_store(cx)?;
         Some(Subject::when(store, move |store: &HelmStore, _| {
             listing_proves_gone(store.collections(), &key)
+                || agent.as_ref().is_some_and(|id| {
+                    store
+                        .collections()
+                        .get::<SessionRow>(&key)
+                        .is_some_and(|row| row.info.agent_instance != *id)
+                })
         }))
     }
 }
@@ -776,9 +811,20 @@ impl UiSession {
         if self.retired.get() {
             return;
         }
+        let reply = self.handle.command_in_lane(lane, method, path, body);
+        self.await_pending(reply, cx, on_done);
+    }
+
+    /// Keep each wait independent until it finishes or the UI session retires. The view that started it
+    /// can disappear in the meantime, so the waiter only holds a weak handle to the session.
+    fn await_pending<T: 'static>(
+        &mut self,
+        reply: impl Future<Output = T> + 'static,
+        cx: &mut Context<UiSession>,
+        on_done: impl FnOnce(&mut UiSession, T, &mut Context<UiSession>) + 'static,
+    ) {
         let id = self.next_pending;
         self.next_pending += 1;
-        let reply = self.handle.command_in_lane(lane, method, path, body);
         let task = cx.spawn(async move |session, cx| {
             let result = reply.await;
             // Retiring the session drops this task with the rest of `pending`, so a task that runs at all belongs to a
@@ -789,6 +835,16 @@ impl UiSession {
             });
         });
         self.pending.insert(id, task);
+    }
+}
+
+/// A replaced chat still owes the user a note if the clipboard returns text. Keep the read alive
+/// until it can tell, but cancel it along with the other waits on reset (R-PFA82).
+pub(crate) fn finish_replaced_paste(read: Task<()>, cx: &mut App) {
+    if let Some(owner) = connection(cx).and_then(|connection| connection.read(cx).session.clone()) {
+        owner.update(cx, |session, cx| {
+            session.await_pending(read, cx, |_, (), _| {});
+        });
     }
 }
 
@@ -814,6 +870,7 @@ mod tests {
         let helm = Rc::new(helm);
         let terminals = helm_terminals(&helm);
         let attach = || TerminalAttach {
+            agent_instance: None,
             session: "s1".into(),
             tab: None,
             lease: AttachmentLease::new(),

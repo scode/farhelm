@@ -876,6 +876,7 @@ impl TryNow {
 
 /// Keep a long message readable without pushing every later Copy out of reach. The number is
 /// for the reader only. Focus and scrolling follow the message even when an earlier one settles.
+/// Name the intended recipient when the current agent never owned the launch.
 fn local_message(key: &str, number: usize, message: UnavailableMessage, palette: &Palette) -> Div {
     let id = format!(
         "offline-{}-{key}-{}-{}",
@@ -883,7 +884,12 @@ fn local_message(key: &str, number: usize, message: UnavailableMessage, palette:
         message.id.len(),
         message.id
     );
-    let (name, copy) = if message.first {
+    let (name, copy) = if message.earlier {
+        (
+            "Your first message for an earlier agent".to_owned(),
+            "Copy first message".to_owned(),
+        )
+    } else if message.first {
         (
             "Your first message".to_owned(),
             "Copy first message".to_owned(),

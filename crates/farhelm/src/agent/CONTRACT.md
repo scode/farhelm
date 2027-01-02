@@ -91,8 +91,8 @@ here add the command-line surface on top of them. Agents are taught this surface
   and quietly. Other stdout errors fail with a diagnostic. A cut table still gets its stderr warning.
 - R-RMDS0: Listing JSON uses schema version 8 with exact IDs, caller identity and completeness fields, writes the
   characters a table spells out as JSON escapes, and omits command lines, credentials, resume templates and provider
-  configuration. A session row also omits custom permission flags and wrapper words. Its `launch` (R-FK4GN) is additive
-  within version 8.
+  configuration. A session row also omits custom permission flags and wrapper words. Its `launch` (R-FK4GN) and
+  `agent_instance`, absent for a session's first agent, are additive within version 8.
 - R-P932B: In listing JSON, session IDs and `caller.session_id` are full entry-bound references, and host IDs and
   `caller_host_id` are canonical entry UUIDs.
 - R-4WHFW: Beyond R-W5QJT, the templates listing shows command and resume command only as `sets_command` and

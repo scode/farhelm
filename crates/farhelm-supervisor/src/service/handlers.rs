@@ -933,6 +933,17 @@ const UNCONFIRMED_LAUNCH_STOP_REFUSAL: &str = "This session's latest launch was 
     The program may still be starting or running. Try Restart if available. Delete removes the session and its Farhelm history. \
     To end any remaining processes, you can try deleting the session.";
 
+/// Unlike the app's Stop request, the supervisor can receive a Stop
+/// approved without a description of the target. Only that request
+/// skips the agent comparison. The other guards still apply.
+struct StopGuard {
+    expected_agent: farhelm_proto::AgentTarget,
+    refuse_if_tabs_open: bool,
+    refuse_if_agent_running: bool,
+    refuse_if_working: bool,
+    failed_run: Option<farhelm_proto::FailedRun>,
+}
+
 /// Start a stop without making its process sweep connection-cancellable.
 /// The supervisor-owned mutation keeps the lifecycle claim and admission
 /// permit until intent, sweep, and outcome are complete; the connection's
@@ -948,7 +959,7 @@ async fn handle_stop_session(
     tasks: &mut tokio::task::JoinSet<()>,
     req_id: u64,
     session_id: String,
-    guard: farhelm_proto::SessionStopRequest,
+    guard: StopGuard,
 ) {
     // Refused rather than waited for when every management slot is taken:
     // this runs in the connection's read loop, which must keep delivering
@@ -985,6 +996,12 @@ async fn handle_stop_session(
             .await;
             return;
         };
+        if let farhelm_proto::AgentTarget::Exact(expected) = &guard.expected_agent
+            && let Err(error) = entry.require_agent(expected.as_deref())
+        {
+            reply_error(&tx, req_id, error.kind, error.message).await;
+            return;
+        }
         if let Err(error) = require_active_launch(&entry.info.launch) {
             reply_error(&tx, req_id, error.kind, error.message).await;
             return;
@@ -1512,7 +1529,15 @@ async fn handle_stop_session(
                 let notice = sup.close_tabs_for_stop(&lifecycle, &entry).await;
                 // The agent's status changes; see `hints`.
                 sup.hint_sessions_changed();
-                send_reply(&tx, &ControlMsg::SessionStopped { req_id, notice }).await
+                send_reply(
+                    &tx,
+                    &ControlMsg::SessionStopped {
+                        req_id,
+                        agent_instance: entry.agent_instance.clone(),
+                        notice,
+                    },
+                )
+                .await
             }
         }
     });
@@ -1595,6 +1620,7 @@ pub(super) async fn prepare_session_delete<'a>(
 /// request fixes the fence policy and permits neither force nor a bulk check.
 struct SessionDelete {
     session_id: String,
+    expected_agent_instance: Option<String>,
     guard: farhelm_proto::DeleteGuard,
     force_damaged_records: bool,
     refuse_if_agent_request_in_flight: bool,
@@ -1620,6 +1646,7 @@ async fn handle_delete_session(
 ) {
     let SessionDelete {
         session_id: mutation_id,
+        expected_agent_instance,
         guard,
         force_damaged_records,
         refuse_if_agent_request_in_flight,
@@ -1710,6 +1737,7 @@ async fn handle_delete_session(
                         format!("no such session: {}", truncate_for_error(&mutation_id)),
                     )
                 })?;
+            entry.require_agent(expected_agent_instance.as_deref())?;
             check_copied_launch(&entry, expected_launch.as_deref())?;
             let prepared =
                 prepare_session_delete(&mutation_sup, &entry, &mutation_id, guard, mode).await?;
@@ -1841,6 +1869,7 @@ async fn handle_delete_session_or_seal(
     tasks: &mut tokio::task::JoinSet<()>,
     req_id: u64,
     session_id: String,
+    expected_agent_instance: Option<String>,
     failed_run: Option<farhelm_proto::FailedRun>,
 ) {
     let mutation_sup = Arc::clone(sup);
@@ -1913,6 +1942,7 @@ async fn handle_delete_session_or_seal(
                         format!("no such session: {}", truncate_for_error(&mutation_id)),
                     )
                 })?;
+            entry.require_agent(expected_agent_instance.as_deref())?;
             // The environment warning covers all tabs. The request still
             // carries the failed run (R-5939G, R-P529B). Check it before
             // sealing, since sealing commits to removing the environment.
@@ -2510,6 +2540,12 @@ async fn handle_attach(
         req_id,
         channel,
         stream,
+        // An attach can beat the next list. Name the agent whose stream
+        // we actually installed. Tabs outlive the agent.
+        agent_instance: match &key.terminal {
+            TerminalId::Agent => entry.agent_instance.clone(),
+            TerminalId::Tab(_) => None,
+        },
     }));
     let (pause_tx, pause_rx) = watch::channel(None);
     let (forwarder_shutdown, shutdown_rx) = watch::channel(false);
@@ -2743,6 +2779,7 @@ struct RestartSessionRequest {
     goal_consent: Option<farhelm_proto::ResumeGoalConsent>,
     req_id: u64,
     session_id: String,
+    expected_agent_instance: Option<String>,
     stop_if_running: bool,
     /// Restart with's replacement launch; `None` is a plain Restart.
     with: Option<SessionLaunch>,
@@ -2907,6 +2944,7 @@ async fn handle_prompt_session(
     tasks: &mut tokio::task::JoinSet<()>,
     req_id: u64,
     session_id: String,
+    expected_agent_instance: Option<String>,
     prompt: String,
 ) {
     let Some(permit) = admit_or_refuse(&sup.admission, tx, req_id).await else {
@@ -2920,7 +2958,10 @@ async fn handle_prompt_session(
         if let Some(panic) = sup.seams.faults.lifecycle_mutation_panic() {
             panic();
         }
-        match sup.prompt_session(&session_id, &prompt).await {
+        match sup
+            .prompt_session(&session_id, expected_agent_instance.as_deref(), &prompt)
+            .await
+        {
             Ok(()) => send_reply(&tx, &ControlMsg::SessionPrompted { req_id }).await,
             Err(error) => reply_failure(&tx, req_id, &error).await,
         }
@@ -2985,6 +3026,7 @@ async fn handle_restart_session(
             goal_consent,
             req_id,
             session_id,
+            expected_agent_instance,
             stop_if_running,
             with,
             expected_launch,
@@ -2993,6 +3035,7 @@ async fn handle_restart_session(
             .restart_session_named(
                 goal_consent,
                 &session_id,
+                expected_agent_instance.as_deref(),
                 bulk,
                 stop_if_running,
                 with,
@@ -3576,8 +3619,20 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
         ControlMsg::PromptSession {
             req_id,
             session_id,
+            expected_agent_instance,
             prompt,
-        } => handle_prompt_session(sup, ctx.tx, ctx.tasks, req_id, session_id, prompt).await,
+        } => {
+            handle_prompt_session(
+                sup,
+                ctx.tx,
+                ctx.tasks,
+                req_id,
+                session_id,
+                expected_agent_instance,
+                prompt,
+            )
+            .await
+        }
         ControlMsg::ClearCheckoutCaches { req_id, scope } => {
             spawn_admitted(&sup.admission, ctx.tasks, ctx.tx, req_id, |tx| {
                 // Queue on admission. Only waiting for the worker and sending
@@ -3807,6 +3862,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
         ControlMsg::StopSession {
             req_id,
             session_id,
+            expected_agent,
             refuse_if_tabs_open,
             refuse_if_agent_running,
             refuse_if_working,
@@ -3818,7 +3874,8 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                 ctx.tasks,
                 req_id,
                 session_id,
-                farhelm_proto::SessionStopRequest {
+                StopGuard {
+                    expected_agent,
                     refuse_if_tabs_open,
                     refuse_if_agent_running,
                     refuse_if_working,
@@ -3828,6 +3885,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             .await
         }
         ControlMsg::DeleteSession {
+            expected_agent_instance,
             force_damaged_records,
             bulk_replace,
             req_id,
@@ -3842,6 +3900,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                 req_id,
                 SessionDelete {
                     session_id,
+                    expected_agent_instance,
                     guard,
                     force_damaged_records,
                     refuse_if_agent_request_in_flight,
@@ -3859,6 +3918,9 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                 req_id,
                 SessionDelete {
                     session_id: source.session_id,
+                    // The create-then-delete request has no agent ID.
+                    // It can only authorize deleting the first agent.
+                    expected_agent_instance: None,
                     guard: source.guard,
                     force_damaged_records: false,
                     refuse_if_agent_request_in_flight: true,
@@ -3871,10 +3933,19 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
         ControlMsg::DeleteSessionOrSeal {
             req_id,
             session_id,
+            expected_agent_instance,
             failed_run,
         } => {
-            handle_delete_session_or_seal(sup, ctx.tx, ctx.tasks, req_id, session_id, failed_run)
-                .await
+            handle_delete_session_or_seal(
+                sup,
+                ctx.tx,
+                ctx.tasks,
+                req_id,
+                session_id,
+                expected_agent_instance,
+                failed_run,
+            )
+            .await
         }
         ControlMsg::Attach {
             req_id,
@@ -3933,7 +4004,24 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             // A second hello is a protocol violation; ignore rather than
             // kill the connection over it.
         }
+        ControlMsg::ReplaceAgent { req_id, request } => {
+            // Replace takes its own admission permit after the agent-request
+            // fence. Only the waiter belongs to the connection (R-S6GA7).
+            let mutation = sup.replace_agent((*request).into());
+            let tx = ctx.tx.clone();
+            ctx.tasks.spawn(async move {
+                let outcome = match mutation.await {
+                    Ok(session) => farhelm_proto::ReplaceOutcome::Started {
+                        session: Box::new(session),
+                        notice: None,
+                    },
+                    Err(error) => error.into_outcome(),
+                };
+                send_reply(&tx, &ControlMsg::AgentReplaced { req_id, outcome }).await;
+            });
+        }
         ControlMsg::RestartSession {
+            expected_agent_instance,
             bulk,
             setup_persistent_hooks,
             extra_instructions,
@@ -3950,6 +4038,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                 ctx.tx,
                 ctx.tasks,
                 RestartSessionRequest {
+                    expected_agent_instance,
                     bulk,
                     setup_persistent_hooks,
                     extra_instructions,
@@ -4082,6 +4171,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
         | ControlMsg::SessionDeletedOrSealed { .. }
         | ControlMsg::ResumeGoalInspected { .. }
         | ControlMsg::SessionRestarted { .. }
+        | ControlMsg::AgentReplaced { .. }
         | ControlMsg::PermissionOffered { .. }
         | ControlMsg::PermissionRecorded { .. }
         | ControlMsg::PromptTarget { .. }
@@ -4149,6 +4239,8 @@ pub(crate) async fn handle_restricted_control(
             req_id,
             session_id,
             request,
+            // Only the supervisor can vouch for the asking launch.
+            ..
         } => {
             // NO claim on `lifecycle_locks` — that registry is keyed by
             // the TARGET of a mutation, and this request may not even name
@@ -4167,9 +4259,8 @@ pub(crate) async fn handle_restricted_control(
             // `DeleteSession` to remove the very row that snapshot vouched
             // for. Holding the claim is what keeps a delete from
             // invalidating this credential out from under a mutation it
-            // already authorized. Read-only verbs take no claim: nothing
-            // they return is durable, so a delete racing a listing has
-            // nothing to protect against.
+            // already authorized. Listings, OpenUrl and Notify take no
+            // claim (see `AgentVerb::is_mutating`).
             //
             // Shape validation comes first because it never observes or
             // changes shared state. A malformed mutating request must not
@@ -4270,6 +4361,14 @@ pub(crate) async fn handle_restricted_control(
             // its caller long since abandoned run minutes later. Nothing has
             // been relayed at that point, so `Unavailable` is a safe retry.
             let outcome = 'fenced: {
+                // A Replace can finish while we wait for the fence. Read
+                // the identity first even for Notify, which never waits
+                // and needs the launch number it reported from.
+                use super::agent_relay::Asker;
+                let asker = match Asker::read(sup, &auth.session_id).await {
+                    Ok(asker) => asker,
+                    Err(refusal) => break 'fenced *refusal,
+                };
                 let fence = if request.is_mutating() {
                     // Deliberately the ordinary budget, not the approval
                     // wait an earlier request may be sitting in: a second
@@ -4315,18 +4414,33 @@ pub(crate) async fn handle_restricted_control(
                     // mutation is really over rather than when this call returns
                     // — see `HelmLink::upcall`.
                     Ok(true) if session_id == auth.session_id => {
-                        match with_inherited_launch(sup, &session_id, request).await {
-                            Ok(request) => {
-                                sup.relay_agent_request(session_id, request, fence).await
+                        // R-4TE2D. Restart can advance the launch number
+                        // without changing whose request this is.
+                        if fence.is_some() {
+                            let current = match Asker::read(sup, &auth.session_id).await {
+                                Ok(current) => current,
+                                Err(refusal) => break 'fenced *refusal,
+                            };
+                            if current.agent_instance != asker.agent_instance {
+                                break 'fenced farhelm_proto::AgentOutcome::Err {
+                                    kind: ErrorKind::Conflict,
+                                    message:
+                                        "the asking session's agent changed while this request \
+                                              was waiting. The request was not sent."
+                                            .into(),
+                                };
                             }
+                        }
+                        match with_inherited_launch(sup, &session_id, request).await {
+                            Ok(request) => sup.relay_agent_request(asker, request, fence).await,
                             Err(refusal) => *refusal,
                         }
                     }
                     // A credential for one session is not authority to speak AS
                     // another. The check is here rather than at the far end
                     // because the helm never sees the credential: by the time
-                    // the request reaches it, `session_id` is the only claim
-                    // about who is asking, and it has to already be true.
+                    // the request reaches it, the supervisor has to vouch
+                    // for the whole identity.
                     //
                     // The refusal names the distinction it is enforcing,
                     // because the obvious reading of the old wording ("may ask
@@ -5498,6 +5612,7 @@ mod tests {
             let (mut tasks, mut rx) = dispatch_for_test(
                 &sup,
                 ControlMsg::StopSession {
+                    expected_agent: farhelm_proto::AgentTarget::Exact(None),
                     failed_run: None,
                     req_id,
                     session_id,
@@ -5575,6 +5690,7 @@ mod tests {
         let (mut tasks, mut rx) = dispatch_for_test(
             &sup,
             ControlMsg::StopSession {
+                expected_agent: farhelm_proto::AgentTarget::Exact(None),
                 failed_run: None,
                 req_id: 71,
                 session_id: "panic-stop".to_string(),
@@ -5632,6 +5748,7 @@ mod tests {
         let (mut tasks, mut rx) = dispatch_for_test(
             &sup,
             ControlMsg::RestartSession {
+                expected_agent_instance: None,
                 bulk: false,
                 extra_instructions: None,
                 setup_persistent_hooks: Default::default(),
@@ -6131,6 +6248,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::StopSession {
+                expected_agent: farhelm_proto::AgentTarget::Exact(None),
                 failed_run: None,
                 req_id: 52,
                 session_id: session_id.to_string(),
@@ -6229,6 +6347,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::StopSession {
+                expected_agent: farhelm_proto::AgentTarget::Exact(None),
                 failed_run: None,
                 req_id: 51,
                 session_id: session_id.to_string(),
@@ -6388,6 +6507,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::RestartSession {
+                expected_agent_instance: None,
                 bulk: false,
                 extra_instructions: None,
                 setup_persistent_hooks: Default::default(),
@@ -7479,6 +7599,7 @@ mod tests {
         let (mut tasks, mut replies) = dispatch_for_test(
             &sup,
             ControlMsg::PromptSession {
+                expected_agent_instance: None,
                 req_id: 81,
                 session_id: "s1".into(),
                 prompt: "after disconnect".into(),
@@ -7591,6 +7712,7 @@ mod tests {
         let (mut delete_tasks, mut delete_rx) = dispatch_for_test(
             &sup,
             ControlMsg::DeleteSession {
+                expected_agent_instance: None,
                 force_damaged_records: false,
                 bulk_replace: false,
                 req_id: 1,
@@ -7658,6 +7780,7 @@ mod tests {
             let (mut tasks, mut rx) = dispatch_for_test(
                 &sup,
                 ControlMsg::DeleteSession {
+                    expected_agent_instance: None,
                     force_damaged_records: false,
                     bulk_replace: false,
                     req_id: 1,
@@ -7702,6 +7825,7 @@ mod tests {
                 dispatch_for_test(
                     &sup,
                     ControlMsg::DeleteSession {
+                        expected_agent_instance: None,
                         force_damaged_records: false,
                         bulk_replace: false,
                         req_id,
@@ -7775,16 +7899,116 @@ mod tests {
         }
     }
 
+    /// Model the interval after a Replace claims the durable row and
+    /// before it publishes an entry. The session token survives the claim.
+    async fn claim_asking_agent(sup: &Supervisor) {
+        assert_eq!(
+            sup.store
+                .conn
+                .lock()
+                .execute(
+                    "UPDATE sessions SET agent_instance = 'second', generation = 7
+                     WHERE id = 'asker' AND agent_instance IS NULL",
+                    [],
+                )
+                .unwrap(),
+            1
+        );
+        let row = sup.store.session("asker").await.unwrap().unwrap();
+        assert_eq!(row.agent_instance.as_deref(), Some("second"));
+        assert_eq!(row.generation, 7);
+        assert!(!sup.sessions.lock().await.contains_key("asker"));
+    }
+
+    /// The new agent can send its first command before its entry appears.
+    /// Both a Notify during Replace and a change after the fence opens
+    /// must reach the helm as that agent, even if the peer claims another.
+    #[farhelm_testtrace::test]
+    async fn the_relay_names_the_stored_agent_before_publication() {
+        use farhelm_proto::AgentReply;
+
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        let auth = authenticated_parent(&sup, state.path(), "asker").await;
+        let mut fence = Some(sup.agent_request_locks.claim("asker").await);
+        claim_asking_agent(&sup).await;
+        let (tx, mut rx) = mpsc::channel(CONNECTION_WRITER_QUEUE);
+        let (notify, mut requests) = mpsc::channel(2);
+        let (shutdown, _) = watch::channel(false);
+        let link = sup.register_helm_link(notify, shutdown).await;
+        for (request, reply) in [
+            (
+                AgentVerb::Notify {
+                    reason: "blocked".into(),
+                },
+                AgentReply::Notified {},
+            ),
+            (
+                AgentVerb::Stop {
+                    session_id: Some("target".into()),
+                },
+                AgentReply::Stopped {},
+            ),
+        ] {
+            let incoming = ControlMsg::AgentRequest {
+                req_id: 17,
+                session_id: auth.session_id.clone(),
+                agent_instance: Some("forged".into()),
+                generation: 42,
+                request: request.clone(),
+            };
+            let outcome = AgentOutcome::Ok { reply };
+            let helm = async {
+                let frame = requests.recv().await.expect("helm link closed");
+                let ControlMsg::AgentRequest {
+                    req_id,
+                    session_id,
+                    agent_instance,
+                    generation,
+                    request: relayed,
+                } = parse_control(&frame).unwrap()
+                else {
+                    panic!("expected a request")
+                };
+                assert_eq!(session_id, auth.session_id);
+                assert_eq!(agent_instance.as_deref(), Some("second"));
+                assert_eq!(generation, 7);
+                assert_eq!(relayed, request);
+                link.complete(req_id, outcome.clone()).await;
+            };
+            tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(handle_restricted_control(&sup, incoming, &tx, &auth), helm);
+            })
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "request {request:?} stalled, fence held: {}, reply: {:?}",
+                    fence.is_some(),
+                    rx.try_recv()
+                )
+            });
+            assert!(matches!(
+                parse_control(&rx.try_recv().unwrap()).unwrap(),
+                ControlMsg::AgentResponse { req_id: 17, outcome: answer } if answer == outcome
+            ));
+            drop(fence.take());
+        }
+        sup.unregister_helm_link(&link).await;
+    }
+
     /// Spec: dispatching a MUTATING `AgentRequest` claims the delete fence
     /// as a side effect — before the relay runs, and before the credential
     /// is even checked — while a read-only verb claims nothing.
     ///
-    /// The sibling test above proves the DELETE side of the same fence by
+    /// The delete tests prove the DELETE side of the same fence by
     /// claiming the key by hand, which leaves the other half unproven: that
     /// dispatch takes it at all. Nothing in the handler's shape forces it —
     /// the claim is one hoisted `if` away from being lost in a refactor,
-    /// and losing it breaks nothing that any other test observes, since the
-    /// relay answers `Unavailable` either way with no helm connected.
+    /// and with no helm connected the relay would answer `Unavailable`.
+    /// A Replace while the mutation waits must instead give a conflict,
+    /// since the same credential now belongs to another agent.
     ///
     /// Both directions are asserted from ONE fixture on purpose. "The
     /// mutation parked" is only meaningful next to "the listing did not" —
@@ -7811,6 +8035,8 @@ mod tests {
         handle_restricted_control(
             &sup,
             ControlMsg::AgentRequest {
+                agent_instance: None,
+                generation: 0,
                 req_id: 1,
                 session_id: "asker".to_string(),
                 request: AgentVerb::Hosts {},
@@ -7833,6 +8059,8 @@ mod tests {
                 handle_restricted_control(
                     &sup,
                     ControlMsg::AgentRequest {
+                        agent_instance: None,
+                        generation: 0,
                         req_id: 2,
                         session_id: "asker".to_string(),
                         request: AgentVerb::Rename {
@@ -7870,12 +8098,25 @@ mod tests {
             "a mutating verb must park on the fence rather than relaying under it"
         );
 
+        claim_asking_agent(&sup).await;
+        assert!(
+            sup.store
+                .authenticates_session(&auth.session_id, &auth.token)
+                .await
+                .unwrap()
+        );
         drop(fence);
         mutation.await.expect("the parked dispatch finishes");
         let answered = rx.try_recv().expect("the mutation answers once released");
         assert!(matches!(
             serde_json::from_slice::<ControlMsg>(&answered.body).unwrap(),
-            ControlMsg::AgentResponse { req_id: 2, .. }
+            ControlMsg::AgentResponse {
+                req_id: 2,
+                outcome: farhelm_proto::AgentOutcome::Err {
+                    kind: ErrorKind::Conflict,
+                    ..
+                }
+            }
         ));
     }
 
@@ -7911,6 +8152,8 @@ mod tests {
             handle_restricted_control(
                 &sup,
                 ControlMsg::AgentRequest {
+                    agent_instance: None,
+                    generation: 0,
                     req_id: 3,
                     session_id: "asker".to_string(),
                     request: AgentVerb::Rename {
@@ -8003,6 +8246,8 @@ mod tests {
                 handle_restricted_control(
                     &sup,
                     ControlMsg::AgentRequest {
+                        agent_instance: None,
+                        generation: 0,
                         req_id: 1,
                         session_id: "asker".to_string(),
                         request: AgentVerb::Stop {
@@ -8022,6 +8267,7 @@ mod tests {
         let (mut delete_tasks, mut delete_rx) = dispatch_for_test(
             &sup,
             ControlMsg::DeleteSession {
+                expected_agent_instance: None,
                 force_damaged_records: false,
                 bulk_replace: false,
                 req_id: 2,
@@ -8109,6 +8355,8 @@ mod tests {
         handle_restricted_control(
             &sup,
             ControlMsg::AgentRequest {
+                agent_instance: None,
+                generation: 0,
                 req_id: 9,
                 session_id: "asker".to_string(),
                 request: AgentVerb::Rename {
@@ -8163,6 +8411,8 @@ mod tests {
                 handle_restricted_control(
                     &sup,
                     ControlMsg::AgentRequest {
+                        agent_instance: None,
+                        generation: 0,
                         req_id: 10,
                         session_id: "asker".to_string(),
                         request: AgentVerb::Rename {
@@ -8237,6 +8487,8 @@ mod tests {
                 handle_restricted_control(
                     &sup,
                     ControlMsg::AgentRequest {
+                        agent_instance: None,
+                        generation: 0,
                         req_id: 11,
                         session_id: "someone-else".to_string(),
                         request: AgentVerb::Stop {
@@ -8385,6 +8637,8 @@ mod tests {
             handle_restricted_control(
                 &sup,
                 ControlMsg::AgentRequest {
+                    agent_instance: None,
+                    generation: 0,
                     req_id: 1,
                     session_id: "asker".into(),
                     request: AgentVerb::Replace {
@@ -8428,6 +8682,8 @@ mod tests {
             handle_restricted_control(
                 &sup,
                 ControlMsg::AgentRequest {
+                    agent_instance: None,
+                    generation: 0,
                     req_id: 91,
                     session_id: "asker".into(),
                     request: AgentVerb::Prompt {
@@ -9301,6 +9557,7 @@ mod tests {
                 session_id: "parent-session".into(),
             },
             ControlMsg::PromptSession {
+                expected_agent_instance: None,
                 req_id: 44,
                 session_id: "parent-session".into(),
                 prompt: "a direct request must not bypass approval".into(),
@@ -9335,6 +9592,7 @@ mod tests {
             // Sealing is the helm's to ask for, on the user's Delete; a
             // session could otherwise close its own environment for good.
             ControlMsg::DeleteSessionOrSeal {
+                expected_agent_instance: None,
                 failed_run: None,
                 req_id: 47,
                 session_id: "parent-session".into(),
@@ -10124,6 +10382,8 @@ mod tests {
         let (_tasks, mut rx) = dispatch_for_test(
             &sup,
             ControlMsg::AgentRequest {
+                agent_instance: None,
+                generation: 0,
                 req_id: 62,
                 session_id: "some-session".to_string(),
                 request: AgentVerb::Sessions {},
@@ -11090,6 +11350,7 @@ mod tests {
         handle_control(
             &sup,
             ControlMsg::RestartSession {
+                expected_agent_instance: None,
                 bulk: false,
                 extra_instructions: None,
                 setup_persistent_hooks: Default::default(),
@@ -11710,6 +11971,7 @@ mod tests {
             "s1".to_string(),
             Arc::new(SessionEntry {
                 info: SessionInfo {
+                    agent_instance: None,
                     tracking_skip: None,
                     persistent_hook_setup: Default::default(),
                     terminal_missing: false,
@@ -11921,6 +12183,7 @@ mod tests {
     fn fake_entry(id: &str, created_at: i64) -> Arc<SessionEntry> {
         Arc::new(SessionEntry {
             info: SessionInfo {
+                agent_instance: None,
                 tracking_skip: None,
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
@@ -12277,6 +12540,7 @@ mod tests {
             self.stop_claim = Some(self.sup.lifecycle_locks.claim(BUSY_STOP_TARGET).await);
             for req_id in 1001..1001 + HANDLER_ADMISSION_PERMITS as u64 {
                 self.send(ControlMsg::StopSession {
+                    expected_agent: farhelm_proto::AgentTarget::Exact(None),
                     failed_run: None,
                     req_id,
                     session_id: BUSY_STOP_TARGET.into(),
@@ -12555,6 +12819,7 @@ mod tests {
             | ExecutionClass::ListingTask
             | ExecutionClass::OwnedMutation
             | ExecutionClass::OwnedDelete
+            | ExecutionClass::OwnedReplace
             | ExecutionClass::RenameHandoff => true,
             // Preview's brief scan is accepted inline by R-2N1JJ. The restricted
             // relay deliberately serializes its dedicated connection; its full-
@@ -12939,13 +13204,13 @@ mod tests {
                             .expect("refusal must close its pending socket");
                         assert!(matches!(result, Ok(0)) || result.is_err(), "refused socket received unexpected bytes");
                     }
-                    if name == "DeleteSession" {
+                    if matches!(name, "DeleteSession" | "ReplaceAgent") {
                         tokio::time::timeout(
                             BUSY_HOST_WAIT,
                             sup.agent_request_locks.claims_reached_for_test(&target, 2),
                         )
                         .await
-                        .expect("the owned Delete must reach the held request fence");
+                        .expect("the owned mutation must reach the held request fence");
                     }
                     assert_conformance_gates(&sup, &target, &intent);
                 }
@@ -13105,6 +13370,7 @@ mod tests {
         let mut host = BusyHost::new().await;
 
         host.send(ControlMsg::StopSession {
+            expected_agent: farhelm_proto::AgentTarget::Exact(None),
             failed_run: None,
             req_id: 2,
             session_id: "another-session".to_string(),
@@ -13162,6 +13428,7 @@ mod tests {
         let mut host = BusyHost::new().await;
 
         host.send(ControlMsg::RestartSession {
+            expected_agent_instance: None,
             bulk: false,
             extra_instructions: None,
             setup_persistent_hooks: Default::default(),
@@ -13317,6 +13584,7 @@ mod tests {
 
         fn seal_delete(req_id: u64, id: &str) -> ControlMsg {
             ControlMsg::DeleteSessionOrSeal {
+                expected_agent_instance: None,
                 failed_run: None,
                 req_id,
                 session_id: id.to_string(),
@@ -13339,6 +13607,126 @@ mod tests {
                 ControlMsg::SessionList { sealed, .. } => sealed,
                 other => panic!("expected a session list, got {other:?}"),
             }
+        }
+
+        /// A request can pass every check at the helm and still wait behind
+        /// Replace at the supervisor. Publish an agent with the same settings
+        /// while each request waits. Even force must leave the session and
+        /// its environment alone.
+        #[farhelm_testtrace::test]
+        async fn requests_waiting_behind_replace_check_the_agent_under_the_lifecycle_claim() {
+            use farhelm_proto::AgentTarget;
+            let stop = |expected_agent| ControlMsg::StopSession {
+                req_id: 1,
+                session_id: "s1".into(),
+                expected_agent,
+                failed_run: None,
+                refuse_if_tabs_open: false,
+                refuse_if_agent_running: false,
+                refuse_if_working: false,
+            };
+            let state = StateDir::new();
+            let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+                .await
+                .unwrap();
+            plant(&sup, "s1").await;
+            assert!(sup.may_record() && !listing_says_sealed(&sup).await);
+            for request in [
+                stop(AgentTarget::Exact(None)),
+                ControlMsg::RestartSession {
+                    req_id: 1,
+                    session_id: "s1".into(),
+                    expected_agent_instance: None,
+                    bulk: false,
+                    extra_instructions: None,
+                    setup_persistent_hooks: Default::default(),
+                    named_start: None,
+                    goal_consent: None,
+                    stop_if_running: true,
+                    with: None,
+                    expected_launch: None,
+                },
+                ControlMsg::DeleteSession {
+                    req_id: 1,
+                    session_id: "s1".into(),
+                    expected_agent_instance: None,
+                    force_damaged_records: true,
+                    bulk_replace: false,
+                    guard: farhelm_proto::DeleteGuard::Unconditional,
+                    refuse_if_agent_request_in_flight: false,
+                },
+                seal_delete(1, "s1"),
+                ControlMsg::PromptSession {
+                    req_id: 1,
+                    session_id: "s1".into(),
+                    expected_agent_instance: None,
+                    prompt: "continue".into(),
+                },
+            ] {
+                let action = request.variant_name();
+                let claim = sup.lifecycle_locks.claim("s1").await;
+                let claims = sup.lifecycle_locks.claims_for_test("s1");
+                let first = Arc::new(entry_with(None, LastOutcome::Running));
+                assert_eq!(first.agent_instance, None);
+                sup.sessions.lock().await.insert("s1".into(), first);
+                // Only replace the published entry. The unchanged row
+                // lets us check that neither Delete got as far as teardown.
+                let publish = async {
+                    tokio::time::timeout(
+                        Duration::from_secs(5),
+                        sup.lifecycle_locks
+                            .claims_reached_for_test("s1", claims + 1),
+                    )
+                    .await
+                    .unwrap_or_else(|_| {
+                        panic!(
+                            "{action} never reached the claim, held={}",
+                            sup.lifecycle_locks.claimed_for_test("s1")
+                        )
+                    });
+                    let mut next = entry_with(None, LastOutcome::Running);
+                    next.agent_instance = Some("next".into());
+                    next.info.agent_instance = next.agent_instance.clone();
+                    let next = Arc::new(next);
+                    sup.sessions
+                        .lock()
+                        .await
+                        .insert("s1".into(), Arc::clone(&next));
+                    drop(claim);
+                    next
+                };
+                let (reply, next) = tokio::join!(ask(&sup, request), publish);
+                assert!(
+                    matches!(&reply, ControlMsg::Error { kind: ErrorKind::Conflict, req_id: 1, message, .. } if message.contains("agent was replaced")),
+                    "{action}: {reply:?}"
+                );
+                assert!(Arc::ptr_eq(&sup.sessions.lock().await["s1"], &next));
+                assert_eq!(*next.run.outcome.lock().unwrap(), LastOutcome::Running);
+                assert!(sup.store.session("s1").await.unwrap().is_some());
+                assert!(!listing_says_sealed(&sup).await);
+            }
+
+            // A Stop card without a description and one describing the
+            // current agent both reach the ordinary Stop safeguards. A
+            // card naming another replacement must fail the identity check.
+            let current = sup.sessions.lock().await["s1"].clone();
+            *current.run.outcome.lock().unwrap() = LastOutcome::Launching;
+            assert!(terminal_less_launch_may_be_live(&current));
+            for target in [
+                AgentTarget::Unchecked,
+                AgentTarget::Exact(Some("next".into())),
+            ] {
+                let reply = ask(&sup, stop(target)).await;
+                assert!(
+                    matches!(&reply, ControlMsg::Error { message, .. } if message == UNCONFIRMED_LAUNCH_STOP_REFUSAL),
+                    "{reply:?}"
+                );
+            }
+            let stale = ask(&sup, stop(AgentTarget::Exact(Some("previous".into())))).await;
+            assert!(
+                matches!(&stale, ControlMsg::Error { message, .. } if message.contains("agent was replaced")),
+                "{stale:?}"
+            );
         }
 
         /// The refusal kind a sealed supervisor gives, whatever the entry
@@ -13425,6 +13813,7 @@ mod tests {
                 .unwrap();
             plant(&sup, "remaining").await;
             let ordinary = ControlMsg::DeleteSession {
+                expected_agent_instance: None,
                 force_damaged_records: false,
                 bulk_replace: false,
                 req_id: 1,
@@ -13611,6 +14000,7 @@ mod tests {
                 &ask(
                     &sup,
                     ControlMsg::RestartSession {
+                        expected_agent_instance: None,
                         bulk: false,
                         extra_instructions: None,
                         setup_persistent_hooks: Default::default(),
@@ -13630,6 +14020,7 @@ mod tests {
                 &ask(
                     &sup,
                     ControlMsg::RestartSession {
+                        expected_agent_instance: None,
                         bulk: false,
                         extra_instructions: None,
                         setup_persistent_hooks: Default::default(),
@@ -14366,6 +14757,7 @@ mod tests {
                 &ask(
                     &sup,
                     ControlMsg::RestartSession {
+                        expected_agent_instance: None,
                         bulk: false,
                         extra_instructions: None,
                         setup_persistent_hooks: Default::default(),

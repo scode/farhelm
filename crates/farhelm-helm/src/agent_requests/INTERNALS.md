@@ -41,7 +41,7 @@ verbs write, and the dormant running-agent prompt path. What callers and agents 
 **Delete**
 
 - R-AAJ6Z: The helm derives an agent delete's guard from the target state shown on its approval card and passes it
-  unchanged to the supervisor.
+  unchanged to the supervisor with the agent ID from the same row.
 
 **Environments**
 

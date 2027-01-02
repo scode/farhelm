@@ -241,7 +241,7 @@ impl SupervisorClient {
                 if error == TryAcquireError::NoPermits && !*self.closed.borrow() {
                     warn!(
                         accepted,
-                        host = self.agent.as_ref().map(|agent| agent.origin.host),
+                        host = self.agent.as_ref().map(|agent| agent.host),
                         "too many unadmitted TCP tunnel refusals are waiting to be sent; \
                          retiring the supervisor connection (logged once per connection)"
                     );
@@ -283,7 +283,7 @@ impl SupervisorClient {
                     && !self.outbound_cap_logged.swap(true, Ordering::Relaxed)
                 {
                     warn!(
-                        host = self.agent.as_ref().map(|agent| agent.origin.host),
+                        host = self.agent.as_ref().map(|agent| agent.host),
                         cap = farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS,
                         "the host's outbound tunnels are carrying as many connections as they \
                          may; closing new ones (logged once per connection to the host)"
@@ -378,7 +378,7 @@ impl SupervisorClient {
             Err(TryAcquireError::NoPermits) => {
                 if !self.localhost_cap_logged.swap(true, Ordering::Relaxed) {
                     warn!(
-                        host = self.agent.as_ref().map(|agent| agent.origin.host),
+                        host = self.agent.as_ref().map(|agent| agent.host),
                         cap = farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS,
                         "the host's localhost tunnels are carrying as many connections as \
                          they may; closing new ones (logged once per connection to the host)"

@@ -4848,3 +4848,29 @@ fn replace_yolo_cancel_loses_its_chat(closed: &mut TestAppContext, offline: &mut
     }
     assert_eq!(focused_id(cx).as_deref(), Some(CARD_ID));
 }
+
+/// A replacement can leave both the title and the work warning unchanged.
+/// Close the old question and bind the next Stop to the newly displayed agent.
+#[gpui::test]
+fn a_stop_question_ends_with_its_agent(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 1)], false));
+    pending(&mut fake);
+    choose(cx, "session-menu-a", "session-menu-stop");
+    assert!(any_layer(cx));
+    test_support::show_next_frame(cx);
+    push(
+        &mut fake,
+        &["a"],
+        &[(session("a").agent_instance("second"), 1)],
+        cx,
+    );
+    assert!(!any_layer(cx));
+    assert!(pending(&mut fake).is_empty());
+    choose(cx, "session-menu-a", "session-menu-stop");
+    test_support::show_next_frame(cx);
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    let (path, mut body) = stop("a", false, false, false);
+    body["expected_agent_instance"] = json!("second");
+    assert_eq!(answered(&mut fake), [(path, body)]);
+}

@@ -1466,20 +1466,28 @@ fn a_failed_registry_still_allows_checked_suspend(cx: &mut TestAppContext) {
 }
 
 /// If the user never sees another question, nothing after the press can expand Stop consent.
-/// In particular a new failed run, restarted agent or newly opened tab needs the old guard.
+/// In particular a new failed run, replaced agent or newly opened tab needs the old guard.
 #[gpui::test]
 fn a_quiet_stop_keeps_press_time_guards(cx: &mut TestAppContext) {
     let first = "ab".repeat(16);
     let (mut fake, list, cx) = open(
         cx,
-        &[(session("a").failed_direct(&first), 0), (ended("b"), 0)],
+        &[
+            (
+                session("a").agent_instance("second").failed_direct(&first),
+                0,
+            ),
+            (ended("b"), 0),
+        ],
         &fleet()[..2],
         true,
         &PAIR,
     );
     begin(&list, Verb::StopAndSuspend, cx);
     let [read] = wave(&mut fake, Method::Get, [READ]);
-    let next = session("a").failed_direct(&"cd".repeat(16));
+    let next = session("a")
+        .agent_instance("third")
+        .failed_direct(&"cd".repeat(16));
     push(
         &mut fake,
         &["a", "b"],
@@ -1491,7 +1499,7 @@ fn a_quiet_stop_keeps_press_time_guards(cx: &mut TestAppContext) {
     assert_eq!(
         post.body.unwrap()["sessions"],
         json!([
-            {"id":"a","request":{"refuse_if_tabs_open":true,"refuse_if_working":false,"refuse_if_agent_running":false,"failed_run":first}},
+            {"id":"a","request":{"refuse_if_tabs_open":true,"refuse_if_working":false,"refuse_if_agent_running":false,"failed_run":first,"expected_agent_instance":"second"}},
             {"id":"b","request":{"refuse_if_tabs_open":true,"refuse_if_working":false,"refuse_if_agent_running":true}}
         ])
     );

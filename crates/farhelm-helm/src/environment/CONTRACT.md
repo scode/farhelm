@@ -219,8 +219,9 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 
 - R-25VX6: Only clients that send the environment-session query reach the environment session Delete; a plain DELETE of
   a session on a session-owned host is refused, and `delete_sandbox=true` means the whole-environment Delete.
-- R-8KXJG: Before asking the supervisor, an environment session Delete denies the session's pending cards, waits its
-  turn behind other Deletes on that host, takes the provisioning lock without waiting and rechecks the row (in detail).
+- R-8KXJG: An environment session Delete refuses a request for an agent the helm knows has been replaced. Otherwise it
+  denies the session's pending cards, waits its turn behind other Deletes on that host, takes the provisioning lock
+  without waiting and rechecks the row before asking the supervisor to check the agent and delete or seal (in detail).
 - R-6EA17: Environment session Delete, the whole-environment Delete and Retry of a failed destruction answer within the
   20-second bound from their handler's start, replying 504 and carrying on.
 - R-E0MQN: Because the route answers within the host reply bound, only a marker decided within it reaches the client.
@@ -929,13 +930,15 @@ enforced_by: review
 
 In order, the helm:
 
+- refuses without denying anything if it knows the session's agent differs from the one the request names;
 - denies the session's pending approval cards (an unanswered spawn card would otherwise hold the agent fence);
 - queues behind any other environment session Delete of the same host;
 - takes the host's provisioning lock without waiting, so a setup, update, suspend or whole-environment removal holding
   it answers "try again";
 - re-reads the row and requires it session-owned and machine-deleting;
 - sends the request only while the host is connected, with a reply deadline derived from the supervisor's wait bound and
-  teardown's own bounds.
+  teardown's own bounds. The request names the agent too, and the supervisor compares it before it deletes or seals
+  anything.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_waiting_for_its_turn_answers_at_the_bound_then_proceeds,

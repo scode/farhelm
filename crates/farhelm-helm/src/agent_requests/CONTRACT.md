@@ -62,7 +62,8 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
 - R-1SJQ4: A registered host name with a control character cannot be named by an agent; the not-found refusal says so by
   count.
 - R-XYRYT: An agent's key is stored on the target as
-  `agent-v3-<SHA-256 of registry namespace, host entry UUID, session and key>`.
+  `agent-v3-<SHA-256 of registry namespace, host entry UUID, session, agent ID if there is one, and key>`. Without an
+  agent ID the hash stays byte for byte the same as before agents had IDs.
 - R-AAMCS: A durable random registry namespace and the host entry UUID tie an approved retry to its registry and its
   logical host across adoption, so another registry or a host number reused after rollback cannot inherit it.
 - R-K0DSQ: Adding the host entry UUID to keys means a keyed retry in flight across that upgrade needs approval again and
@@ -88,9 +89,9 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
   second cut in any listing path), with `truncated` set when either cuts.
 - R-Y95TV: The listing's per-session `agent` field is a closed-vocabulary label: the recorded launch type's word, or
   without one the integrated agent kind's word. It is `custom` for an undeclared command, any custom agent and a session
-  with neither. Keep the label but omit `launch` while the launch is disputed (R-86HKJ). The separate `launch` field
-  carries only the recorded agent type, custom agent ID, model, effort and permission word, and whether a wrapper is
-  set. No session row carries a command, the composed command line, wrapper words or custom permission flags.
+  with neither. Keep that agent's own label but omit `launch` while the launch is disputed (R-86HKJ). The separate
+  `launch` field carries only the recorded agent type, custom agent ID, model, effort and permission word, and whether a
+  wrapper is set. No session row carries a command, the composed command line, wrapper words or custom permission flags.
 - R-BHDF1: A template catalog too big for one 8 MiB agent reply (about 130 max-size templates) is unsupported; agent
   template listing may fail (known gap).
 - R-V03Z5: The agents listing is the built-in types then the helm's catalog in ID order, without configured commands;
@@ -283,7 +284,9 @@ test:crates/farhelm-helm/src/agent_requests.rs::the_unknown_host_refusal_names_h
 
 ### R-XYRYT: The stored key
 
-The strings are hashed length-delimited.
+Hash each string length-delimited, including the asking agent's ID when present. Otherwise two different pairs of agent
+ID and key could yield the same input to the hash. Omit the field altogether for a first agent so a retry across the
+update still finds the original session.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::agent_intent_keys_are_scoped_to_the_registry_host_and_session
@@ -371,9 +374,10 @@ test:crates/farhelm-helm/src/agent_requests.rs::a_fleet_past_the_row_cap_is_cut_
 ### R-Y95TV: The `agent` field is a closed vocabulary
 
 `agent` is the word of the recorded launch type (the selection or a command's declaration), else of the integrated agent
-kind the supervisor recorded, and never text derived from the invocation. A disputed launch (R-86HKJ) keeps this word,
-since Restart with can't change the agent type (R-VE4WN). For Grok, only a recorded unified choice yields `grok-build`.
-Even the program's basename is not safe, since a leading `NAME=secret` assignment is the first word.
+kind the supervisor recorded, and never text derived from the invocation. A disputed launch of one agent (R-86HKJ) keeps
+this word, since Restart with can't change the agent type (R-VE4WN). Never show one agent's word with another's ID. For
+Grok, only a recorded unified choice yields `grok-build`. Even the program's basename is not safe, since a leading
+`NAME=secret` assignment is the first word.
 
 `launch` comes from the stored selection, never from the composed command. Model, effort and custom agent ID are text
 the user typed, accepted under R-51PNZ. Leave `launch` out while the launch is disputed (R-86HKJ).

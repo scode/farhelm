@@ -2210,8 +2210,8 @@ fn a_waiting_skip_preserves_a_newer_selection(cx: &mut TestAppContext) {
     change_after_confirmation(cx, true);
 }
 
-/// With a and b on one host and a's Restart in flight, b's row changes from `before` to `after`, another run whose
-/// Restart would carry the same request. Once a is answered, b must send nothing, say why and stay marked for retry.
+/// With a and b on one host and a's Restart in flight, b's row changes from `before` to `after`, another run or agent whose
+/// Restart would still be offered. Once a is answered, b must send nothing, say why and stay marked for retry.
 fn a_newer_run_is_not_restarted(before: Fixture, after: Fixture, cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(cx, snapshot(&[(ended("a"), 0), (before, 0)], false));
     requests(&mut fake);
@@ -2317,7 +2317,7 @@ fn a_hidden_row_keeps_its_bulk_check_and_a_changed_offer_is_refused_locally(
         snapshot(
             &[
                 (ended("a"), 0),
-                (unresumable(B).title("b"), 0),
+                (unresumable(B).title("b").agent_instance("second"), 0),
                 (unresumable("c"), 0),
                 (ended("d"), 0),
             ],
@@ -2351,6 +2351,10 @@ fn a_hidden_row_keeps_its_bulk_check_and_a_changed_offer_is_refused_locally(
         ["/api/sessions/11111111-1111-4111-8111-111111111111%3Afh-0123abcd/replace"]
     );
     assert_eq!(field(&hidden[0], "bulk"), json!(true));
+    assert_eq!(
+        field(&hidden[0], "expected_agent_instance"),
+        json!("second")
+    );
     assert_eq!(field(&hidden[0], "only_if_nothing_alive"), json!(true));
     let reason = "This session can now resume. Use Restart to keep its conversation.";
     fake.reply(hidden[0].id, 409, Some(json!(reason)));
@@ -2365,7 +2369,7 @@ fn a_hidden_row_keeps_its_bulk_check_and_a_changed_offer_is_refused_locally(
     test_support::settle(cx);
     fake.push(change(
         listing_meta(&["a", B, "c", "d"], 4, false),
-        &[ended(B).title("b")],
+        &[ended(B).title("b").agent_instance("second")],
         &[],
     ));
     test_support::settle(cx);
@@ -2963,4 +2967,12 @@ fn permanent_yolo_answer_keeps_the_batch_check(cx: &mut TestAppContext) {
     let retry = retry_bulk_replace(cx, PERMANENT_REPLACE_ANSWER);
     assert_eq!(field(&retry, "confirm_yolo"), json!(true));
     assert_eq!(field(&retry, "with"), Value::Null);
+}
+
+/// A marked Restart can wait behind another request on its host. Even an
+/// identical exit at the same generation cannot authorize restarting a replacement.
+#[gpui::test]
+fn a_waiting_restart_skips_a_replacement_agent(cx: &mut TestAppContext) {
+    let before = ended("b").terminal_run(1);
+    a_newer_run_is_not_restarted(before.clone(), before.agent_instance("second"), cx);
 }

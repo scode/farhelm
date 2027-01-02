@@ -162,9 +162,11 @@ retried create is unwound, and how the next start converges after a crash are in
 - R-FWBYQ: An in-place Replace (unused by the product) stops the agent as Restart does and starts another with its own
   agent ID. It carries over only undelivered messages between directly integrated agents. The session and its tabs stay.
   Recording a missing real path also joins any containing checkouts. Keep directory admission through launch or undo in
-  that case (detail). A running agent found in another launch needs unconditional stop consent if its work can't be
-  checked. With consent to stop the agent whatever its state it can replace one Farhelm lost track of, ending agents'
-  hosts as an unconditional Delete would (limits in detail).
+  that case (detail). Require the requested agent, launch and any failed run shown. Consent to stop work never covers
+  the session's own agent when Farhelm can't judge its work or end. Separate consent covers a lost agent, including a
+  failure shown as unknown that the host still can't identify, within unconditional Delete's limits for agents' hosts.
+  Verified leftovers need neither consent (cases and limits in detail). For a marked terminal, rule out Restart before
+  and after the stop.
 - R-VYRDE: A Restart or in-place Replace of an agent in a host, or of a host row whose session holds no terminal, never
   reuses the host: it starts a new one.
 - R-RZ3CE: After checking consent and before stopping anything, Restart or an in-place Replace settles agent records of
@@ -177,8 +179,8 @@ retried create is unwound, and how the next start converges after a crash are in
   or contacting any recorded host, then check each again at contact. Restart skips records naming its own main terminal.
   Replace skips only that launch's own record and refuses any other naming it. Refuse a readable terminal tag that
   doesn't match the recorded session, agent role and launch. See detail for holder and recovery advice. An in-place
-  Replace with consent to stop the agent whatever its state can proceed over another agent's host or an unreadable one
-  only after confirming its end (limits in detail).
+  Replace must confirm the end of another agent's host or one it can't read. Require consent to end an agent Farhelm
+  can't judge except for verified leftovers (R-FWBYQ, limits in detail).
 - R-BB0YW: Beyond R-2AHS7, Restart repeats the consent check right before the stop, after that settle (recovered chats
   without a live runtime check once before conversation verification, detail). Work found at the check without consent
   prevents Restart. For Codex (Farhelm), also recheck the target and goal before closing input and again after stopping
@@ -562,12 +564,19 @@ review
 
 An in-place Replace stops a session's agent and starts another in its place. The session keeps its ID, folder, tabs,
 attachments, credential and notifications. Follow Restart's rules for the folder, checkout and environment, the order of
-the steps and which failure restores the previous launch (R-6T2HM). Settle earlier launches under R-RZ3CE. In addition
-to Restart's consent check, check any running agent found in another launch. If its work can't be checked, require
-consent to stop it whatever its state.
+the steps and which failure restores the previous launch (R-6T2HM). Check for work as Restart does. Require separate
+consent to end an agent Farhelm can't judge when the session shows its agent as unknown.
+
+Settle every other launch found running. A run of an earlier launch, or a later one of the session's current agent,
+needs no consent of its own once its process is verified (R-9BG71). The same goes for the session's own run if its
+runtime was lost while the session showed its agent as ended. Another agent's host that answers at the row's number or
+later, and a host that doesn't answer usefully but whose process is known, need the consent to end an agent Farhelm
+can't judge (R-RZ3CE, R-JTD92). Refuse over any other.
 
 The old conversation needn't be readable or resumable. The new agent can be of another kind and type. Require the launch
-and agent the user saw, and the failed run if one was shown (R-9BG71).
+and agent in the request, and the failed run if one was shown (R-9BG71). Accept an unidentified failure only if the
+request says the run was shown as unknown and carries that separate consent. The host must still report a failure it
+can't identify. If it now identifies the run or the failure has cleared, refuse.
 
 For a session without a recorded real path, keep directory admission until the launch or its undo is settled. Record the
 folder's real path and join every managed checkout containing it (R-QQ90R) in the launch transaction. Undo removes the
@@ -578,16 +587,18 @@ Neither contact nor end a tab. A tab's own problems don't block replacement.
 
 An in-place Replace can require an ended agent. Keep the refusals of a bulk Replace and of an agent's Replace (R-M429Y,
 R-0RPAD) except those about tabs and Delete's guard. Check consent and the failed run instead. An agent can't replace
-over another agent's launch at the row's number or later (R-PJ6RK).
+over another agent's launch at the row's number or later (R-PJ6RK). For a marked terminal, rule out a resumable
+conversation before stopping anything and again under the capture lock after the stop. A first report can arrive in
+between. If Restart is now possible or can't be ruled out, start nothing and report the stop and the offer of Restart.
 
 The new agent gets its own ID and nothing of the previous agent except undelivered messages when both are directly
 integrated (R-BQ832). The transaction that records the launch also stores a notification naming the previous
 conversation if its ID is known. Restoring the previous launch withdraws it and every other notification of the failed
 launch before any client sees them (R-2Q321).
 
-With consent to stop the agent whatever its state, an in-place Replace can replace an agent Farhelm lost track of. For
+With consent to end an agent Farhelm can't judge, an in-place Replace can replace an agent Farhelm lost track of. For
 agents' hosts only, end what an unconditional Delete would end and refuse where it would refuse (R-FYA95, R-JTD92). End
-what the settled launches left in their scopes too. No product request uses this operation yet (R-FHFW5).
+what the settled launches left in their scopes too. The app and CLI still use the two-session Replace (R-FHFW5).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::replace_keeps_the_session_and_its_running_tab,
@@ -595,7 +606,9 @@ test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::replace_refuse
 test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::replacement_matches_create_in_every_session_column,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_waits_for_a_late_report_before_naming_the_old_conversation,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_joins_the_checkout_behind_an_old_alias,
-test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_requires_consent_for_other_launches,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_ends_verified_leftovers_without_consent,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::bulk_replace_spares_a_late_conversation,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::replace_requires_consent_for_an_unidentified_failure,
 test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::replacing_twice_then_restarting_resumes_only_the_last_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_sources.rs::bulk_rechecks_the_first_conversation_during_settlement,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_sources.rs::bulk_refuses_an_unsaved_or_unverifiable_conversation,
@@ -636,9 +649,10 @@ before the held launch and refuse a damaged one (R-FWBYQ). The check for held so
 competing record at the held launch too. Sweep the scopes of settled terminal launches as well as chat launches. Keep
 every settled launch's record until its sweep is confirmed, even when its host is gone.
 
-With consent to stop the agent whatever its state, it can proceed over another agent's host or one it can't read, within
-R-FWBYQ's limits. Sweep their agents and end those hosts before opening the launch. Refuse if an end can't be confirmed.
-Keep the current agent's host whose history was read until publication (R-5S878).
+For another agent's host at the row's launch or later, or any host it can't read, require consent to end an agent
+Farhelm can't judge, within R-FWBYQ's limits. Verified earlier runs need no consent of their own. Sweep their agents and
+end those hosts before opening the launch. Refuse if an end can't be confirmed. Keep the current agent's host whose
+history was read until publication (R-5S878).
 
 Under the session's lifecycle claim, once the consent a working agent needs has been checked (so a refusal touches
 nothing) and before anything is stopped, a terminal Restart settles the session's agent launch records after the

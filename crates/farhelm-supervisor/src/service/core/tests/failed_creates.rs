@@ -421,6 +421,7 @@ impl Failing {
     /// Delete session `shown` with the guard the list draws for it.
     async fn delete(&self, shown: &SessionInfo) -> ControlMsg {
         self.send(ControlMsg::DeleteSession {
+            expected_agent_instance: None,
             force_damaged_records: false,
             req_id: 2,
             session_id: shown.id.clone(),
@@ -1479,6 +1480,7 @@ async fn a_session_kept_after_a_lost_agent_host_start_deletes_its_agent() {
             assert_eq!(row.outcome, LastOutcome::Launching, "{what}: {message}");
             let stopped = failing
                 .send(ControlMsg::StopSession {
+                    expected_agent: farhelm_proto::AgentTarget::Exact(None),
                     req_id: 4,
                     session_id: shown.id.clone(),
                     failed_run: shown.failed_run_guard(),
@@ -1889,6 +1891,7 @@ async fn a_kept_sessions_next_operation_reaps_the_agent_its_create_had_pinned() 
                 Next::Stop => {
                     let stopped = failing
                         .send(ControlMsg::StopSession {
+                            expected_agent: farhelm_proto::AgentTarget::Exact(None),
                             req_id: 4,
                             session_id: shown.id.clone(),
                             failed_run: shown.failed_run_guard(),

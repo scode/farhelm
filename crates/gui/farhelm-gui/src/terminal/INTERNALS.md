@@ -42,7 +42,9 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
   the same way, but its holder keeps the recording and no interruption notice is left (R-MC1DX). Shown attachment
   failures, uploaded paths that were shown rather than typed, and pending upload interruptions survive the reset and go
   to the restored terminal; interruptions with no terminal to take them become window notices, so the user sees each
-  once (conditions in detail). A direct agent's surface takes them as a terminal does.
+  once (conditions in detail). A direct agent's surface takes them as a terminal does. A new agent gets no pending
+  paste, upload or recording from its predecessor except ordinary uploads for a draft kept between chats. Shell tabs are
+  unaffected.
 - R-P79B4: While a remembered tab being restored is still attaching or automatically reconnecting, carried upload
   notices wait and go to the terminal finally shown; leaving before restoration settles promotes interrupted uploads to
   window notices.
@@ -210,6 +212,12 @@ any. A terminal or chat made again for the same key finds the uploads still runn
 recording leaves the queue with its view and stays with its holder (R-37E83). On a session switch, a file waiting behind
 that recording then starts. Quit starts nothing (R-W5BYY).
 
+An ordinary upload for a replaced agent still finishes on the host. Show its path with Copy instead of inserting it for
+the new agent, even if the session went through a recovery card. Only the kept draft's ordinary uploads between chats
+still make chips (R-1S9PD). An old history slot can never put a chip in a new draft that happens to use that slot. Drop
+pending pastes (R-5W6NH) and keep the recording on its bar for a new Send (R-27FD6). The session's shell tabs keep their
+own uploads.
+
 A reset abandons the request of an upload it cut off, and nothing retries it. A dictated recording's upload is abandoned
 the same way, but its holder (R-37E83) keeps the recording, and no interruption notice is left (R-MC1DX). The terminal's
 shown attachment failures, uploaded paths that were shown rather than typed (with what their Copy buttons need), and
@@ -228,6 +236,11 @@ to the shown shell tab otherwise. While the recovery card is shown in the main t
 agent, interruptions become window notices, and shown failures and paths wait for the next surface.
 
 enforced_by: test:attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal,
+test:set/tests.rs::a_replaced_terminal_keeps_paths_but_takes_no_pending_input,
+test:set/tests.rs::a_replaced_chat_keeps_only_the_current_drafts_uploads,
+test:set/tests.rs::a_replaced_chat_leaves_the_recording_and_paste_out_of_the_draft,
+test:set/tests.rs::replacing_a_terminal_disarms_a_recording,
+test:set/tests.rs::a_replacement_on_the_recovery_card_keeps_both_background_uploads,
 test:set/tests.rs::a_reset_reports_open_and_background_uploads_once,
 test:set/tests.rs::a_returning_terminal_takes_only_the_path_that_arrives_after_return,
 test:attachments/tests.rs::overlapping_terminals_deliver_each_upload_to_its_owner,

@@ -17,8 +17,8 @@ agent-cli parts, and in open-url-and-tunnels for links.
 
 - R-7MK1E: An agent's request goes to its own supervisor with the per-session credential, and the supervisor relays it
   upward to the helm as `AgentRequest`, answered by `AgentResponse`.
-- R-N9EVV: The supervisor authenticates the per-session credential; the helm accepts the forwarded session id and
-  host-by-connection claim without re-verifying.
+- R-N9EVV: The supervisor authenticates the per-session credential. The helm accepts the forwarded session ID, agent ID,
+  launch number and host-by-connection claim without re-verifying.
 - R-V4HZN: The helm learns about sessions by drain; there is no supervisor-edge push channel apart from agent requests,
   tunnel acceptances and the content-free change hint.
 - R-FVFYT: The supervisor sends an agent request to the owning helm's newest admitted upward link (R-96PYD).
@@ -58,6 +58,7 @@ agent-cli parts, and in open-url-and-tunnels for links.
 
 - R-4TE2D: For a mutating agent verb the supervisor claims the asking session's delete fence before checking its
   credential. A user's Delete or Replace waits on that fence, while an agent's refuses at once if it is held (R-3GFG3).
+  After the wait the supervisor also refuses a request whose asking agent changed meanwhile.
 - R-MZC01: Create and clone take the same `agent_request_locks` fence as the lifecycle verbs.
 - R-XMMNT: The mutation fence is held until the helm answers or the connection dies, not released when the CLI's answer
   budget expires.
@@ -313,7 +314,9 @@ environment launch: a user's Delete or Replace ends the helm's wait for one, and
 (R-XMMNT). An agent's Delete or Replace does not wait. It tries the fence and is refused with Conflict when it is held
 (R-3GFG3).
 
-Why: checking first and claiming after leaves a gap a whole delete fits inside.
+Checking first and claiming after leaves a gap a whole delete fits inside. The credential belongs to the session, so it
+alone can't tell two agents in that session apart. Note the asking agent's ID on arrival and compare under the fence. If
+it changed, even a command typed in one of the session's tabs during the change is refused and can be repeated.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/handlers.rs::the_delete_fence_is_claimed_before_the_credential_is_checked,

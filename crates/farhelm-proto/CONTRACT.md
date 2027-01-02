@@ -159,6 +159,22 @@ supervisor use the protocol; they live here because both ends must agree on them
 
 **Session fields**
 
+- R-NBMWX: `SessionInfo` carries the agent ID, absent for the session's first agent. Restart keeps it and in-place
+  Replace changes it. Receivers use it to drop the previous agent's state. Stop (including grouped Stop), Restart,
+  Delete, Prompt and in-place Replace target that agent. Only a Stop whose card couldn't describe the target sends "no
+  check" (R-CPAAY). Never treat an unreadable session as one with its first agent. Stop replies identify the stopped
+  agent even without that check. Attach replies identify the attached agent. On forwarded agent requests the supervisor
+  supplies the asking agent's ID and launch number. These checks require matching protocol versions (R-BHMV9).
+- R-90XZN: `ReplaceAgent` names the session, supervisor launch number, agent ID and launch settings. If any changed,
+  refuse before stopping the agent. Consent covers an ended agent, an agent that isn't working or even a working one.
+  Ending an agent Farhelm can't judge takes separate permission at every level. A verified leftover needs neither
+  (exceptions in detail, R-FWBYQ). A displayed failed run must match, including an unidentified failure only with the
+  separate permission and while still unidentified. The request grants no authority over tabs.
+- R-QN2KD: `AgentReplaced` gives a typed outcome. It distinguishes refusal (including whether only the separate
+  permission was missing), a confirmed or uncertain stop without a start, failed start with or without restoration,
+  uncertain start, unsaved start, success with the current session and any later failure as a notice, and nothing known.
+  Report deletion and Restart availability where known (cases in detail). No message claims more than the outcome
+  establishes.
 - R-ATZEG: `TabInfo.number` is a tab's stable number, optional and omitted when absent, so replies from older
   supervisors and older cached rows still decode without a protocol bump (R-GHG95, R-W8FW7). Zero counts as absent, and
   no request names a tab by number. The supervisor and app use one function for displayed numbers (R-PEVNX, mixed
@@ -600,6 +616,49 @@ named from a list that may have changed. That costs only a word in a message, be
 enforced_by: test:crates/farhelm-proto/src/lib.rs::tab_numbers_round_trip_in_lists_and_open_replies,
 test:crates/farhelm-proto/src/lib.rs::tab_numbers_reserve_stored_numbers_before_filling_gaps
 
+### R-NBMWX: Which agent a session has
+
+A changed ID means Replace recorded a launch. It doesn't prove the new agent started. Undo restores the previous ID. An
+older cached row decodes as a first agent. That is a specific target, distinct from waiving the check. Each Stop inside
+a grouped Stop and suspend names its own target (R-RTG00). A shell tab has no agent ID on attachment.
+
+`SessionStopped.agent_instance` comes from the entry under the lifecycle claim. An unchecked Stop may have waited behind
+Replace, or another Replace may have followed the Stop before the helm handled its reply.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::stop_requires_an_explicit_target,
+test:crates/farhelm-proto/src/lib.rs::attached_json_shape_is_pinned,
+test:crates/farhelm-proto/src/lib.rs::agent_relay_pair_has_pinned_json_tags,
+test:crates/farhelm-proto/src/session_requests.rs::grouped_stop_request_is_strict, review
+
+### R-90XZN: What a Replace names and allows
+
+The app sends what the row or question showed (R-9BG71). For an agent's request the card fixes the agent ID and any
+copied launch settings (R-2TJWS). The launch number, and the settings when the request describes a new launch, come from
+the helm's live reading after Allow. That lets a Restart happen while the card waits and still detects a change between
+the reading and the stop. Only `--stop-if-running` authorizes stopping a running agent here. It grants the highest level
+and the separate permission.
+
+The launch number must come from the supervisor. A repeated request after a launch fails that check, so Replace has no
+retry key. The failed-run check follows R-399SH except that `unknown` matches a still unidentified failure with the
+separate permission. If the failure is gone or the run can now be identified, refuse.
+
+A leftover belongs to another launch, or to the session's own run if its runtime was lost while it showed as ended.
+Another agent's host at the session's launch number or later needs the separate permission. So does a host whose process
+is known but that doesn't answer usefully (R-FWBYQ). An unverifiable process still refuses.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::replace_keeps_the_target_and_separate_unknown_consent, review
+
+### R-QN2KD: How a Replace ended
+
+A refusal means the session's agent wasn't stopped. Settling a leftover can still have ended its starter. A confirmed
+stop without a start and a restored record say whether Restart is offered. A confirmed stop, failed restoration or
+uncertain start reports a known deletion. Even a saved start doesn't mean the agent is still running. The message is for
+display. A lost connection is a separate case, outside these outcomes. The hello excludes peers without the message
+(R-5ED51).
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::replace_keeps_the_target_and_separate_unknown_consent,
+test:crates/farhelm-proto/src/lib.rs::replace_returns_the_new_agent_with_a_notice, review
+
 ### R-399SH: Delete guard
 
 The helm sends the guard from the displayed action (R-9BG71), including on the source Delete of a Replace. In the Delete
@@ -675,10 +734,10 @@ test:crates/farhelm-helm/src/agent_requests.rs::agent_restart_preserves_the_supe
 ### R-6HNVR: Consent to work before the first prompt
 
 `InspectResumeGoal` checks metadata without stopping a session or resuming a thread. For Restart the helm sends the bare
-session ID and any edited launch and named start. For a named create it sends the directory, resolved launch and named
-start. For an agent request the helm sets `use_authorized_launch` and supplies the command it authorized, including on
-plain Restart. The supervisor checks that launch against the stored one on Restart before running it. Otherwise
-inspection runs the capture's launch (R-KA324).
+session ID and any edited launch and named start. For a named create or a Replace with that names a conversation, it
+sends the directory, resolved launch and named start. For an agent request the helm sets `use_authorized_launch` and
+supplies the command it authorized, including on plain Restart. The supervisor checks that launch against the stored one
+on Restart before running it. Otherwise inspection runs the capture's launch (R-KA324).
 
 The supervisor answers `ResumeGoalInspected` for a captured Codex (Farhelm) root on this host, with the thread ID, the
 proposed launch, the stored launch on Restart and the goal state. An active goal carries a fingerprint so one active
@@ -689,9 +748,10 @@ goal can proceed without the user's own answer. An agent's request for any other
 `LaunchWithGoal` or `RestartWithGoal`, whose distinct tags prevent a window that cannot show the warning from approving.
 No standing permission substitutes.
 
-`CreateSession` and `RestartSession` carry the observation as `goal_consent`. Omission grants nothing. The supervisor
-checks the thread, launches and goal state again before stopping or resuming. A change refuses the request. No field in
-the observation supplies a command to execute. The hello excludes peers that would ignore this check (R-BHMV9).
+`CreateSession`, `RestartSession` and `ReplaceAgent` carry the observation as `goal_consent`. Omission grants nothing.
+The supervisor checks the thread, launches and goal state again before stopping or resuming. A change refuses the
+request. No field in the observation supplies a command to execute. The hello excludes peers that would ignore this
+check (R-BHMV9).
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::resume_goal_inspection_roundtrips,
 test:crates/farhelm-proto/src/approvals.rs::goal_cards_require_a_window_that_can_warn, review

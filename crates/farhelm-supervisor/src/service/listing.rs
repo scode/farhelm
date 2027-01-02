@@ -176,6 +176,7 @@ mod tests {
     /// wrong COUNT) would still be caught.
     fn fake_session(id: &str, created_at: i64) -> SessionInfo {
         SessionInfo {
+            agent_instance: None,
             tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,

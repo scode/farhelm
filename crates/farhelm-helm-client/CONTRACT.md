@@ -44,7 +44,8 @@ side of the UI channel is the helm's.
 **Terminal streams and transfers stay apart**
 
 - R-GTBE3: Each terminal or agent surface has its own stream, reconnecting apart from the UI channel and writing input
-  in order, only to the attachment it is for.
+  in order, only to the attachment it is for. Even a reconnect must match the listed agent before the view gets any
+  replay or can send input.
 - R-EKDXV: File uploads and downloads use plain HTTP; a failed transfer is its own visible outcome and the user retries
   it. For file uploads, downloads, and configuration export, inspection and import, the client follows no HTTP redirects
   and treats a redirect response as a failed transfer.
@@ -132,9 +133,15 @@ given, each only on the attachment it was given for: input given for an attachme
 never written on the next, so the desktop app's prompts and stops reach only the attachment whose state the user acted
 on (`crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`, R-A70GF).
 
+The view keeps the agent instance it opened for across reconnects. Check it against the stream's `agent_instance`
+control (R-4DZA6) before exposing any replay or giving the caller an attachment for input, even if the first thing to
+deliver is `replay_complete`. No control means the first agent or a shell tab. A mismatch, including a missing expected
+ID, counts as a failed attempt (R-FCWQN). An ID arriving after attachment is a protocol fault.
+
 Why: the supervisor and host behind each terminal can fail independently of the helm.
 
 enforced_by: test:crates/farhelm-helm-client/src/terminal/tests.rs::an_unanswered_ping_reconnects_the_stream,
+test:crates/farhelm-helm-client/src/terminal/tests.rs::a_stream_only_attaches_to_the_listed_agent,
 test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_direct_agent_attach_names_its_stream_and_relays_the_catch_up_in_order,
 test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_prompt_reaches_only_the_attachment_it_was_stamped_for,
 review
@@ -223,8 +230,8 @@ of 0.5, 1, 2, 4, 8 and 15 s (six retries), then a probe every 30 s forever. The 
 to 8 s. As on the UI channel, only a link that answered a heartbeat reconnects at once, and an attachment starts the
 ladder over. An attach that brings no stream message within 30 s, the watchdog's period, or within 60 s for a directly
 integrated agent, whose first message is its whole snapshot, never became an attachment: it is a failed attempt and
-climbs the ladder. A pong or an unknown control message does not count. Recovery stops instead of climbing the ladder
-for a non-5xx attach refusal (R-MSPRF) and for a stream that keeps sending unreadable messages (R-13JEK).
+climbs the ladder. An agent ID, a pong or an unknown control message does not count. Recovery stops instead of climbing
+the ladder for a non-5xx attach refusal (R-MSPRF) and for a stream that keeps sending unreadable messages (R-13JEK).
 
 enforced_by:
 test:crates/farhelm-helm-client/src/reconnect.rs::the_terminal_ladder_retries_six_times_then_probes_every_30_s,

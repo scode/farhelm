@@ -48,9 +48,9 @@ per-host grants, the agent YOLO guard (`crates/farhelm-helm/src/yolo_guard.rs`) 
   Only an affirmative Stop answer may carry a zero-tab guard. Send and honor it for zero shown at answer time, including
   either eligible Always allow. Reject misplaced guards before taking the card or granting permission. Never retry
   unguarded.
-- R-H5JWD: An approval entry leaves exactly once (answer, session deleted, connection gone, or 9-minute expiry), always
-  through one drop guard, so no card outlives its request. A pending card inhibits idle suspension on the asking host
-  alone and restarts its idle interval on settlement (R-AM9XZ).
+- R-H5JWD: An approval entry leaves exactly once (answer, session deleted, asking agent replaced, connection gone, or
+  9-minute expiry), always through one drop guard, so no card outlives its request. A pending card inhibits idle
+  suspension on the asking host alone and restarts its idle interval on settlement (R-AM9XZ).
 - R-E3YXW: Approval card ids are random, not sequential.
 
 **Who decides, and the window that is asked**
@@ -96,10 +96,11 @@ per-host grants, the agent YOLO guard (`crates/farhelm-helm/src/yolo_guard.rs`) 
 - R-VRPSF: An approved launch is refused if the target host's connection changed while the card waited; the helm keeps
   that connection through final checks and dispatch.
 - R-DCZBK: A lifecycle verb routes its target before asking, so a session no host knows is refused without a card.
-- R-YART0: An agent-requested Stop is refused if its target connection changed between describing the session and
-  dispatch.
-- R-QK3AE: An agent restart carries the cached launch as `expected_launch` and any required goal inspection. The
-  supervisor refuses a mismatch before stopping anything.
+- R-YART0: Refuse an agent-requested Stop if its target's connection changed between describing the session and
+  dispatch, or if the agent changed before Stop acts. Only a card that couldn't describe its target in time skips the
+  agent check.
+- R-QK3AE: An agent restart carries the cached launch as `expected_launch`, the agent's ID and any required goal
+  inspection. The supervisor refuses a mismatch before stopping anything.
 
 **The agent YOLO guard**
 
@@ -126,7 +127,7 @@ per-host grants, the agent YOLO guard (`crates/farhelm-helm/src/yolo_guard.rs`) 
 **Deletes and the limits of consent**
 
 - R-2K7GT: Deleting a session refuses its waiting requests first and keeps refusing new ones until the delete (or a
-  replacement's teardown) finishes.
+  replacement's teardown) finishes. A Delete for an agent the helm knows has been replaced denies nothing.
 - R-1AR5E: Agent permission prompts check agents acting through the `farhelm` CLI; they are not a sandbox against
   same-account processes or a compromised supervisor (accepted gap).
 - R-SZDSW: Acting on another host, or on the helm's own state, still goes through the helm even when a same-account
@@ -349,6 +350,10 @@ test:crates/farhelm-helm/src/agent_requests.rs::a_stop_waits_for_approval_and_an
 
 ### R-YART0: Stop is held to the connection it described
 
+A card that couldn't describe its target in time (R-CPAAY) has no agent to compare, so only the connection counts. A
+described target without an agent ID means the session's first agent. The supervisor still has to check for that agent
+before stopping anything.
+
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_waiting_stop_never_reaches_a_removed_entries_replacement,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_stop_refuses_a_target_reconnected_while_approval_waited, review
 
@@ -358,7 +363,8 @@ A plain restart re-runs the session's stored launch. A restart whose cached copy
 any card, since there would be nothing to show or to hold it to. The copy travels as `RestartSession::expected_launch`
 (protocol 41). The supervisor compares under the session's lifecycle claim, which every Restart with also takes, so a
 Restart with from the GUI while the card waited cannot make the approval resume a launch the card did not show. The helm
-also refuses up front when its cache already shows the change, which only gives a clearer message.
+also refuses up front when its cache already shows the change, which only gives a clearer message. Compare the agent ID
+as well. Two successive agents can have identical launches.
 
 For Codex (Farhelm) the supervisor must match the stored launch to the authorized one before starting the inspection.
 Even if the launch stays the same, the thread or its goal can change during the wait. Keep the original inspection for

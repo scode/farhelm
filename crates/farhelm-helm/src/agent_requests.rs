@@ -173,11 +173,10 @@ use crate::workspace_trust::{
 };
 use farhelm_proto::SessionRef;
 
-/// Which connection an upcall arrived on — the whole of what the helm
-/// knows about who is asking, beyond the session id the supervisor
-/// forwarded.
+/// Which agent asked, on which connection. A replacement can share both
+/// the connection and session ID with an agent whose card is still up.
 ///
-/// The pair is carried together because neither half answers the question
+/// Host and connection are carried together because neither half answers the question
 /// alone. `host` says which registry row this is about, which is what
 /// makes `current` computable. `connection` says WHICH connection to that
 /// row, which is what keeps the answer honest across a retarget: a
@@ -185,11 +184,46 @@ use farhelm_proto::SessionRef;
 /// it, so a request forwarded by a connection that has since been replaced
 /// would otherwise be attributed to the row's new occupant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AgentOrigin {
+pub struct AgentSource<T> {
     /// The registry id of the host whose connection carried this request.
     pub host: HostId,
     /// That connection's identity — [`crate::SupervisorClient::connection_id`].
     pub connection: u64,
+    /// Supervisor-supplied. The first agent has no ID and keeps its
+    /// original retry keys across an upgrade.
+    pub agent_instance: Option<T>,
+    /// Orders the request against a listing. A restart can advance this
+    /// without changing which agent owns the request.
+    pub generation: i64,
+}
+
+/// Request handlers borrow the ID from the frame. A pending card can outlive
+/// that handler, so the table owns its copy.
+pub type AgentOrigin<'a> = AgentSource<&'a str>;
+
+impl AgentSource<String> {
+    /// Recheck the connection and agent the card recorded, even if another
+    /// agent has started in this session since.
+    pub(crate) fn as_origin(&self) -> AgentOrigin<'_> {
+        AgentSource {
+            host: self.host,
+            connection: self.connection,
+            agent_instance: self.agent_instance.as_deref(),
+            generation: self.generation,
+        }
+    }
+}
+
+impl AgentSource<&str> {
+    /// The approvals table holds this independently of the request task.
+    pub(crate) fn into_owned(self) -> AgentSource<String> {
+        AgentSource {
+            host: self.host,
+            connection: self.connection,
+            agent_instance: self.agent_instance.map(str::to_owned),
+            generation: self.generation,
+        }
+    }
 }
 
 /// The helm-side answer to one agent request.
@@ -229,7 +263,12 @@ pub trait AgentRequestHandler: Send + Sync {
     /// fields. Keeping those identities separate is required for mutation
     /// fences, audit, and refusing a clone replay that returns either the
     /// source row or the caller row as the alleged new child.
-    async fn handle(&self, origin: AgentOrigin, session_id: &str, verb: AgentVerb) -> AgentOutcome;
+    async fn handle(
+        &self,
+        origin: AgentOrigin<'_>,
+        session_id: &str,
+        verb: AgentVerb,
+    ) -> AgentOutcome;
 
     /// Whether `origin`'s connection is STILL the one its host is served
     /// by, asked again once an answer is ready.
@@ -261,7 +300,7 @@ pub trait AgentRequestHandler: Send + Sync {
     /// them: a handler that cannot tell a stale connection from a live one
     /// has nothing useful to say here, and refusing by default would make
     /// every such handler answer nothing at all.
-    fn origin_is_live(&self, origin: AgentOrigin) -> bool {
+    fn origin_is_live(&self, origin: AgentOrigin<'_>) -> bool {
         let _ = origin;
         true
     }
@@ -462,7 +501,12 @@ const AGENT_REPLY_BYTE_BUDGET: usize = 6 * 1024 * 1024;
 
 #[async_trait]
 impl AgentRequestHandler for HelmAgentRequests {
-    async fn handle(&self, origin: AgentOrigin, session_id: &str, verb: AgentVerb) -> AgentOutcome {
+    async fn handle(
+        &self,
+        origin: AgentOrigin<'_>,
+        session_id: &str,
+        verb: AgentVerb,
+    ) -> AgentOutcome {
         // Preserve the global Prompt switch's existing precedence, including
         // for a disconnected origin: this verb is unavailable in every session.
         if matches!(verb, AgentVerb::Prompt { .. }) && !self.prompts_enabled {
@@ -625,15 +669,12 @@ impl AgentRequestHandler for HelmAgentRequests {
                         Ok(route) => route,
                         Err(unroutable) => return outcome_of(Err(unroutable), mutating),
                     };
+                let (description, expected_agent) =
+                    describe_stop_target(&state, &target, &target_claim.entry_uuid, &client).await;
+                let expected_agent_instance = description.agent_instance.clone();
                 let action = ApprovalAction::Stop {
                     facts: None,
-                    target: describe_stop_target(
-                        &state,
-                        &target,
-                        &target_claim.entry_uuid,
-                        &client,
-                    )
-                    .await,
+                    target: description,
                 };
                 match approved(
                     &state,
@@ -650,6 +691,7 @@ impl AgentRequestHandler for HelmAgentRequests {
                         // R-1K60C binds the tab check to the winning answer.
                         // The program can have restarted since the last update.
                         farhelm_proto::SessionStopRequest {
+                            expected_agent_instance,
                             refuse_if_tabs_open: matches!(
                                 answer,
                                 crate::approvals::Allowed::GuardedStop(StopGuard::NoOpenTabs)
@@ -658,7 +700,7 @@ impl AgentRequestHandler for HelmAgentRequests {
                             refuse_if_working: false,
                             failed_run: None,
                         },
-                        Some(client.connection_id()),
+                        Some((client.connection_id(), expected_agent)),
                     )
                     .await
                     .and_then(|outcome| {
@@ -922,7 +964,7 @@ impl AgentRequestHandler for HelmAgentRequests {
     /// A failed upgrade answers `false`: a helm that is shutting down has
     /// no published client for anything, so there is no connection this
     /// answer could still be current for.
-    fn origin_is_live(&self, origin: AgentOrigin) -> bool {
+    fn origin_is_live(&self, origin: AgentOrigin<'_>) -> bool {
         self.state
             .upgrade()
             .is_some_and(|state| origin_is_live(&state, origin))
@@ -1095,13 +1137,16 @@ pub(crate) struct ReadOnlyPhase(pub(crate) &'static str);
 /// A row with no actor, or one that is not currently connected, fails this
 /// too — which is right: there is then no live connection this request
 /// could have come from, so whatever forwarded it is a corpse.
-pub(crate) fn origin_is_live(state: &AppState, origin: AgentOrigin) -> bool {
+pub(crate) fn origin_is_live(state: &AppState, origin: AgentOrigin<'_>) -> bool {
     origin_client(state, origin).is_some()
 }
 
 /// A reconnect gives the host a new client. Waiting for that one to close
 /// would miss the loss of the connection that can carry this reply.
-fn origin_client(state: &AppState, origin: AgentOrigin) -> Option<Arc<crate::SupervisorClient>> {
+fn origin_client(
+    state: &AppState,
+    origin: AgentOrigin<'_>,
+) -> Option<Arc<crate::SupervisorClient>> {
     state
         .manager
         .status(origin.host)
@@ -1273,9 +1318,9 @@ fn notify_reason(reason: &str) -> Result<String, String> {
 
 /// Answer an agent's `farhelm agent notify` for its own session: mark the session blocked whatever the ntfy settings
 /// say, so the session list shows it waiting on the user, then queue the ntfy alert, which the sender sends only while
-/// blocked alerts are on. The mark wakes clients only when the session was not blocked already; a repeated report
-/// changes nothing they show. The alert names the session by the helm's cached title; a session not cached yet (it
-/// has just started) is named by its id, so the alert still says which session it is. The alert waits out the grace
+/// blocked alerts are on. An agent's first report wakes clients even if its predecessor left a mark. A report
+/// from a known predecessor is refused before anything changes. The alert uses the helm's cached title, or the id
+/// if the session has only just started and the helm hasn't listed it yet. The alert waits out the grace
 /// period like a waiting alert, and attending to the session or clearing its mark meanwhile withdraws it.
 ///
 /// The reason goes only into the alert. The session list shows the mark alone: the agent explains itself in its own
@@ -1291,7 +1336,7 @@ fn notify_reason(reason: &str) -> Result<String, String> {
 /// only the reply.
 async fn notify_blocked(
     state: &Arc<AppState>,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     session_id: &str,
     reason: String,
 ) -> anyhow::Result<AgentReply> {
@@ -1302,6 +1347,8 @@ async fn notify_blocked(
         ));
     }
     let key = crate::store::SessionKey::new(origin.host, session_id);
+    let agent_instance = origin.agent_instance.map(str::to_owned);
+    let generation = origin.generation;
     let session_id = session_id.to_owned();
     let state = Arc::clone(state);
     // On a helm-owned task (R-S6GA7), because the relay client drops this future when the supervisor's connection is
@@ -1314,22 +1361,39 @@ async fn notify_blocked(
         // The alert's start, read before the mark can reach any client: a switch to the session from then on is
         // attention after the report, and must withdraw the alert.
         let reported = tokio::time::Instant::now();
-        let marked = state.store.mark_blocked(&key).await?;
+        // An identity-less host has no durable cache. Read its current publication when the store can
+        // actually write, since a replacement's listing can arrive while this task waits for SQLite.
+        let manager = Arc::clone(&state.manager);
+        let host = key.host;
+        let marked = state
+            .store
+            .mark_agent_blocked(&key, agent_instance.clone(), generation, move || {
+                manager.status(host).and_then(|status| status.live_sessions)
+            })
+            .await?
+            .ok_or_else(|| {
+                crate::SupervisorError::helm(
+                    ErrorKind::Conflict,
+                    "this agent has been replaced".into(),
+                )
+            })?;
         if marked.newly_blocked {
             state.manager.events().bump();
         }
-        // The cap's evictions are removals like any other.
+        // A report from a different agent evicts the previous mark even below the cap.
         crate::attention::cleared_marks(state.manager.events(), &state.ntfy, &marked.evicted);
         let title = state
             .store
-            .cached_session(origin.host, &session_id)
+            .cached_session(host, &session_id)
             .await
             .ok()
             .flatten()
             .map(|info| info.title)
             .filter(|title| !title.is_empty())
             .unwrap_or(session_id);
-        state.ntfy.enqueue_blocked(key, title, reason, reported);
+        state
+            .ntfy
+            .enqueue_blocked(key, agent_instance, title, reason, reported);
         Ok(AgentReply::Notified {})
     })
     .await
@@ -1595,7 +1659,7 @@ impl ParsedAgentVerb {
 /// spelling, which also remains unchanged in create/clone request digests.
 async fn resolve_target(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     target: String,
     asking: &str,
     verb: &str,
@@ -1629,7 +1693,7 @@ async fn resolve_target(
 async fn resolve_scoped_target(
     scope: AgentScope,
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     target: String,
     asking: &str,
     verb: &str,
@@ -1847,7 +1911,7 @@ struct CloneRequest {
 /// echoing untrusted request text.
 async fn resolve_host(
     state: &AppState,
-    _origin: AgentOrigin,
+    _origin: AgentOrigin<'_>,
     name: String,
 ) -> anyhow::Result<(HostId, String)> {
     let mut views = crate::hosts::host_views(state).await?;
@@ -2039,10 +2103,14 @@ fn on_host<T>(result: anyhow::Result<T>, host_name: &str) -> anyhow::Result<T> {
 /// approval. The registry namespace separates fresh databases. Keys from
 /// before the entry-UUID binding need approval again rather than reusing an
 /// earlier attempt's reservation.
+///
+/// Omit the instance component entirely for the first agent. Encoding an
+/// empty field would break retries of reservations made before the upgrade.
 fn asker_scoped_intent_key(
     registry_namespace: &str,
     asking_host_entry: &str,
     asking_session: &str,
+    agent_instance: Option<&str>,
     key: Option<String>,
 ) -> Option<String> {
     use sha2::Digest as _;
@@ -2050,7 +2118,11 @@ fn asker_scoped_intent_key(
         let mut hash = sha2::Sha256::new();
         hash.update((registry_namespace.len() as u64).to_be_bytes());
         hash.update(registry_namespace.as_bytes());
-        for part in [asking_host_entry, asking_session, key.as_str()] {
+        for part in [asking_host_entry, asking_session]
+            .into_iter()
+            .chain(agent_instance)
+            .chain([key.as_str()])
+        {
             hash.update((part.len() as u64).to_be_bytes());
             hash.update(part.as_bytes());
         }
@@ -2129,7 +2201,7 @@ fn asker_scoped_intent_key(
 /// not the target's.
 async fn create_for_agent(
     state: &Arc<AppState>,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_host_entry: &str,
     asking_session: &str,
     request: CreateRequest,
@@ -2198,6 +2270,7 @@ async fn create_for_agent(
             &state.store.registry_namespace().await?,
             asking_host_entry,
             asking_session,
+            origin.agent_instance,
             Some(key),
         ),
         None => None,
@@ -2430,7 +2503,7 @@ async fn confine_create(
 /// and then silently creating it on a replacement installation.
 async fn create_checkout_for_agent(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_session: &str,
     resolved: ResolvedCreate,
     intent_key: Option<String>,
@@ -2655,7 +2728,7 @@ async fn create_checkout_for_agent(
 /// [`create_for_agent`] for the host rule.
 async fn resolve_agent_create(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     scope: AgentScope,
     edits: &LaunchEditsRequest,
 ) -> anyhow::Result<ResolvedCreate> {
@@ -2763,7 +2836,7 @@ async fn resolve_agent_create(
 /// recomputes destination trust before approval.
 fn inherited_spawn_resolution(
     views: &[crate::hosts::HostView],
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     edits: &LaunchEditsRequest,
     placement: &farhelm_proto::SpawnPlacement,
 ) -> anyhow::Result<ResolvedCreate> {
@@ -2922,7 +2995,7 @@ async fn check_card_launch(
 /// shortcut can approve an ordinary card without ever showing one.
 async fn approve_launch(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_session: &str,
     approval: LaunchApproval,
     composition_incarnation: Option<u64>,
@@ -3159,7 +3232,7 @@ impl LaunchApproval {
 /// and the input lifecycle remain the owning supervisor's responsibility.
 async fn agent_prompt(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking: &str,
     target: &SessionKey,
     prompt: &str,
@@ -3182,6 +3255,7 @@ async fn agent_prompt(
     };
     let action = ApprovalAction::Prompt {
         target: farhelm_proto::approvals::ApprovalSession {
+            agent_instance: shown.agent_instance.clone(),
             id: SessionRef::new(&claim.entry_uuid, &target.session_id)?.to_string(),
             title: Some(shown.title),
             host_name: Some(snapshot.display_name()),
@@ -3206,7 +3280,9 @@ async fn agent_prompt(
             "the target host's connection changed while this request waited for approval, so no prompt was sent; retry".to_string(),
         )));
     }
-    client.prompt_session(&target.session_id, prompt).await?;
+    client
+        .prompt_session(&target.session_id, prompt, shown.agent_instance)
+        .await?;
     Ok(AgentReply::Prompted {})
 }
 
@@ -3219,7 +3295,7 @@ async fn describe_stop_target(
     target: &SessionKey,
     entry_uuid: &str,
     client: &crate::SupervisorClient,
-) -> ApprovalSession {
+) -> (ApprovalSession, farhelm_proto::AgentTarget) {
     let cached = state
         .store
         .cached_session(target.host, &target.session_id)
@@ -3238,7 +3314,18 @@ async fn describe_stop_target(
                     .find(|info| info.id == target.session_id)
             }),
     };
-    crate::approvals::describe_session_with_info(state, target, entry_uuid, info.as_ref()).await
+    // A known first agent has no ID. Only a missing description authorizes
+    // an unchecked Stop, even if a listing turns up while the card waits.
+    let expected = info
+        .as_ref()
+        .map_or(farhelm_proto::AgentTarget::Unchecked, |info| {
+            farhelm_proto::AgentTarget::Exact(info.agent_instance.clone())
+        });
+    (
+        crate::approvals::describe_session_with_info(state, target, entry_uuid, info.as_ref())
+            .await,
+        expected,
+    )
 }
 
 /// Replacing a session has no independent destination. Even a template's
@@ -3257,7 +3344,7 @@ struct ReplaceRequest {
 /// moving either half of the approved replacement to a different host.
 async fn agent_replace(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     scope: AgentScope,
     asking: &str,
     request: ReplaceRequest,
@@ -3453,6 +3540,7 @@ async fn resolve_replacement(
         }
     }
     Ok(crate::sessions::AgentReplacement {
+        expected_agent_instance: shown.agent_instance.clone(),
         launch,
         expected_launch: copy.then(|| shown.launch.clone()),
         source_title: shown.title.clone(),
@@ -3596,7 +3684,7 @@ fn check_replacement_destination(
 /// the environment and destroy it.
 async fn agent_delete(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     scope: AgentScope,
     asking: &str,
     target: &SessionKey,
@@ -3636,12 +3724,19 @@ async fn agent_delete(
                 target,
                 guard,
                 crate::sessions::DeleteCaller::Agent(connection),
+                shown.agent_instance.clone(),
             )
             .await
         }
         AgentScope::Environment(_) => {
-            crate::sessions::delete_session_within_environment(state, target, guard, connection)
-                .await
+            crate::sessions::delete_session_within_environment(
+                state,
+                target,
+                guard,
+                connection,
+                shown.agent_instance.clone(),
+            )
+            .await
         }
     }
     .map_err(final_delete_refusal)?;
@@ -3726,7 +3821,7 @@ fn agent_delete_guard(
 /// allow. A subsequent request using the grant has no such conditions.
 async fn approved(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_session: &str,
     own_host_session_action: bool,
     action: ApprovalAction,
@@ -3745,7 +3840,7 @@ async fn approved(
 /// Check the same live origin on both answers and share the deadline (R-657YV).
 async fn approved_until(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_session: &str,
     own_host_session_action: bool,
     action: ApprovalAction,
@@ -3784,7 +3879,7 @@ fn restart_needs_stop_consent() -> anyhow::Error {
 /// substitutes for current SDK consent and folder trust (R-QWGG7).
 async fn agent_restart(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking: &str,
     target: &SessionKey,
     stop_if_running: bool,
@@ -3858,9 +3953,13 @@ async fn agent_restart(
         .await?;
         // Restart with can change the launch while either card waits.
         // This cache check only improves the error (R-6HNVR, R-QK3AE).
-        // Compare only the launch so a change in activity while the card
-        // waits reaches the dispatch check (R-2AHS7).
-        if cached_launch(state, target).await.as_ref() != Some(&shown) {
+        // A replacement might run the very same command. Check both
+        // before any goal inspection, leaving activity to dispatch (R-2AHS7).
+        let current = cached_restart_target(state, target)
+            .await
+            .ok_or_else(changed)?;
+        crate::sessions::check_agent_instance(&current, info.agent_instance.as_deref())?;
+        if current.launch != shown {
             return Err(anyhow::Error::new(changed()));
         }
         check_card_launch(state, target.host, &shown).await?;
@@ -3918,6 +4017,7 @@ async fn agent_restart(
         claim.incarnation,
         shown,
         goal_consent,
+        info.agent_instance,
     )
     .await
     .map_err(|error| {
@@ -3957,7 +4057,8 @@ async fn cached_restart_target(
         .flatten()
 }
 
-/// Read only the part of the session a Restart card pins (R-QK3AE).
+/// Tests compare the launch independently of changes in activity (R-QK3AE).
+#[cfg(test)]
 async fn cached_launch(state: &AppState, key: &SessionKey) -> Option<farhelm_proto::SessionLaunch> {
     cached_restart_target(state, key)
         .await
@@ -4016,7 +4117,7 @@ fn template_host_moved(
 /// trust policy does not make either connection observation current forever.
 async fn dispatch_agent_create(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_session: &str,
     resolved: ResolvedCreate<TrustResolvedLaunch>,
     dispatch: AgentCreateDispatch,
@@ -4219,7 +4320,7 @@ fn apply_template_shortcuts(
 /// the card even if it made the same repair.
 async fn write_template_for_agent(
     state: &Arc<AppState>,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_session: &str,
     write: TemplateWrite,
 ) -> anyhow::Result<AgentReply> {
@@ -4562,7 +4663,7 @@ async fn write_template_for_agent(
 /// during the wait.
 async fn delete_template_for_agent(
     state: &Arc<AppState>,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_session: &str,
     name: String,
 ) -> anyhow::Result<AgentReply> {
@@ -4621,7 +4722,7 @@ async fn delete_template_for_agent(
 /// the reply reports the user's answered choice, which may differ.
 async fn host_add_for_agent(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_session: &str,
     destination: String,
     alias: Option<String>,
@@ -4698,7 +4799,7 @@ struct HostEditRequest {
 /// Allow.
 async fn edit_host_for_agent(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_session: &str,
     request: HostEditRequest,
 ) -> anyhow::Result<AgentReply> {
@@ -4791,7 +4892,7 @@ async fn edit_host_for_agent(
 /// [`HostStoreError::LocalHostImmutable`]: crate::store::HostStoreError::LocalHostImmutable
 async fn remove_host_for_agent(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_session: &str,
     name: String,
 ) -> anyhow::Result<AgentReply> {
@@ -5233,7 +5334,7 @@ async fn template_listing(state: &AppState, caller_entry_uuid: &str) -> anyhow::
 /// gone, unreachable or legacy is refused before anything is sent.
 async fn clone_for_agent(
     state: &Arc<AppState>,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_host_entry: &str,
     asking_session: &str,
     request: CloneRequest,
@@ -5375,6 +5476,7 @@ async fn clone_for_agent(
             &state.store.registry_namespace().await?,
             asking_host_entry,
             asking_session,
+            origin.agent_instance,
             Some(key),
         ),
         None => None,
@@ -5550,7 +5652,7 @@ fn keyed_environment_refusal() -> anyhow::Error {
 /// origin's `--recipe` is refused with every other fleet verb).
 async fn create_environment_for_agent(
     state: &Arc<AppState>,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_session: &str,
     templates: Vec<String>,
     edits: farhelm_proto::launcher::TemplateFields,
@@ -5620,7 +5722,7 @@ async fn require_recipe_without_host(
 /// the launch task.
 async fn plan_environment_create(
     state: &Arc<AppState>,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     templates: &[String],
     mut edits: farhelm_proto::launcher::TemplateFields,
     explicit: Option<ExplicitEnvironment>,
@@ -5740,7 +5842,7 @@ fn unqualified_launch_session(
 /// checkout.
 async fn clone_environment_for_agent(
     state: &Arc<AppState>,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_session: &str,
     source_key: &SessionKey,
     request: CloneRequest,
@@ -5841,7 +5943,7 @@ async fn clone_environment_for_agent(
 /// invisible here (R-6Y7V6).
 async fn launch_environment_for_agent(
     state: &Arc<AppState>,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_session: &str,
     plan: PlannedEnvironmentLaunch,
 ) -> anyhow::Result<AgentReply> {
@@ -6009,7 +6111,7 @@ async fn launch_environment_for_agent(
             // result, whatever else ended the wait.
             biased;
             ended = result => Some(ended),
-            () = state.approvals.launch_wait_ended(&asker) => None,
+            () = state.approvals.launch_wait_ended(&asker, origin.agent_instance) => None,
             () = async {
                 // Already gone at registration's end also counts (R-GX2TV).
                 if let Some(client) = client {
@@ -6325,6 +6427,8 @@ fn listed_launch(
 /// `current` compares the internal host/session pair before formatting. The
 /// same suffix reported by another entry never marks that row as the caller.
 /// Rows must have passed boundary ID admission before this pure projection.
+/// Take the ID, label and launch from the very same row. Looking up an
+/// agent ID by session here could pair it with its predecessor's command.
 ///
 /// The host NAME is a parameter rather than read from `row.host_name`, and
 /// the redundancy is deliberate: `SessionRow` has no way to say "there is
@@ -6343,6 +6447,7 @@ fn agent_session(
 ) -> AgentSession {
     let agent = agent_label(&row.info);
     AgentSession {
+        agent_instance: row.info.agent_instance.clone(),
         id: SessionRef::new(&row.entry_uuid, &row.info.id)
             .expect("projection requires an admitted ID and a validated entry UUID")
             .to_string(),
@@ -6363,7 +6468,7 @@ fn agent_session(
 ///
 /// The recorded launch type takes precedence over the integration kind
 /// because several types share a kind (both Groks, the shells). Even in
-/// a dispute the type is safe to report (R-VE4WN).
+/// a dispute the label and agent ID come from the same row (R-Y95TV).
 /// A legacy row has only the kind, so old Grok stays `grok`. An undeclared
 /// command, any custom agent and a row with neither type nor integration
 /// all read `custom`.
@@ -6464,8 +6569,9 @@ mod tests {
     use crate::hosts::{HostStateView, HostView, RefreshView};
     use farhelm_proto::{RestartOffer, SessionInfo};
 
-    /// An agent's key belongs to one registry, asking session and authenticated
-    /// host, including when another host claims the same session ID and raw key.
+    /// An agent's key belongs to one registry, authenticated host, session
+    /// and agent. A replacement starts fresh, but a first agent must find
+    /// its earlier reservations even across an upgrade.
     ///
     /// Why it matters: nothing else in a create or clone records who asked,
     /// so a child re-running its parent's keyed create used to get the
@@ -6477,33 +6583,59 @@ mod tests {
     #[farhelm_testtrace::test]
     fn agent_intent_keys_are_scoped_to_the_registry_host_and_session() {
         let namespace = "first-registry";
-        let parent = asker_scoped_intent_key(namespace, "a", "parent-session", Some("k".into()));
-        let child = asker_scoped_intent_key(namespace, "a", "child-session", Some("k".into()));
+        let parent =
+            asker_scoped_intent_key(namespace, "a", "parent-session", None, Some("k".into()));
+        // A retry across the upgrade must still reach the original
+        // reservation. Pin the digest from the old four-field encoding.
+        assert_eq!(
+            parent.as_deref(),
+            Some("agent-v3-fe0991c4fc66a3089bc26dfeb98a2ca50abb713c445f7f94e3c20d76593c2a1c")
+        );
+        let replacement = |instance| {
+            asker_scoped_intent_key(
+                namespace,
+                "a",
+                "parent-session",
+                Some(instance),
+                Some("k".into()),
+            )
+        };
+        assert_ne!(parent, replacement("second"));
+        assert_ne!(replacement("second"), replacement("third"));
+        let child =
+            asker_scoped_intent_key(namespace, "a", "child-session", None, Some("k".into()));
         assert_ne!(parent, child);
         assert_ne!(
             parent,
-            asker_scoped_intent_key(namespace, "b", "parent-session", Some("k".into()))
+            asker_scoped_intent_key(namespace, "b", "parent-session", None, Some("k".into()))
         );
         assert_ne!(
             parent,
-            asker_scoped_intent_key("other-registry", "a", "parent-session", Some("k".into()))
+            asker_scoped_intent_key(
+                "other-registry",
+                "a",
+                "parent-session",
+                None,
+                Some("k".into())
+            )
         );
         assert_eq!(
             parent,
-            asker_scoped_intent_key(namespace, "a", "parent-session", Some("k".into()))
+            asker_scoped_intent_key(namespace, "a", "parent-session", None, Some("k".into()))
         );
         assert_ne!(
-            asker_scoped_intent_key(namespace, "a", "ab", Some("c".into())),
-            asker_scoped_intent_key(namespace, "a", "a", Some("bc".into()))
+            asker_scoped_intent_key(namespace, "a", "ab", None, Some("c".into())),
+            asker_scoped_intent_key(namespace, "a", "a", None, Some("bc".into()))
         );
         assert_eq!(
-            asker_scoped_intent_key(namespace, "a", "parent-session", None),
+            asker_scoped_intent_key(namespace, "a", "parent-session", None, None),
             None
         );
         let long = asker_scoped_intent_key(
             namespace,
             "00000000-0000-4000-8000-000000000001",
             &"s".repeat(1024),
+            None,
             Some("x".repeat(512)),
         )
         .unwrap();
@@ -6545,12 +6677,14 @@ mod tests {
                 &first_namespace,
                 &first_entry,
                 "same-session",
+                None,
                 Some("same-key".into())
             ),
             asker_scoped_intent_key(
                 &second_namespace,
                 &first_entry,
                 "same-session",
+                None,
                 Some("same-key".into())
             ),
             "the same request must not find another registry's approved reservation"
@@ -6560,6 +6694,7 @@ mod tests {
                 &first_namespace,
                 entry,
                 "same-session",
+                None,
                 Some("same-key".into()),
             )
         };
@@ -6976,6 +7111,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            agent_instance: None,
             restart_settling: false,
             has_background_work: false,
             background_work_unknown: false,
@@ -7495,8 +7631,8 @@ mod tests {
         }
     }
 
-    /// A dispute leaves the agent type usable (R-VE4WN). Falling back
-    /// to the kind here would misidentify both.
+    /// A dispute withholds the launch, but the agent ID still goes with
+    /// its type. Falling back to the kind here would misidentify both.
     #[farhelm_testtrace::test]
     fn disputed_launches_keep_their_agent_labels() {
         use farhelm_proto::{LaunchHarness, LaunchOrder};
@@ -7509,9 +7645,50 @@ mod tests {
                 crate::launches::compile(selection(harness)).unwrap(),
             );
             info.launch_order = LaunchOrder::Disputed(Some(2));
+            info.agent_instance = Some("replacement".into());
             let row = session_row(info, "builder");
-            assert_eq!(projected(&row, 1, "asker").agent, word);
+            let listed = projected(&row, 1, "asker");
+            assert_eq!(listed.agent, word);
+            assert_eq!(listed.agent_instance.as_deref(), Some("replacement"));
+            assert!(listed.launch.is_none());
         }
+    }
+
+    /// A late Rename can describe a different type of agent. Keeping its
+    /// label with the replacement's ID would make discovery say the wrong
+    /// agent was installed, even when the title was still worth keeping.
+    #[farhelm_testtrace::test]
+    fn a_late_rename_lists_the_replacements_agent_type_and_id_together() {
+        use farhelm_proto::{LaunchHarness, LaunchOrder};
+
+        let mut renamed = saved_session(
+            "source",
+            crate::launches::compile(selection(LaunchHarness::Claude)).unwrap(),
+        );
+        renamed.launch_order = LaunchOrder::Known(1);
+        renamed.title = "renamed".into();
+        let original = projected(&session_row(renamed.clone(), "builder"), 1, "asker");
+        assert_eq!(original.agent, "claude");
+        assert!(
+            serde_json::to_value(original)
+                .unwrap()
+                .get("agent_instance")
+                .is_none()
+        );
+
+        let mut replacement = saved_session(
+            "source",
+            crate::launches::compile(selection(LaunchHarness::Codex)).unwrap(),
+        );
+        replacement.launch_order = LaunchOrder::Known(2);
+        replacement.agent_instance = Some("next".into());
+        crate::session_cache::unordered_permissions(&replacement, &mut renamed, true, true);
+        crate::session_cache::merge_cached_session(&replacement, &mut renamed);
+        let listed = projected(&session_row(renamed, "builder"), 1, "asker");
+        assert_eq!(listed.title, "renamed");
+        assert_eq!(listed.agent_instance.as_deref(), Some("next"));
+        assert_eq!(listed.agent, "codex");
+        assert_eq!(listed.launch.unwrap().agent, "codex");
     }
 
     /// An offline host can still have a pre-upgrade Resume offer. On both
@@ -8036,7 +8213,7 @@ mod tests {
     /// that never checked at all — which is why
     /// [`a_superseded_connection_is_refused`] supplies a wrong one on
     /// purpose.
-    fn origin_of(h: &Harness, host: HostId) -> AgentOrigin {
+    fn origin_of(h: &Harness, host: HostId) -> AgentOrigin<'static> {
         let client = h
             .manager
             .status(host)
@@ -8044,6 +8221,8 @@ mod tests {
             .client
             .expect("the host is connected");
         AgentOrigin {
+            agent_instance: None,
+            generation: 0,
             host,
             connection: client.connection_id(),
         }
@@ -8290,6 +8469,7 @@ mod tests {
     }
 
     /// One scripted session whose caller-supplied text is `bytes` long.
+    /// Include a replacement's ID so the byte budget has to cover it too.
     ///
     /// The size goes in the TITLE because a title is free-form text a user
     /// types, admitted at tens of kilobytes by session creation — so a
@@ -8299,6 +8479,7 @@ mod tests {
     fn fat_session(id: &str, created_at: i64, bytes: usize) -> SessionInfo {
         SessionInfo {
             title: "x".repeat(bytes),
+            agent_instance: Some(uuid::Uuid::new_v4().to_string()),
             ..session(id, created_at)
         }
     }
@@ -8393,6 +8574,7 @@ mod tests {
             sessions.len() < 2 * ROWS_PER_HOST,
             "the whole fleet was carried, so nothing was actually cut"
         );
+        assert!(sessions.iter().all(|row| row.agent_instance.is_some()));
         // The BOUNDARY, pinned exactly: the retained rows fit the
         // allowance and the next (uniform) row would cross it. Encoded
         // sizes are measured the same way production measures them, so
@@ -8540,6 +8722,8 @@ mod tests {
         let (h, local, _remote) = two_host_fleet().await;
         let handler = HelmAgentRequests::for_state(&h.state);
         let stale = AgentOrigin {
+            agent_instance: None,
+            generation: 0,
             connection: origin_of(&h, local).connection + 1_000,
             host: local,
         };
@@ -8579,7 +8763,7 @@ mod tests {
     impl AgentRequestHandler for ParkedHandler {
         async fn handle(
             &self,
-            _origin: AgentOrigin,
+            _origin: AgentOrigin<'_>,
             _session_id: &str,
             _verb: AgentVerb,
         ) -> AgentOutcome {
@@ -8650,6 +8834,8 @@ mod tests {
 
         writer
             .write_control(&farhelm_proto::ControlMsg::AgentRequest {
+                agent_instance: None,
+                generation: 0,
                 req_id: 7,
                 session_id: "remote-a".to_string(),
                 request: AgentVerb::Hosts {},
@@ -8972,6 +9158,7 @@ mod tests {
         for allow in [false, true] {
             let mut shown = session_info("target", SessionStatus::Running);
             shown.title = "fresh target title".into();
+            shown.agent_instance = Some("replacement".into());
             shown.screen_yolo = true;
             shown.permission_summary = Some(
                 farhelm_proto::direct_agent::permissions::PermissionSummary {
@@ -9019,6 +9206,7 @@ mod tests {
                 panic!("prompt needs its own card kind");
             };
             assert_eq!(target.id, full_id(&h, local, "target"));
+            assert_eq!(target.agent_instance, shown.agent_instance);
             assert_eq!(target.title.as_deref(), Some("fresh target title"));
             assert!(target.host_name.is_some());
             assert_eq!(launch, shown.launch);
@@ -9048,7 +9236,7 @@ mod tests {
                     "{outcome:?}"
                 );
                 assert!(
-                    matches!(received.try_recv(), Ok(ControlMsg::PromptSession { session_id, prompt, .. }) if session_id == "target" && prompt == PROMPT)
+                    matches!(received.try_recv(), Ok(ControlMsg::PromptSession { session_id, prompt, expected_agent_instance, .. }) if session_id == "target" && prompt == PROMPT && expected_agent_instance == shown.agent_instance)
                 );
             } else {
                 assert!(
@@ -9495,6 +9683,7 @@ mod tests {
                 req_id,
                 stop_if_running,
                 expected_launch,
+                expected_agent_instance,
                 session_id,
                 ..
             } = within_reply_bound(supervisor.recv()).await
@@ -9503,6 +9692,7 @@ mod tests {
             };
             assert_eq!(session_id, "target");
             assert_eq!(stop_if_running, consent);
+            assert_eq!(expected_agent_instance, target.agent_instance);
             assert_eq!(expected_launch, Some(target.launch));
             // Identical peer wording makes matching the message insufficient.
             let text = "the supervisor refused this restart";
@@ -9907,6 +10097,7 @@ mod tests {
             assert_eq!(session_id, "asker");
             writer
                 .write_control(&ControlMsg::SessionStopped {
+                    agent_instance: None,
                     req_id,
                     notice: None,
                 })
@@ -9957,6 +10148,7 @@ mod tests {
             let ControlMsg::StopSession {
                 req_id,
                 session_id,
+                expected_agent: farhelm_proto::AgentTarget::Exact(None),
                 refuse_if_tabs_open,
                 refuse_if_agent_running,
                 refuse_if_working: false,
@@ -9973,6 +10165,7 @@ mod tests {
             );
             writer
                 .write_control(&ControlMsg::SessionStopped {
+                    agent_instance: None,
                     req_id,
                     notice: Some(NOTICE.into()),
                 })
@@ -9998,7 +10191,7 @@ mod tests {
 
     /// A second window can answer the same card with a different tab
     /// count. Only the first answer applies, even if a grant or a listing
-    /// changes before dispatch. Stop covers a replacement run either way.
+    /// changes before dispatch. Stop covers a restart of the same agent.
     /// A supervisor refusal must reach the agent without recording success
     /// or retrying with weaker consent (R-1K60C, R-98CDX).
     #[farhelm_testtrace::test]
@@ -10014,6 +10207,7 @@ mod tests {
             ("allow", false),
         ] {
             let mut target = session("target", 2);
+            target.agent_instance = Some("second".into());
             target.status = SessionStatus::Exited { exit_code: Some(0) };
             if !guarded {
                 target.tabs.push(farhelm_proto::TabInfo {
@@ -10107,6 +10301,7 @@ mod tests {
             let ControlMsg::StopSession {
                 req_id,
                 session_id,
+                expected_agent,
                 refuse_if_tabs_open,
                 refuse_if_agent_running: false,
                 refuse_if_working: false,
@@ -10116,6 +10311,10 @@ mod tests {
                 panic!("expected a session-wide Stop");
             };
             assert_eq!(session_id, "target");
+            assert_eq!(
+                expected_agent,
+                farhelm_proto::AgentTarget::Exact(Some("second".into()))
+            );
             assert_eq!(refuse_if_tabs_open, guarded, "{answer}");
             let reason = "The session has terminal tabs open. Nothing was stopped.";
             let reply = if guarded {
@@ -10128,6 +10327,7 @@ mod tests {
                 }
             } else {
                 ControlMsg::SessionStopped {
+                    agent_instance: None,
                     req_id,
                     notice: None,
                 }
@@ -10507,6 +10707,8 @@ mod tests {
         assert_ne!(id, full_id(&h, remote, "same-id"));
         asker
             .send(&ControlMsg::AgentRequest {
+                agent_instance: None,
+                generation: 0,
                 req_id: 7,
                 session_id: "same-id".into(),
                 request: replace(id.clone(), Default::default()),
@@ -11102,6 +11304,7 @@ mod tests {
                 .unwrap();
             let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
             let ControlMsg::DeleteSession {
+                expected_agent_instance: None,
                 bulk_replace: false,
                 force_damaged_records: false,
                 req_id,
@@ -11702,6 +11905,7 @@ mod tests {
             assert_eq!(session_id, "other", "the NAMED target, not the asker");
             writer
                 .write_control(&ControlMsg::SessionStopped {
+                    agent_instance: None,
                     req_id,
                     notice: None,
                 })
@@ -13469,6 +13673,7 @@ mod tests {
                     &h.store.registry_namespace().await.unwrap(),
                     &h.manager.status(local).unwrap().entry_uuid,
                     "asker",
+                    None,
                     Some("clone-key".to_string())
                 ),
                 "the target stores the key scoped to the registry, asking host and session"
@@ -14617,7 +14822,7 @@ mod tests {
     /// cache's contents, read the way a test can compare two moments of it.
     async fn agent_sessions(
         handler: &std::sync::Arc<dyn AgentRequestHandler>,
-        origin: AgentOrigin,
+        origin: AgentOrigin<'_>,
         asking: &str,
     ) -> Vec<AgentSession> {
         match handler.handle(origin, asking, AgentVerb::Sessions {}).await {
@@ -14735,6 +14940,7 @@ mod tests {
                 &h.store.registry_namespace().await.unwrap(),
                 &h.manager.status(local).unwrap().entry_uuid,
                 "asker",
+                None,
                 Some("raw-key".to_string())
             ),
             "the target stores the key scoped to the registry, asking host and session"
@@ -17677,6 +17883,7 @@ mod tests {
             &h.store.registry_namespace().await.unwrap(),
             &caller.entry_uuid,
             "asker",
+            None,
             Some("retry-key".into()),
         )
         .unwrap();
@@ -18509,7 +18716,9 @@ mod tests {
         tokio::time::timeout(RESPONDER_JOIN_BUDGET, client.closed())
             .await
             .expect("the routed client closed");
-        let target = describe_stop_target(&h.state, &key, &claim.entry_uuid, &client).await;
+        let (target, expected) =
+            describe_stop_target(&h.state, &key, &claim.entry_uuid, &client).await;
+        assert_eq!(expected, farhelm_proto::AgentTarget::Unchecked);
         assert_eq!(target.id, ended);
         assert_eq!(target.title, None);
         assert_eq!(target.launch_kind, None);
@@ -19420,7 +19629,7 @@ mod tests {
 
     /// Remove the fixture's standing grant so a valid write would ask.
     /// Each request helper holds the window seat for its whole request.
-    async fn template_fleet() -> (Harness, AgentOrigin) {
+    async fn template_fleet() -> (Harness, AgentOrigin<'static>) {
         let (h, local, _remote) = two_host_fleet().await;
         assert!(
             h.store
@@ -19436,7 +19645,7 @@ mod tests {
     /// store change. Nobody answers a card here, so bound the wait too.
     async fn refused_template_write(
         h: &Harness,
-        origin: AgentOrigin,
+        origin: AgentOrigin<'_>,
         verb: AgentVerb,
         expected: &[&str],
     ) -> String {
@@ -19473,7 +19682,7 @@ mod tests {
     /// result, including any saved fields the request left alone.
     async fn approve_template_write(
         h: &Harness,
-        origin: AgentOrigin,
+        origin: AgentOrigin<'static>,
         verb: AgentVerb,
         expected: farhelm_proto::launcher::TemplateFields,
     ) {
@@ -21652,6 +21861,7 @@ mod tests {
                         req_id,
                         session_id,
                         prompt,
+                        ..
                     } => {
                         recorded
                             .lock()
@@ -25293,6 +25503,7 @@ mod tests {
                         },
                     },
                     ControlMsg::StopSession { req_id, .. } => ControlMsg::SessionStopped {
+                        agent_instance: None,
                         req_id,
                         notice: None,
                     },
@@ -26879,6 +27090,7 @@ mod tests {
                         req_id,
                         session_id,
                         failed_run,
+                        ..
                     } = parse_control(&frame).expect("decode request")
                     else {
                         continue;

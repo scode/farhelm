@@ -31,6 +31,9 @@ pub enum TerminalClientMessage {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TerminalServerMessage {
+    /// Precedes even replay data that reached the helm before the attach reply. The first agent and
+    /// shell tabs have no instance id, so their streams start directly with the replay.
+    AgentInstance { agent_instance: String },
     /// The answer to [`TerminalClientMessage::Ping`].
     Pong,
     /// The attach's catch-up boundary: every binary message before it was replay, every one after it is live. It rides
@@ -81,8 +84,8 @@ impl TerminalServerMessage {
 mod tests {
     use super::*;
 
-    /// The wire format is the contract both ends already speak, so every message must serialize to, and parse back
-    /// from, the exact JSON the helm and the GUI client exchanged before these types existed.
+    /// Pin the JSON each side accepts. A round trip alone wouldn't catch two ends that
+    /// accidentally changed a field or message name together.
     #[farhelm_testtrace::test]
     fn every_message_keeps_its_wire_spelling() {
         let client = [
@@ -103,6 +106,12 @@ mod tests {
             );
         }
         let server = [
+            (
+                TerminalServerMessage::AgentInstance {
+                    agent_instance: "second".into(),
+                },
+                r#"{"type":"agent_instance","agent_instance":"second"}"#,
+            ),
             (TerminalServerMessage::Pong, r#"{"type":"pong"}"#),
             (
                 TerminalServerMessage::ReplayComplete,

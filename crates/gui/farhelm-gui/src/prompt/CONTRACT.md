@@ -38,10 +38,10 @@ never on what is current when the answer arrives.
 - R-2JEE1: The prompt is the one way to ask the user a question.
 - R-CYFE7: A confirmation freezes its targets, consequences and preconditions when it opens; its answers act on that
   frozen state (exceptions in detail).
-- R-6DWQA: The launcher's YOLO and hook setup questions keep their source warnings live and in view until answered (a
-  window too small for that scrolls a changed warning into view), except that Replace with pins its captured (or first
-  observed) non-ended direct-agent failed_run across non-ended Error refreshes once the inline confirmation opens
-  (R-2PHC8).
+- R-6DWQA: A change of agent closes the launcher's YOLO and hook setup questions. Otherwise they keep their source
+  warnings live and in view until answered (a window too small for that scrolls a changed warning into view), except
+  that Replace with pins its captured (or first observed) non-ended direct-agent failed_run across non-ended Error
+  refreshes once the inline confirmation opens (R-2PHC8).
 - R-2GRVD: Plain Replace's guarded answer can carry over a concurrent rename.
 - R-K0WA9: Commands name targets by stable id, never by list position; the helm refuses a target that is gone.
 - R-2ZREY: Each route's existing refusal of a target changed since its prompt stays.
@@ -89,8 +89,9 @@ never on what is current when the answer arrives.
   (detail).
 - R-66F7N: An anchored question's text stops at about twelve lines; a host-value line scrolls instead.
 - R-GQ2XD: An anchored question closes on a press outside it, its anchor and any menu opened over it, which nothing
-  vetoes, when its subject is gone, when its anchor goes, and, for a terminal tab's close question, when the tab's shown
-  name changes. A press on its anchor does not close it.
+  vetoes, when its subject is gone (for a question about a session's agent, also when that agent is replaced), when its
+  anchor goes, and, for a terminal tab's close question, when the tab's shown name changes. A press on its anchor does
+  not close it.
 
 **Rewording in place**
 
@@ -129,7 +130,8 @@ never on what is current when the answer arrives.
   once the refusal is on screen (R-VMEW7).
 - R-X70QV: Fallible answers exist only on inline questions and centered ones with the empty-click rule.
 - R-JGR7C: An inline question's owner stays open while an attempt is unsettled.
-- R-PT006: A centered question still closes when its subject goes or the connection to the helm resets, mid-attempt too.
+- R-PT006: A centered question still closes when its subject goes (for a question about a session's agent, also when
+  that agent is replaced) or the connection to the helm resets, mid-attempt too.
 
 ## Rules
 
@@ -170,8 +172,15 @@ question is open it keeps the run R-2PHC8 names. Changes the warning does show, 
 ending, or gaining or losing tabs, still update the answer. The launcher before submission holds no run, which R-2PHC8
 accepts as a gap.
 
+These updates apply only to the same agent. A replacement closes the old question even if it was waiting behind a
+notice. Replace with keeps the edits, shows that the agent changed and requires a fresh press. Restart with must be
+opened again because even identical settings now belong to another agent.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_late_tab_stays_in_view_beside_the_replace_answers,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_ignores_a_click_held_across_agents,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_waiting_replace_with_drops_the_old_agents_question,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_requires_reopening_for_a_replacement,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_changed_replace_warning_reveals_the_footer_once,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_warns_about_a_running_source_and_sends_its_guard,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_yolo_answer_follows_a_failed_source_that_works_again,
@@ -184,7 +193,7 @@ review
 ### R-2GRVD: Replace carries a rename
 
 Plain Replace's guarded answer can carry over a concurrent rename. It keeps the original host incarnation, saved launch
-choices and Delete guard.
+choices, agent ID and Delete guard.
 
 enforced_by: review
 
@@ -441,6 +450,9 @@ although its tab still exists (R-2805S). A terminal tab's close question also cl
 name changes, although the tab and the anchor are still there (R-2805S). It does not move to the middle of the window. A
 press on the anchor leaves the question open, so the anchor's own handler must allow for a question that is already
 open, or it asks a second time.
+
+A session's agent can go while the row stays. This closes a question about that agent, but leaves a shell tab's Close
+question alone. A bulk question can be reworded instead (R-BW9DK).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_press_on_a_tabs_close_leaves_its_one_question_open,

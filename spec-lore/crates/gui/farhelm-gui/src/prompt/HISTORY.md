@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2027-01-02 (R-6DWQA, R-GQ2XD, R-PT006) The agent can change without a word of the warning changing. Following status
+  and tabs on the same agent is safe. Following another agent would let the old answer stop it.
+
 - 2026-12-29 R-2TZ5M, R-BW9DK — The Hosts questions before Suspend and Delete name the sessions found after the press.
   Delete opens immediately so Cancel works throughout the read, then rewords once in place. See the
   `filtered-host-session-rename-refresh` answer in `hosts-panel-provisioning`.

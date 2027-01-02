@@ -523,7 +523,11 @@ async fn a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents
     );
 
     h.client
-        .prompt_session(&session.id, "text from-another-agent")
+        .prompt_session(
+            &session.id,
+            "text from-another-agent",
+            session.agent_instance.clone(),
+        )
         .await
         .expect("another agent's prompt is delivered");
     viewer
@@ -1202,7 +1206,7 @@ async fn agent_restart_keeps_the_choices_but_new_sessions_use_the_launch() {
     let socket = h.state.path().join("supervisor.sock");
     let gate = fake.work.path().join("keep-working");
     h.client
-        .prompt_session(&id, &format!("await {}", gate.display()))
+        .prompt_session(&id, &format!("await {}", gate.display()), None)
         .await
         .unwrap();
     wait_for_status(&h, &id, SessionStatus::Running).await;
@@ -1411,7 +1415,11 @@ async fn a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over()
         .await;
     assert!(!gate.exists(), "the third turn is held open");
     h.client
-        .prompt_session(&session.id, "text delivered-mid-turn")
+        .prompt_session(
+            &session.id,
+            "text delivered-mid-turn",
+            session.agent_instance.clone(),
+        )
         .await
         .expect("another agent's prompt is delivered during the turn");
     viewer
@@ -2970,6 +2978,7 @@ async fn an_output_gap_while_no_supervisor_reads_is_recovered() {
                 gate.display(),
                 done.display()
             ),
+            session.agent_instance.clone(),
         )
         .await
         .expect("the flooding prompt is delivered");

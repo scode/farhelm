@@ -72,7 +72,7 @@ use super::bulk::BulkStatement;
 use super::{SessionList, delete_notice, environment, environment_delete, menu, outcome};
 use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
-use crate::host_text::HostSentence;
+use crate::host_text::{HostSentence, HostText};
 use crate::operations::{Command, HelmMarker, NotStarted, OpKey, Outcome, Refusal, Work};
 use crate::prompt::{Answer, Question};
 use crate::session::{self, PerSession};
@@ -224,7 +224,7 @@ impl Warning {
 }
 
 /// The initial guard comes from the row. An override warning replaces that guard with unconditional consent
-/// for this same session, and only a force warning permits skipping unreadable records.
+/// for this same agent, and only a force warning permits skipping unreadable records.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Frozen {
     pub(crate) key: String,
@@ -252,7 +252,8 @@ pub(crate) fn question(row: &SessionRow, mut frozen: Frozen) -> Question<Frozen>
     let key = frozen.key.clone();
     // An override can be asked after a rename. Keep the name that this question shows.
     if frozen.source.title.raw() != row.info.title || frozen.source.host != row.host {
-        frozen.source = delete_notice::Source::from_row(row);
+        frozen.source.title = HostText::from_host(row.info.title.as_str());
+        frozen.source.host = row.host;
     }
     let title = frozen.source.title.clone();
     let environment = frozen.environment.clone();
@@ -501,9 +502,17 @@ pub(crate) fn confirming(
     }
 }
 
-/// Session Delete can require the failed run independently of a tab guard or environment flag. Add it to the
+/// Keep the agent check even on a force override. Add it and any failed run to the
 /// actual path only. The route shown on a refusal must keep internal ids out of the UI.
-pub(super) fn with_failed_run(path: ApiPath, run: Option<FailedRun>) -> Result<ApiPath, PathError> {
+pub(super) fn with_target(
+    path: ApiPath,
+    run: Option<FailedRun>,
+    agent: Option<&str>,
+) -> Result<ApiPath, PathError> {
+    let path = match agent {
+        Some(id) => path.with_query(&[("expected_agent_instance", id)])?,
+        None => path,
+    };
     match run {
         Some(run) => path.with_query(&[("failed_run", &run.to_string())]),
         None => Ok(path),
@@ -516,7 +525,11 @@ pub(super) fn with_failed_run(path: ApiPath, run: Option<FailedRun>) -> Result<A
 /// The helm refuses this for a session in a disposable environment, whose Delete states what happens to the environment
 /// and asks for it with a flag of its own ([`environment_delete::command`]). The row's, the header's, the shortcut's
 /// and the bulk Delete send that one instead.
-pub(crate) fn command(session: &str, guard: DeleteGuard) -> Result<Command, PathError> {
+pub(crate) fn command(
+    session: &str,
+    guard: DeleteGuard,
+    agent: Option<&str>,
+) -> Result<Command, PathError> {
     let flag = match guard {
         DeleteGuard::NothingAlive => Some("only_if_nothing_alive"),
         DeleteGuard::AgentEnded => Some("only_if_agent_ended"),
@@ -525,7 +538,7 @@ pub(crate) fn command(session: &str, guard: DeleteGuard) -> Result<Command, Path
         }
         DeleteGuard::Unconditional => None,
     };
-    command_with_flag(session, guard, flag)
+    command_with_flag(session, guard, flag, agent)
 }
 
 /// Force uses the same route and progress as an unconditional Delete, with its own query flag and no run check.
@@ -533,6 +546,7 @@ fn command_with_flag(
     session: &str,
     guard: DeleteGuard,
     flag: Option<&str>,
+    agent: Option<&str>,
 ) -> Result<Command, PathError> {
     let path = ApiPath::api(&["sessions", session])?;
     let (path, shown) = match flag {
@@ -545,7 +559,7 @@ fn command_with_flag(
     Ok(Command::new(
         Work::Delete(guard),
         Method::Delete,
-        with_failed_run(path, guard.failed_run())?,
+        with_target(path, guard.failed_run(), agent)?,
         None,
         shown,
     ))
@@ -591,8 +605,11 @@ pub(super) fn start(
             &deleted,
             DeleteGuard::Unconditional,
             Some("force_damaged_records"),
+            source.agent_instance.as_deref(),
         ),
-        None | Some(Warning::Unconditional) => command(&deleted, frozen.guard),
+        None | Some(Warning::Unconditional) => {
+            command(&deleted, frozen.guard, source.agent_instance.as_deref())
+        }
     };
     super::start_request(
         &OpKey::session(&deleted),
@@ -612,6 +629,7 @@ pub(super) fn start(
                 && !settled.user_moved_on
                 && let Some(again) = again
                 && let Some(warning) = Warning::from_refusal(refusal)
+                && source.still_current(&deleted, cx)
             {
                 // Keep the refusal even when the question opens.
                 // It may be the only place the user can find the damaged record's path.
@@ -897,10 +915,28 @@ mod tests {
                 "/api/sessions/a?only_if_nothing_alive=true",
             ),
         ] {
-            let built = command("a", guard).unwrap();
+            let built = command("a", guard, None).unwrap();
             assert_eq!(built.work(), Work::Delete(guard));
             assert_eq!(built.path().as_str(), path, "{guard:?}");
         }
+    }
+
+    /// Neither override gives permission to delete a replacement. The force
+    /// flag changes the record checks while keeping the same agent.
+    #[test]
+    fn delete_overrides_keep_the_displayed_agent() {
+        let guard = DeleteGuard::Unconditional;
+        let normal = command("a", guard, Some("second")).unwrap();
+        let force =
+            command_with_flag("a", guard, Some("force_damaged_records"), Some("second")).unwrap();
+        assert_eq!(
+            normal.path().as_str(),
+            "/api/sessions/a?expected_agent_instance=second"
+        );
+        assert_eq!(
+            force.path().as_str(),
+            "/api/sessions/a?force_damaged_records=true&expected_agent_instance=second"
+        );
     }
 
     /// A directly integrated agent's Error row never promises that nothing runs, while a terminal agent's counts as
@@ -949,7 +985,7 @@ mod tests {
         assert_eq!(stop.failed_run, Some(FailedRun::Unknown));
         assert!(!shows_nothing_alive(&direct));
         assert_eq!(
-            command("a", guard(&direct)).unwrap().path().as_str(),
+            command("a", guard(&direct), None).unwrap().path().as_str(),
             "/api/sessions/a?refuse_if_tabs_open=true&failed_run=unknown"
         );
         assert_eq!(
@@ -1036,7 +1072,7 @@ mod tests {
         assert!(shows_nothing_alive(&ended));
         assert_eq!(guard(&ended), DeleteGuard::NothingAlive);
         assert_eq!(
-            command("a", guard(&ended)).unwrap().path().as_str(),
+            command("a", guard(&ended), None).unwrap().path().as_str(),
             "/api/sessions/a?only_if_nothing_alive=true"
         );
         assert_eq!(

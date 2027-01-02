@@ -2034,6 +2034,7 @@ fn a_goal_answer_belongs_to_the_resuming_request_only() {
     let mut replaced = Request::Replace {
         source: "a".into(),
         body: ReplaceSessionBody {
+            expected_agent_instance: None,
             with: Some(create.clone()),
             bulk: false,
             confirm_yolo: false,
@@ -2049,6 +2050,7 @@ fn a_goal_answer_belongs_to_the_resuming_request_only() {
     let mut restart = Request::Restart {
         source: "a".into(),
         body: RestartSessionBody {
+            expected_agent_instance: None,
             with: selection,
             with_command: None,
             bulk: false,

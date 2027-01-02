@@ -174,9 +174,14 @@ inside a sandbox or container in agent-cli-environments.
   approve in Farhelm. For a request that creates, or may create, a new sandbox or container, the line adds that Farhelm
   waits up to 30 more minutes for it after approval, that an approved build continues if the command stops, and to check
   `farhelm agent sessions` once it is built (or before retrying).
-- R-S3KVR: Deleting a session first denies the approval requests it has waiting.
+- R-S3KVR: Deleting a session first denies the approval requests its agent has waiting. A Delete for an agent the helm
+  knows has been replaced denies nothing.
 - R-YB868: An approval holds only for the host connection the request arrived on; a request whose host was replaced or
   re-identified while it waited is refused.
+- R-5PPQY: An agent's Stop, Restart, Delete or Replace of a session holds only for the agent the request was made about,
+  except a Stop whose card couldn't describe its target in time (R-CPAAY). If another agent took its place before the
+  host acts, the host refuses and nothing changes, even under a standing permission. The asking agent is told to look at
+  the session again.
 - R-HFCDH: An approval that arrives after the asking CLI was killed still carries out exactly what the card showed.
 - R-EAHTC: A host's sessions can keep only a few cards waiting; a host that keeps asking is handled by denying its cards
   or removing it (accepted nuisance).
@@ -850,6 +855,17 @@ enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_withdrawn_connect
 test:crates/farhelm-helm/src/agent_requests.rs::agent_create_keeps_the_approved_connection_through_dispatch,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_refuses_a_target_reconnected_while_approval_waited,
 test:crates/farhelm-helm/src/agent_requests.rs::an_approved_create_is_refused_when_its_asking_host_goes_away
+
+### R-5PPQY: An approval is bound to the agent it described
+
+Restart keeps the same agent, so a new run stays covered. Other checks still apply, including the check on copied launch
+settings (R-QK3AE, R-2TJWS). Rename compares the title instead (R-99JCN).
+
+The host compares the agent under the session's lock. A check in the helm alone leaves a gap before the action, and two
+agents in the same session can have identical launch settings. A Stop card that couldn't describe its target has no
+agent to compare. It can stop whatever runs, subject to the connection and tab checks in R-1K60C.
+
+enforced_by: review
 
 ### R-HFCDH: A killed CLI does not cancel its approval
 

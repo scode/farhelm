@@ -292,6 +292,7 @@ pub(super) fn show(
     )?;
     launcher.update(cx, |launcher, cx| {
         launcher.layer = Some(layer);
+        launcher.follow_agent(cx);
         // A prepared form can wait behind Open launcher indefinitely.
         // Start the warning's lifetime only after its dialog opens.
         if let Some(warning) = launcher.pending_escalation.take() {
@@ -734,6 +735,8 @@ pub(crate) struct BatchApplied {
 /// What the user saw about the source and agreed to stop or lose. A create has no source.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct SourceConsent {
+    /// An answer kept across a read, write or host wake belongs to one agent.
+    agent_revision: u64,
     stop_working: bool,
     delete: Option<DeleteGuard>,
     /// A conversation can become resumable without changing `NothingAlive`. Launch and the inline answers
@@ -752,7 +755,7 @@ pub(super) struct SourceConsent {
 /// The helm refuses the answer if that run is no longer the current one, and the next press starts from the live
 /// warning.
 ///
-/// Everything else in the consent stays live, because its warning visibly changes with it: a source that now runs or
+/// For the same agent, the other warnings stay live. They follow a source that now runs or
 /// has ended, whether tabs were shown open, and whether replacing it loses a draft.
 /// Pin the consent before both the answer and the launch snapshot beside
 /// it are built from it, since the permanent YOLO answer compares the two later.
@@ -820,6 +823,10 @@ pub(crate) struct Launcher {
     /// This launcher's own entity, to tell its launch in the slot from another's (`launch::another_busy`).
     id: EntityId,
     source_frame: ActionFrame<SourceAction>,
+    /// The draft owns the wire id. The revision makes its transitions visible even
+    /// to an old press whose warning and launch settings are still identical.
+    agent_revision: u64,
+    agent_changed: bool,
     /// Advance on template and recent fills, tab switches and agent picks that raise permissions.
     /// A changed Claude folder preview and the first resolution in Replace with also need a fresh frame.
     /// Even if two edits end at the same settings, a press that predates the last one can't launch them.
@@ -979,6 +986,9 @@ pub(crate) struct Launcher {
     yolo_setting_result: Option<(Box<LaunchDraft>, yolo_question::YoloSettingResult)>,
     /// A settings read or question for the agent picked in this launcher. Templates have their own launch path.
     hook_question: Option<hook_question::HookQuestion>,
+    /// Replacing the source closes the question even during a save. The
+    /// preferences write still holds the form until its outcome is known.
+    retired_hook_save: bool,
     /// A successful setup save with no continuation. The flag distinguishes a changed launch from one that
     /// stayed blocked. Keep this apart from `note` so a template refusal cannot erase the save acknowledgment.
     hook_setup_saved: Option<bool>,
@@ -1324,6 +1334,8 @@ impl Launcher {
                 }
             }),
             source_frame: ActionFrame::default(),
+            agent_revision: 0,
+            agent_changed: false,
             launch_revision: 0,
             launch_frame: ActionFrame::default(),
             wake_frame: ActionFrame::default(),
@@ -1368,6 +1380,7 @@ impl Launcher {
             yolo_writes_in_flight: 0,
             yolo_setting_result: None,
             hook_question: None,
+            retired_hook_save: false,
             hook_setup_saved: None,
             hook_offer_on_return: [None; 2],
             hook_pick: 0,
@@ -1889,9 +1902,57 @@ impl Launcher {
             .map(|row| row.info.launch.clone())
     }
 
+    /// Keep following the session while the form waits behind its notice. A filter
+    /// can hide the row, in which case the last displayed agent remains the target.
+    /// Restart with edits a particular launch, so it needs reopening. Replace with
+    /// can keep the edits and take a new press after it shows the change.
+    fn follow_agent(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.agent_key() else { return };
+        let Some(row) = self.store.read(cx).collections().get::<SessionRow>(key) else {
+            return;
+        };
+        if self.draft.source_agent == row.info.agent_instance {
+            return;
+        }
+        self.draft.source_agent = row.info.agent_instance.clone();
+        self.agent_revision += 1;
+        self.launch_revision += 1;
+        self.agent_changed = true;
+        self.pending_goal = None;
+        self.yolo = None;
+        self.drop_waiting_launch(cx);
+        self.retired_hook_save |= self.hook_write_in_flight(cx);
+        self.hook_question = None;
+        cx.notify();
+    }
+
+    /// Clone leaves its source alone. Only actions that can end a run need the agent guard.
+    fn agent_key(&self) -> Option<&str> {
+        match &self.draft.mode {
+            Mode::ReplaceWith { source } => Some(source),
+            Mode::RestartWith(restart) => Some(&restart.source),
+            Mode::New | Mode::Clone { .. } => None,
+        }
+    }
+
+    /// Close a goal or SDK question over the launcher if the displayed agent goes away.
+    fn agent_subject(&self, cx: &Context<Self>) -> layers::Subject {
+        let Some(key) = self.agent_key().map(str::to_owned) else {
+            return layers::Subject::of(&cx.entity());
+        };
+        let agent = self.draft.source_agent.clone();
+        layers::Subject::when(self.store.clone(), move |store, _| {
+            store
+                .collections()
+                .get::<SessionRow>(&key)
+                .is_some_and(|row| row.info.agent_instance != agent)
+        })
+    }
+
     /// The slot and store can both report a launch ending. Hold the answers once, until the user sees them
     /// enabled. Otherwise a press aimed at a disabled button could authorize a launch or a host setting (R-45WFZ).
     pub(super) fn follow_launch(&mut self, cx: &mut Context<Self>) {
+        self.follow_agent(cx);
         let busy = launch::another_busy(self.id, cx);
         if busy == self.another_was_busy {
             return;
@@ -1936,6 +1997,11 @@ impl Launcher {
     /// check what would prevent reaching the model choice, including a busy session or
     /// unreachable host. The settled draft still has to pass every check before launch.
     fn launch_refusal(&self, allow_model_choice: bool, cx: &App) -> Option<Refusal> {
+        if self.agent_changed && matches!(self.draft.mode, Mode::RestartWith(_)) {
+            return Some(
+                "The session's main program was replaced. Close this dialog and open Restart with… again.".into(),
+            );
+        }
         if self.uses_claude_sdk()
             && (self.draft.target.is_some()
                 || self
@@ -2027,11 +2093,7 @@ impl Launcher {
     /// Name the session this action affects, even when a filter or deletion took its row away (R-9JKB8).
     /// An empty live title means the session is untitled. Only an absent row calls for the opening title.
     pub(super) fn source_title(&self, cx: &App) -> Option<HostText> {
-        let source = match &self.draft.mode {
-            Mode::ReplaceWith { source } => source,
-            Mode::RestartWith(restart) => &restart.source,
-            Mode::New | Mode::Clone { .. } => return None,
-        };
+        let source = self.agent_key()?;
         match self.store.read(cx).collections().get::<SessionRow>(source) {
             Some(row) => {
                 (!row.info.title.is_empty()).then(|| HostText::from_host(row.info.title.as_str()))
@@ -2084,10 +2146,8 @@ impl Launcher {
     /// Rename, a plain Replace from its row): the launcher's request would share that key, and the operation store
     /// admits one request per key, so Launch waits rather than being turned away after the press.
     fn source_busy(&self, cx: &App) -> bool {
-        let source = match &self.draft.mode {
-            Mode::ReplaceWith { source } => source,
-            Mode::RestartWith(restart) => &restart.source,
-            Mode::New | Mode::Clone { .. } => return false,
+        let Some(source) = self.agent_key() else {
+            return false;
         };
         session::current_operations(cx).is_some_and(|operations| {
             operations
@@ -2127,6 +2187,7 @@ impl Launcher {
         let replacement = self.replace_warning(cx);
         SourceConsent {
             stop_working: self.source_working(cx),
+            agent_revision: self.agent_revision,
             shows_replace_warning: matches!(replacement, Some((Some(_), _))),
             loses_draft: self.loses_draft(cx),
             delete: replacement.map(|(_, guard)| guard),
@@ -2236,6 +2297,7 @@ impl Launcher {
         cx: &App,
     ) -> Option<SourceConsent> {
         (action.launch_revision == self.launch_revision
+            && action.consent.agent_revision == self.agent_revision
             && action.wakes == self.press_wakes(cx)
             && (action.available || after_choice))
             .then_some(action.consent)
@@ -2375,7 +2437,12 @@ impl Launcher {
             {
                 return;
             }
-            _ => SourceConsent::default(),
+            // A refused press grants no permission. Keep the revision so submit can
+            // explain this refusal even after the form has followed a replacement.
+            _ => SourceConsent {
+                agent_revision: self.agent_revision,
+                ..SourceConsent::default()
+            },
         };
         // Last, so that a press ignored above is never kept to launch later.
         if self.hook_setting_unread() {
@@ -2458,7 +2525,7 @@ impl Launcher {
         let handle = window.window_handle();
         let saving = weak.clone();
         crate::settings::ask_claude_consent(
-            crate::layers::Subject::of(&cx.entity()),
+            self.agent_subject(cx),
             false,
             move |cx| {
                 let _ = saving.update(cx, |launcher, cx| launcher.record_pending_replacement(cx));
@@ -2587,9 +2654,17 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.follow_agent(cx);
+        if source.agent_revision != self.agent_revision {
+            self.wake_refused(
+                "The session's main program was replaced. Review the session and try again.",
+                cx,
+            );
+            return;
+        }
         self.refresh_custom_capabilities(cx);
         self.clear_press_result();
-        // A refused press carries default consent so the form can explain the actual refusal.
+        // On a refused press there's no draft consent. Let the actual refusal take precedence.
         // Check a launchable request even on the hidden continuation after a host wake.
         if self.unwarned_draft(source, cx) && self.refusal(cx).is_none() {
             self.launch_dropped(Note::StaleAnswer(yolo_question::StaleAnswer::Draft), cx);
@@ -2665,6 +2740,7 @@ impl Launcher {
             confirm_yolo: yolo_consent.is_some(),
         };
         if launch::start(self, submission, mark, window, cx) {
+            self.agent_changed = false;
             self.hide(window, cx);
         }
     }
@@ -2704,7 +2780,7 @@ impl Launcher {
         let question = crate::session_list::restart::goal_question(&submission.host, inspection);
         crate::prompt::ask(
             question,
-            None,
+            Some(self.agent_subject(cx)),
             mark,
             move |answer, window, cx| {
                 let _ = weak.update(cx, |launcher, cx| {
@@ -4631,6 +4707,19 @@ impl Render for Launcher {
         // A question usually takes the refusal's place. When Launch has to explain why the answers
         // are disabled, put its alert first in the scrolling messages and reveal it (R-Q8HQG).
         let words = self.source_warning(cx);
+        let words = if self.agent_changed {
+            let changed = if restart {
+                "The session's main program was replaced. Close this dialog and open Restart with… again."
+            } else {
+                "The session's main program was replaced. Review the session before replacing it again."
+            };
+            Some(words.map_or_else(
+                || changed.to_owned(),
+                |warning| format!("{changed} {warning}"),
+            ))
+        } else {
+            words
+        };
         let mut warning = words
             .clone()
             .map(|text| Self::source_warning_line(palette, text));
@@ -4666,7 +4755,7 @@ impl Render for Launcher {
         self.drawn_fix = shows_fix || (covered && self.drawn_fix);
         // Reaching the answers can scroll the start of the question out of view. Keep what those
         // answers would stop or delete outside that scroll region (R-6DWQA).
-        let pinned = if question.is_some() {
+        let pinned = if question.is_some() || self.agent_changed {
             warning.take()
         } else {
             None

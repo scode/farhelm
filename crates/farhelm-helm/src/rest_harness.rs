@@ -100,6 +100,7 @@ pub(crate) fn session(id: &str, created_at: i64) -> SessionInfo {
         claude_trust_prompt: false,
         unknown_authoritative: false,
         workspace_trust_prompt: false,
+        agent_instance: None,
         restart_settling: false,
         has_background_work: false,
         background_work_unknown: false,

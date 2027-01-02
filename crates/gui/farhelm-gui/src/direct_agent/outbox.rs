@@ -385,6 +385,17 @@ impl<T> Outbox<T> {
         changed
     }
 
+    /// A fresh agent can't roll back to the previous agent's checkpoint.
+    /// Even an unsaved echo therefore retires its copy. Keep outstanding sends
+    /// for the next snapshot, but never dispatch a batch held for the old run.
+    pub(super) fn replaced(&mut self) {
+        self.return_held();
+        self.run = None;
+        self.entries.retain(|entry| {
+            entry.state != State::Seen(PromptState::Sent) || entry.awaiting_acceptance
+        });
+    }
+
     /// A closed run cannot take a local prompt. Only actual sends need a later answer.
     pub(crate) fn close(&mut self) {
         self.opening = false;
@@ -634,6 +645,32 @@ mod tests {
             MidTurnBehavior::Wait
         ));
         outbox
+    }
+
+    /// An unsaved echo is enough to forget a delivered message on Replace.
+    /// The other send might have reached the old agent and goes to history.
+    /// Neither it nor the local batch for a /clear can go to the new agent.
+    #[test]
+    fn replacement_keeps_only_unconfirmed_or_unsent_prompts() {
+        let mut outbox = pair();
+        outbox.echo("a");
+        outbox.observe_opening(5);
+        assert!(!outbox.send(
+            "c".into(),
+            ("held", "third.txt"),
+            PromptIntent::Default,
+            None,
+            MidTurnBehavior::Wait
+        ));
+        assert_eq!(outbox.entries.len(), 3);
+        outbox.replaced();
+        outbox.snapshot(RUN, 1, false, "new", 0, &[], &[]);
+        assert!(outbox.release().is_empty());
+        assert_eq!(outbox.entries.len(), 2);
+        assert_eq!(outbox.entries[0].id, "b");
+        assert_eq!(outbox.entries[0].returned(), Some(HandedBack::Possible));
+        assert_eq!(outbox.entries[1].id, "c");
+        assert_eq!(outbox.entries[1].returned(), Some(HandedBack::CutOff));
     }
 
     /// Reattach can lose the refusal or the echo. Only the agent's read

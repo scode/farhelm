@@ -4415,10 +4415,12 @@ impl StopAnswer {
         match self {
             StopAnswer::Never => None,
             StopAnswer::Clean => Some(ControlMsg::SessionStopped {
+                agent_instance: None,
                 req_id,
                 notice: None,
             }),
             StopAnswer::LeavesBehind(notice) => Some(ControlMsg::SessionStopped {
+                agent_instance: None,
                 req_id,
                 notice: Some(notice.to_string()),
             }),
@@ -4501,7 +4503,7 @@ async fn session_sandbox_helm(
     api: &FakeApi,
     peer: tokio::io::DuplexStream,
 ) -> (crate::rest_harness::Harness, HostId) {
-    sandbox_with_sessions(api, peer, &["sess-1"]).await
+    sandbox_with_sessions(api, peer, &[("sess-1", None)]).await
 }
 
 /// Install the complete listing before the request. A missing member is
@@ -4509,7 +4511,7 @@ async fn session_sandbox_helm(
 async fn sandbox_with_sessions(
     api: &FakeApi,
     peer: tokio::io::DuplexStream,
-    sessions: &[&str],
+    sessions: &[(&str, Option<&str>)],
 ) -> (crate::rest_harness::Harness, HostId) {
     let harness = crate::rest_harness::FleetBuilder::new()
         .await
@@ -4560,7 +4562,11 @@ async fn sandbox_with_sessions(
             identity: Some("owned-install".into()),
             sessions: sessions
                 .iter()
-                .map(|id| crate::rest_harness::session(id, 100))
+                .map(|&(id, agent)| {
+                    let mut info = crate::rest_harness::session(id, 100);
+                    info.agent_instance = agent.map(str::to_owned);
+                    info
+                })
                 .collect(),
             peer: Some(peer),
             ..crate::rest_harness::HostScript::default()
@@ -4921,7 +4927,16 @@ mod grouped {
     async fn fixture(api: &FakeApi) -> (Harness, HostId, FakeSupervisor) {
         let (client, peer) = tokio::io::duplex(64 * 1024);
         let ((harness, host), supervisor) = tokio::join!(
-            sandbox_with_sessions(api, client, &["a", "b", "c", "unmarked"]),
+            sandbox_with_sessions(
+                api,
+                client,
+                &[
+                    ("a", None),
+                    ("b", None),
+                    ("c", Some("second")),
+                    ("unmarked", None)
+                ]
+            ),
             FakeSupervisor::accept(peer),
         );
         (harness, host, supervisor)
@@ -4939,6 +4954,7 @@ mod grouped {
             })
             .into();
         sessions[0].request.failed_run = Some(FailedRun::Id([7; 16]));
+        sessions[0].request.expected_agent_instance = Some("second".into());
         sessions[1].request.refuse_if_agent_running = true;
         sessions[1].request.refuse_if_tabs_open = false;
         sessions[2].request.refuse_if_working = true;
@@ -4972,16 +4988,22 @@ mod grouped {
             if let ControlMsg::StopSession {
                 req_id,
                 session_id,
+                expected_agent,
                 refuse_if_agent_running,
                 refuse_if_tabs_open,
                 refuse_if_working,
                 failed_run,
             } = peer.recv().await
             {
+                let farhelm_proto::AgentTarget::Exact(expected_agent_instance) = expected_agent
+                else {
+                    panic!("grouped Stop lost its target");
+                };
                 return (
                     req_id,
                     session_id,
                     SessionStopRequest {
+                        expected_agent_instance,
                         refuse_if_agent_running,
                         refuse_if_tabs_open,
                         refuse_if_working,

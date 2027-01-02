@@ -3648,6 +3648,7 @@ async fn a_session_query_waits_only_for_the_query_before_it() {
 
     supervisor
         .send(&farhelm_proto::ControlMsg::SessionStopped {
+            agent_instance: None,
             req_id,
             notice: None,
         })
@@ -3929,6 +3930,7 @@ async fn stop_approval_follows_its_unselected_target_outside_the_query() {
 
         let action = ApprovalAction::Stop {
             target: ApprovalSession {
+                agent_instance: None,
                 id: id.clone(),
                 title: None,
                 host_name: None,

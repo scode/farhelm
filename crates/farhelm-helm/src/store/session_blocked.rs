@@ -12,7 +12,11 @@
 //!
 //! ## The in-memory gate
 //!
-//! The store also keeps the set of keys it holds marks for. It exists for the two paths that clear a mark and run far
+//! The store numbers reports in memory. An input task captures that number before it starts, so typing
+//! never needs a database lookup to tell an old mark from the one that replaced it. The number only
+//! matters within this process. No task survives a helm restart.
+//!
+//! The set of keys exists for the two paths that clear a mark and run far
 //! more often than any mark is set: every terminal input frame and every host refresh ask whether a session is
 //! blocked, and the answer is almost always no. The set answers that without a database call, so ordinary typing and
 //! refreshing never touch SQLite. Listings do not read the set; they read the table, like every other piece of viewer
@@ -35,9 +39,9 @@
 //! whose rows go by the cascade above.
 
 use super::{HelmStore, HostId, SessionKey};
-use farhelm_proto::LIST_SESSIONS_CAP;
+use farhelm_proto::{LIST_SESSIONS_CAP, LaunchOrder};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 /// The table, shared by fresh creation and the schema 105 step. `IF NOT EXISTS` so a database rewound by changing just
@@ -47,8 +51,28 @@ pub(super) const SESSION_BLOCKED_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS sess
     host_id INTEGER NOT NULL REFERENCES hosts (id) ON DELETE CASCADE,
     session_id TEXT NOT NULL,
     blocked_at INTEGER NOT NULL,
+    agent_instance TEXT,
+    generation INTEGER,
     PRIMARY KEY (host_id, session_id)
 ) STRICT;";
+
+/// Every existing mark belongs to its session's first agent. NULL is its ID, and a NULL generation precedes
+/// any numbered launch. A database upgraded through 105 above, or rewound by version alone, already has both.
+pub(super) fn add_reporter(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
+    for (name, ty) in [("agent_instance", "TEXT"), ("generation", "INTEGER")] {
+        let present: bool = tx.query_row(
+            "SELECT count(*) != 0 FROM pragma_table_info('session_blocked') WHERE name = ?1",
+            [name],
+            |row| row.get(0),
+        )?;
+        if !present {
+            tx.execute_batch(&format!(
+                "ALTER TABLE session_blocked ADD COLUMN {name} {ty}"
+            ))?;
+        }
+    }
+    Ok(())
+}
 
 /// Schema 105: add the table, and drop the `agent_blocked` notices that `farhelm agent notify` wrote into the
 /// navigation rail's bell before the mark replaced them. Those rows are deleted rather than converted: an old notice
@@ -72,7 +96,11 @@ pub(super) fn migrate(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
 /// one at a time per session: more database calls, never a mark that cannot be cleared.
 #[derive(Debug, Default)]
 pub(crate) struct Gate {
-    keys: HashSet<SessionKey>,
+    /// Input can wait behind a report in the database queue. Give each committed report a
+    /// distinct number so the clear can tell whether it still has the mark the user saw.
+    /// Zero covers every mark from before open, including ones a failed seed couldn't read.
+    keys: HashMap<SessionKey, u64>,
+    last_report: u64,
     complete: bool,
 }
 
@@ -83,7 +111,7 @@ impl Gate {
     /// Whether the table may hold a mark for `key`. `false` is exact; `true` may be a key the table no longer holds,
     /// or any key at all while the gate is incomplete.
     fn may_hold(&self, key: &SessionKey) -> bool {
-        !self.complete || self.keys.contains(key)
+        !self.complete || self.keys.contains_key(key)
     }
 
     /// Complete an incomplete gate from the table, keeping the keys it already holds. Call only inside a connection
@@ -95,7 +123,9 @@ impl Gate {
         }
         match read_keys(conn) {
             Ok(keys) => {
-                self.keys.extend(keys);
+                for key in keys {
+                    self.keys.entry(key).or_default();
+                }
                 self.complete = true;
             }
             Err(error) => tracing::warn!(
@@ -132,13 +162,72 @@ pub(super) fn seed(conn: &Connection) -> SharedGate {
     Arc::new(Mutex::new(gate))
 }
 
-/// What [`HelmStore::mark_blocked`] did: whether the session was newly blocked, and which other sessions of the same
-/// host lost their marks to the per-host cap. The caller passes the evicted keys to `attention::cleared_marks`, like
-/// every other removal.
+/// A different agent reporting on the same session both sets a new mark and evicts the old one. Pass those
+/// evictions to `attention::cleared_marks` together with any the per-host cap caused.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Marked {
     pub(crate) newly_blocked: bool,
-    pub(crate) evicted: Vec<SessionKey>,
+    pub(crate) evicted: Vec<(SessionKey, Option<String>)>,
+}
+
+/// What the caller knows about the session. Compare it with the mark inside the write transaction, since a
+/// replacement can report even before the listing or the reply to Replace reaches the helm.
+pub(crate) enum ClearBlock {
+    /// The session itself went away.
+    Session,
+    /// The agent the user switched to or the host stopped. None names the first agent.
+    Agent(Option<String>),
+    /// The report in the gate when the helm forwarded the input.
+    Input(u64),
+    Listed {
+        agent_instance: Option<String>,
+        launch: LaunchOrder,
+        ended: bool,
+    },
+}
+
+impl ClearBlock {
+    /// A different agent proves replacement only with a later, authoritative launch number. Even an exit can
+    /// belong to a launch behind the report. A disputed number is only the helm's estimate.
+    fn clears(&self, reporter: &Option<String>, generation: Option<i64>, report: u64) -> bool {
+        match self {
+            Self::Session => true,
+            Self::Agent(agent) => agent == reporter,
+            Self::Input(observed) => *observed == report,
+            Self::Listed {
+                agent_instance,
+                launch: LaunchOrder::Known(number),
+                ended,
+            } => {
+                if agent_instance == reporter {
+                    *ended && Some(*number) >= generation
+                } else {
+                    Some(*number) > generation
+                }
+            }
+            Self::Listed {
+                launch: LaunchOrder::Unknown,
+                agent_instance,
+                ended,
+            } => *ended && agent_instance == reporter && generation.is_none(),
+            Self::Listed {
+                launch: LaunchOrder::Disputed(_),
+                ..
+            } => false,
+        }
+    }
+}
+
+/// A NULL agent names the first agent. Only a report made before schema 123 lacks a launch number.
+type Reporter = (Option<String>, Option<i64>);
+
+/// Read both fields together so a decision about the launch always applies to the agent that made the report.
+fn reporter_on(conn: &Connection, key: &SessionKey) -> rusqlite::Result<Option<Reporter>> {
+    conn.query_row(
+        "SELECT agent_instance, generation FROM session_blocked WHERE host_id = ?1 AND session_id = ?2",
+        params![key.host, key.session_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()
 }
 
 /// The helm's wall clock in Unix milliseconds, for ordering marks under the cap. Only the order between this helm's
@@ -153,12 +242,20 @@ fn now_ms() -> i64 {
 
 impl HelmStore {
     /// Whether `key` may be blocked, from memory alone. `false` is exact: the table holds no mark for the session.
-    /// `true` may be a mark the table no longer holds (see the module docs), which [`Self::clear_blocked`] resolves.
+    /// `true` may be a mark the table no longer holds (see the module docs), which [`Self::clear_mark`] resolves.
     pub(crate) fn may_be_blocked(&self, key: &SessionKey) -> bool {
         self.blocked
             .lock()
             .expect("blocked session set poisoned")
             .may_hold(key)
+    }
+
+    /// Capture the mark before handing the clear to a task. Shell tabs have no attached
+    /// agent and can outlive Replace, so the session key alone can't identify this report.
+    pub(crate) fn input_clear(&self, key: &SessionKey) -> Option<ClearBlock> {
+        let gate = self.blocked.lock().expect("blocked session set poisoned");
+        gate.may_hold(key)
+            .then(|| ClearBlock::Input(gate.keys.get(key).copied().unwrap_or_default()))
     }
 
     /// The bare ids on `host` that may be blocked, for the host refresh to check against the listing it just read.
@@ -168,7 +265,7 @@ impl HelmStore {
     pub(crate) async fn may_be_blocked_on(&self, host: HostId) -> anyhow::Result<Vec<String>> {
         let on_host = move |gate: &Gate| -> Vec<String> {
             gate.keys
-                .iter()
+                .keys()
                 .filter(|key| key.host == host)
                 .map(|key| key.session_id.clone())
                 .collect()
@@ -193,83 +290,125 @@ impl HelmStore {
             .await
     }
 
-    /// Record that `key`'s agent said it is blocked. Reports whether the session was not blocked before, which is when
-    /// the listing changes and the caller should wake clients (a repeated report only refreshes the mark's place under
-    /// the cap), and which marks past the host's [`LIST_SESSIONS_CAP`] newest were dropped in the same transaction.
-    ///
-    /// Callers other than tests go through `attention`, which hands the evicted keys to the one exit for removals.
+    /// A report by the first agent, as used in tests that don't exercise replacement.
+    #[cfg(test)]
     pub(crate) async fn mark_blocked(&self, key: &SessionKey) -> anyhow::Result<Marked> {
+        Ok(self
+            .mark_agent_blocked(key, None, 0, || None)
+            .await?
+            .expect("no later agent"))
+    }
+
+    /// Refuse a late report (`None`) if the cache or a report that beat the cache already proves replacement.
+    /// Checking both under the write lock closes the gap between reading the cache and overwriting the old mark.
+    /// The live cache callback runs on the blocking pool under that lock. It can only read a publication
+    /// from memory and must never call back into the store.
+    pub(crate) async fn mark_agent_blocked(
+        &self,
+        key: &SessionKey,
+        agent_instance: Option<String>,
+        generation: i64,
+        live: impl FnOnce() -> Option<Arc<Vec<farhelm_proto::SessionInfo>>> + Send + 'static,
+    ) -> anyhow::Result<Option<Marked>> {
         let key = key.clone();
         let blocked = Arc::clone(&self.blocked);
         self.conn
             .call(
                 "blocked mark write task panicked",
                 move |conn: &mut Connection| {
-                    // Into the gate first: a failure below leaves an extra key, never a missing one.
+                    let tx = conn.transaction()?;
+                    let previous = reporter_on(&tx, &key)?;
+                    let replaced = |info: &farhelm_proto::SessionInfo| {
+                        info.agent_instance != agent_instance
+                            && matches!(info.launch_order, LaunchOrder::Known(n) if n > generation)
+                    };
+                    let newer_mark = previous.as_ref().is_some_and(|(agent, number)| {
+                        agent != &agent_instance && *number > Some(generation)
+                    });
+                    if newer_mark || super::cached_session_on_connection(&tx, key.host, &key.session_id)?
+                        .as_ref().is_some_and(replaced) {
+                        return Ok(None);
+                    }
+                    // Enter the gate before reading the live publication. If a replacement is published
+                    // just after the read, its refresh must see the key and wait for this transaction.
                     blocked
                         .lock()
                         .expect("blocked session set poisoned")
                         .keys
-                        .insert(key.clone());
-                    let tx = conn.transaction()?;
-                    let existed = tx
-                        .query_row(
-                            "SELECT 1 FROM session_blocked WHERE host_id = ?1 AND session_id = ?2",
-                            params![key.host, key.session_id],
-                            |_| Ok(()),
-                        )
-                        .optional()?
-                        .is_some();
+                        .entry(key.clone()).or_default();
+                    if live().is_some_and(|rows| rows.iter().any(|info| {
+                        info.id == key.session_id && replaced(info)
+                    })) {
+                        if previous.is_none() {
+                            blocked.lock().expect("blocked session set poisoned").keys.remove(&key);
+                        }
+                        return Ok(None);
+                    }
+                    let repeat = previous.as_ref().is_some_and(|(agent, _)| *agent == agent_instance);
+                    // A delayed repeat from before a Restart must not make a later report look older.
+                    let generation = previous.as_ref().filter(|_| repeat)
+                        .and_then(|(_, n)| *n).map_or(generation, |n| n.max(generation));
                     tx.execute(
-                        "INSERT INTO session_blocked (host_id, session_id, blocked_at) VALUES (?1, ?2, ?3) \
-                         ON CONFLICT (host_id, session_id) DO UPDATE SET blocked_at = excluded.blocked_at",
-                        params![key.host, key.session_id, now_ms()],
+                        "INSERT INTO session_blocked (host_id, session_id, blocked_at, agent_instance, generation)
+                         VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (host_id, session_id) DO UPDATE SET
+                         blocked_at = excluded.blocked_at, agent_instance = excluded.agent_instance,
+                         generation = excluded.generation",
+                        params![key.host, key.session_id, now_ms(), agent_instance, generation],
                     )?;
-                    let evicted: Vec<String> = {
+                    let mut evicted: Vec<(SessionKey, Option<String>)> = {
                         let mut statement = tx.prepare(
-                            "SELECT session_id FROM session_blocked WHERE host_id = ?1 \
+                            "SELECT session_id, agent_instance FROM session_blocked WHERE host_id = ?1 \
                              ORDER BY blocked_at DESC, rowid DESC LIMIT -1 OFFSET ?2",
                         )?;
                         statement
                             .query_map(params![key.host, LIST_SESSIONS_CAP as i64], |row| {
-                                row.get(0)
+                                Ok((SessionKey::new(key.host, row.get::<_, String>(0)?), row.get(1)?))
                             })?
                             .collect::<Result<_, _>>()?
                     };
-                    for session_id in &evicted {
+                    for (removed, _) in &evicted {
                         tx.execute(
                             "DELETE FROM session_blocked WHERE host_id = ?1 AND session_id = ?2",
-                            params![key.host, session_id],
+                            params![key.host, removed.session_id],
                         )?;
                     }
                     tx.commit()?;
-                    // Out of the gate only once the rows are gone.
-                    let evicted: Vec<SessionKey> = evicted
-                        .into_iter()
-                        .map(|session_id| SessionKey::new(key.host, session_id))
-                        .collect();
                     let mut gate = blocked.lock().expect("blocked session set poisoned");
-                    for evicted in &evicted {
+                    // The connection serializes this publication with every clear. A failed
+                    // report leaves the previous mark and its number intact.
+                    gate.last_report += 1;
+                    let report = gate.last_report;
+                    gate.keys.insert(key.clone(), report);
+                    // Out of the gate only once the rows are gone.
+                    for (evicted, _) in &evicted {
                         gate.keys.remove(evicted);
                     }
                     gate.complete_from(conn);
-                    Ok(Marked {
-                        newly_blocked: !existed,
+                    // The replaced mark's key stays in the gate for its successor.
+                    if let Some((agent, _)) = previous && !repeat {
+                        evicted.push((key, agent));
+                    }
+                    Ok(Some(Marked {
+                        newly_blocked: !repeat,
                         evicted,
-                    })
+                    }))
                 },
             )
             .await
     }
 
-    /// Clear `key`'s blocked mark, returning whether there was one. A session the gate says is not blocked returns at
+    /// Return the removed mark with its agent, so withdrawal can never hit a successor. An unmarked session returns at
     /// once without a database call: the clearing paths run on terminal input and on every refresh of a blocked host's
     /// sessions.
     ///
     /// Callers other than tests go through `attention::clear`, the one exit that wakes clients for a removal.
-    pub(crate) async fn clear_blocked(&self, key: &SessionKey) -> anyhow::Result<bool> {
+    pub(crate) async fn clear_mark(
+        &self,
+        key: &SessionKey,
+        cause: ClearBlock,
+    ) -> anyhow::Result<Option<(SessionKey, Option<String>)>> {
         if !self.may_be_blocked(key) {
-            return Ok(false);
+            return Ok(None);
         }
         let key = key.clone();
         let blocked = Arc::clone(&self.blocked);
@@ -277,35 +416,56 @@ impl HelmStore {
             .call(
                 "blocked mark clear task panicked",
                 move |conn: &mut Connection| {
-                    let changed = conn.execute(
+                    let tx = conn.transaction()?;
+                    let previous = reporter_on(&tx, &key)?;
+                    if let Some((agent, number)) = &previous {
+                        let gate = blocked.lock().expect("blocked session set poisoned");
+                        let report = gate.keys.get(&key).copied().unwrap_or_default();
+                        if !cause.clears(agent, *number, report) {
+                            return Ok(None);
+                        }
+                    }
+                    tx.execute(
                         "DELETE FROM session_blocked WHERE host_id = ?1 AND session_id = ?2",
                         params![key.host, key.session_id],
-                    )? != 0;
+                    )?;
+                    tx.commit()?;
                     let mut gate = blocked.lock().expect("blocked session set poisoned");
                     gate.keys.remove(&key);
                     gate.complete_from(conn);
-                    Ok(changed)
+                    Ok(previous.map(|(agent, _)| (key, agent)))
                 },
             )
             .await
     }
 
-    /// Which of `keys` are blocked, read from the table in the same bounded batches as the other viewer state the
-    /// listing joins.
+    /// The listing can race a replacement in either direction. Join on agent too, so neither agent inherits
+    /// the other's mark even for one frame. A present key with value None names the session's first agent.
+    pub(crate) async fn blocked_agents(
+        &self,
+        keys: &[SessionKey],
+    ) -> anyhow::Result<std::collections::HashMap<SessionKey, Option<String>>> {
+        self.read_keyed_viewer_state(
+            keys,
+            "blocked mark read task panicked",
+            "SELECT host_id, session_id, agent_instance FROM requested JOIN session_blocked USING (host_id, session_id)",
+            |row| row.get(2),
+        ).await
+    }
+
+    /// Simulate an unconditional clear in tests that only inspect the table.
+    #[cfg(test)]
+    pub(crate) async fn clear_blocked(&self, key: &SessionKey) -> anyhow::Result<bool> {
+        Ok(self.clear_mark(key, ClearBlock::Session).await?.is_some())
+    }
+
+    /// Test whether any agent has a stored mark, regardless of the displayed session's agent.
+    #[cfg(test)]
     pub(crate) async fn blocked_sessions(
         &self,
         keys: &[SessionKey],
     ) -> anyhow::Result<HashSet<SessionKey>> {
-        Ok(self
-            .read_keyed_viewer_state(
-                keys,
-                "blocked mark read task panicked",
-                "SELECT host_id, session_id FROM requested JOIN session_blocked USING (host_id, session_id)",
-                |_| Ok(()),
-            )
-            .await?
-            .into_keys()
-            .collect())
+        Ok(self.blocked_agents(keys).await?.into_keys().collect())
     }
 }
 
@@ -360,6 +520,154 @@ mod tests {
         assert!(!store.clear_blocked(&blocked).await.unwrap());
         assert!(store.blocked_sessions(&keys).await.unwrap().is_empty());
         assert!(!store.may_be_blocked(&blocked));
+    }
+
+    /// The new agent can report before its host lists it. The mark must survive the previous agent's exit,
+    /// a late Replace reply and even a helm restart. Only a later, known replacement can retire it while live.
+    #[farhelm_testtrace::test]
+    async fn a_report_ahead_of_the_listing_survives_old_exits_and_reports() {
+        let (dir, store, host) = fresh().await;
+        let key = SessionKey::new(host, "s");
+        let next = Some("next".to_owned());
+        let mark = store
+            .mark_agent_blocked(&key, None, 1, || None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(mark.newly_blocked && mark.evicted.is_empty());
+        let mark = store
+            .mark_agent_blocked(&key, next.clone(), 2, || None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(mark.newly_blocked);
+        assert_eq!(mark.evicted, [(key.clone(), None)]);
+        drop(store);
+        let store = HelmStore::open_fixture(&dir.path().join("helm.db"))
+            .await
+            .unwrap();
+        assert!(store.may_be_blocked(&key));
+        assert!(
+            store
+                .mark_agent_blocked(&key, None, 1, || None)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let listed = |launch| ClearBlock::Listed {
+            agent_instance: None,
+            launch,
+            ended: true,
+        };
+        for cause in [
+            ClearBlock::Agent(None),
+            listed(LaunchOrder::Known(1)),
+            listed(LaunchOrder::Disputed(Some(3))),
+        ] {
+            assert!(store.clear_mark(&key, cause).await.unwrap().is_none());
+        }
+        assert_eq!(
+            store
+                .blocked_agents(std::slice::from_ref(&key))
+                .await
+                .unwrap()
+                .get(&key),
+            Some(&next)
+        );
+        let later = ClearBlock::Listed {
+            agent_instance: Some("third".into()),
+            launch: LaunchOrder::Known(3),
+            ended: false,
+        };
+        assert_eq!(
+            store.clear_mark(&key, later).await.unwrap(),
+            Some((key.clone(), next))
+        );
+        assert!(!store.may_be_blocked(&key));
+    }
+
+    /// A cached launch can outlive the replacement's own mark. Refuse an old report on that evidence alone,
+    /// but never on the high-water mark of a disputed launch, which could belong to either agent.
+    #[farhelm_testtrace::test]
+    async fn only_a_known_later_agent_in_the_cache_refuses_a_report() {
+        let (_dir, store, host) = fresh().await;
+        let key = SessionKey::new(host, "s");
+        let mut live = crate::rest_harness::session("s", 100);
+        live.launch_order = LaunchOrder::Known(3);
+        let result = store
+            .mark_agent_blocked(&key, Some("other".into()), 2, move || {
+                Some(Arc::new(vec![live]))
+            })
+            .await
+            .unwrap();
+        assert!(result.is_none() && !store.may_be_blocked(&key));
+        for (order, accepted) in [
+            (LaunchOrder::Known(3), false),
+            (LaunchOrder::Disputed(Some(3)), true),
+            (LaunchOrder::Known(1), true),
+        ] {
+            let mut info = crate::rest_harness::session("s", 100);
+            info.launch_order = order;
+            store.connection_for_test().lock().execute(
+                "INSERT OR REPLACE INTO session_cache (host_id, session_id, created_at, info_json)
+                 VALUES (?1, 's', 100, ?2)",
+                params![host, serde_json::to_string(&info).unwrap()],
+            ).unwrap();
+            assert_eq!(
+                store
+                    .cached_session(host, "s")
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .launch_order,
+                order
+            );
+            let result = store
+                .mark_agent_blocked(&key, Some("other".into()), 2, || None)
+                .await
+                .unwrap();
+            assert_eq!(result.is_some(), accepted, "{order:?}");
+            assert_eq!(store.clear_blocked(&key).await.unwrap(), accepted);
+        }
+    }
+
+    /// Pre-upgrade marks have no launch number. They must stay visible for the first agent after reopening,
+    /// then yield to any numbered replacement without needing another report from that first agent.
+    #[farhelm_testtrace::test]
+    async fn schema_123_preserves_first_agent_marks_without_a_launch_number() {
+        let (dir, store, host) = fresh().await;
+        let key = SessionKey::new(host, "s");
+        assert!(store.mark_blocked(&key).await.unwrap().newly_blocked);
+        store
+            .connection_for_test()
+            .lock()
+            .execute_batch(
+                "ALTER TABLE session_blocked DROP COLUMN agent_instance;
+             ALTER TABLE session_blocked DROP COLUMN generation;
+             PRAGMA user_version = 122;",
+            )
+            .unwrap();
+        drop(store);
+        let store = HelmStore::open_fixture(&dir.path().join("helm.db"))
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .blocked_agents(std::slice::from_ref(&key))
+                .await
+                .unwrap()
+                .get(&key),
+            Some(&None)
+        );
+        let replacement = ClearBlock::Listed {
+            agent_instance: Some("next".into()),
+            launch: LaunchOrder::Known(0),
+            ended: false,
+        };
+        assert_eq!(
+            store.clear_mark(&key, replacement).await.unwrap(),
+            Some((key, None))
+        );
     }
 
     /// Every terminal input frame asks whether its session is blocked, so the answer for an unmarked session must come
@@ -423,7 +731,7 @@ mod tests {
         );
         assert_eq!(
             evicted,
-            [keys[0].clone()],
+            [(keys[0].clone(), None)],
             "the eviction is reported, for the one exit that follows a removal"
         );
         assert!(!store.may_be_blocked(&keys[0]));
@@ -489,7 +797,7 @@ mod tests {
         assert!(!gate.complete, "the premise: the seed read failed");
         assert!(gate.may_hold(&in_table) && gate.may_hold(&never));
 
-        gate.keys.insert(marked_since.clone());
+        gate.keys.insert(marked_since.clone(), 1);
         conn.execute_batch(&format!(
             "DROP TABLE session_blocked; {SESSION_BLOCKED_SCHEMA}
              INSERT INTO session_blocked (host_id, session_id, blocked_at) VALUES (1, 'in-table', 0);"

@@ -625,6 +625,7 @@ mod tests {
 
     fn attach() -> TerminalAttach {
         TerminalAttach {
+            agent_instance: None,
             session: "s1".into(),
             tab: None,
             lease: AttachmentLease::new(),
@@ -1188,6 +1189,7 @@ mod tests {
         use crate::terminal::{DirectAgentAttach, DirectAgentEvent};
         use farhelm_proto::direct_agent::{DirectAgentPhase, DirectAgentSnapshot};
         let attach = DirectAgentAttach {
+            agent_instance: None,
             session: "s1".into(),
             lease: AttachmentLease::new(),
         };
