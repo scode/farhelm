@@ -95,3 +95,68 @@ different current models, setup now uses the first reported value, the same one 
 The user-facing text review found four warnings to improve. I verified the wording and assertions locally against the
 reviewed rules. The warnings now explain when a request was ignored or refused, why tool activity can make permission
 requests unsafe, and why the conversation can stay open even when the agent can no longer take prompts.
+
+### Landing
+
+This was the only plan in this landing. Since the plan branched off, main gained an operation that will later replace an
+agent in place ([#7610](https://github.com/scode/farhelm/pull/7610/changes),
+[#7612](https://github.com/scode/farhelm/pull/7612/changes),
+[#7613](https://github.com/scode/farhelm/pull/7613/changes),
+[#7620](https://github.com/scode/farhelm/pull/7620/changes)), the fix that keeps Restart away from other terminals
+([#7633](https://github.com/scode/farhelm/pull/7633/changes)), typing into a terminal tab while it opens
+([#7629](https://github.com/scode/farhelm/pull/7629/changes),
+[#7632](https://github.com/scode/farhelm/pull/7632/changes)) and updates to the plan queue. The plan applied without
+text conflicts.
+
+One thing did clash, in tests only. Two tests of main's in-place Replace use a saved chat that Farhelm can't read, as if
+a newer Farhelm had written it. They used saved-chat format 20 for that, and this plan adds format 20. I changed the
+number to the highest possible one, so the next format won't break them again.
+
+I also read the code for what happens when a Restart or the new in-place Replace comes in the middle of a `/clear`.
+Before the switch, Restart reopens the old conversation. After it, Restart reopens the new one, though for a moment it
+can ask you to try again shortly. The in-place Replace always starts a fresh agent. It only notes the old chat's
+conversation ID in a notification and keeps messages that were never delivered if the new agent is a chat too. Before
+the switch it takes both from the old conversation, after it from the new one. Only tests call it so far. Replace in the
+app and `farhelm agent replace` still make a new session and delete the old one.
+
+I had the plan reviewed again in full, because it changes what a Guarded session may do when it can't confirm
+permissions. Four fresh reviewers split the specs between them and looked for bugs, and another looked for conflicts
+with main. I also read the code, tests and spec changes myself. Nobody found a bug. Two small things came out of it, and
+I fixed both before landing and checked them myself:
+
+- A feedback item in the queue was out of date. If the agent lists its effort levels without saying which one is in use,
+  Farhelm takes the first as active. If that's the one you chose, Farhelm doesn't send it, so the agent may be using
+  another. The item still listed `/clear`, which this plan fixes. It now covers a launch, a Restart, and a clear that an
+  older Farhelm had already switched. I left those alone because this plan only changes how a new `/clear` is set up.
+  The item is still waiting for triage.
+- A test no longer checked that a Restart warns at once when the agent refuses the saved model. The behavior hadn't
+  changed, so I put the check back.
+
+One thing to know for later. If the supervisor loses its connection to the agent's host process during a `/clear`, a
+message that another agent just sent can be lost. Farhelm warns about it in the old conversation and repeats the warning
+in the new one. But if the supervisor reconnects or restarts a second time before the `/clear` finishes, it forgets to
+repeat the warning. The warning then disappears with the old transcript, and nothing in the new conversation tells you
+that the message has to be sent again. If the `/clear` fails, the warning stays. Main has the same bug and it's already
+in the feedback queue (`trailing-second-adoption-during-clear-erase.md`). A `/clear` now stays pending until the model,
+effort and permissions are set, so there's a little more time for it to happen. I left it alone because it was there
+before this plan and fixing it means saving those warnings across reconnects, which is its own piece of work.
+
+Checks for the landing:
+
+- I ran the slow builds and tests on a rented Linux machine (x86-64), because they're slow here.
+- All 3,662 unit tests of the supervisor passed on the rebased plan (`cargo nextest run -p farhelm-supervisor --lib`,
+  run `120a135f-2574-4ab1-bdcd-4ebaaf234bc7`). That includes main's new Restart and Replace tests. That run came before
+  I restored the Restart check, so I ran the chat driver's tests again with it on the version that landed. All 303
+  passed (`-E 'test(/^direct_agent::acp::/)'`, run `41499154-65c9-42cc-bd64-5e19429a7970`).
+- The chat end-to-end tests passed, 38 tests with a stand-in for the agent
+  (`cargo nextest run -p farhelm --test e2e -E 'test(/^direct_agents::/) | test(/fake_acp/)'`, run
+  `5aa06624-374a-4cf7-a257-735badb4bd63`). One of them skipped its zsh part, because zsh isn't installed there.
+- The app's chat unit tests passed on the version that landed, 1,609 tests
+  (`cargo nextest run -p farhelm-gui --lib -E 'test(/direct_agent/)'`, run `b5a0a152-da63-420f-bd9a-de98045a3a0b`).
+- So did the protocol and test agent tests, 552 tests (`cargo nextest run -p farhelm-proto -p farhelm-fixtures`, run
+  `599fb223-4c35-4c58-8f11-1509ac6d1c5a`).
+- On the version that landed, Clippy passes for the supervisor, the protocol, the test agents, the command line tool and
+  the desktop app. So do the formatting, whitespace, changelog, TODO, test delay, instruction and spec checks. The spec
+  check gives 380 warnings and no errors, the same as main without the plan.
+- I didn't run the real Antigravity again, because the plan rules it out. I skipped the app's screenshot and end-to-end
+  checks, since the plan changes only comments, specs and tests there.
