@@ -67,11 +67,13 @@ impl TrustResolvedLaunch {
     }
 
     /// Whether [`Self::pin_trusted_approval_cwd`] checks the folder at all: only when this launch carries trust for an
-    /// agent whose trust follows the folder. When this checks a directory, launch dispatch holds the connection
-    /// that resolved it. An approval still binds the launch to its target connection when no path check is needed.
+    /// agent whose trust follows the folder. That includes a lasting trust option in the user's own Custom permission
+    /// flags, which does the same thing to the folder with Farhelm's switch off. When this checks a directory, launch
+    /// dispatch holds the connection that resolved it. An approval still binds the launch to its target connection when
+    /// no path check is needed.
     pub(crate) fn pins_approval_cwd(&self) -> bool {
         self.0.agent_selection().is_some_and(|selection| {
-            selection.workspace_trust == Some(true)
+            (selection.workspace_trust == Some(true) || selection.brings_lasting_trust())
                 && launches::workspace_trust_pins_approval_cwd(selection.harness)
         })
     }
@@ -145,9 +147,21 @@ pub(crate) fn configured_launch_workspace_trust(
     let trust = launch.agent_selection().and_then(|selection| {
         trust_enabled_for_selection(selection, config, destination).then_some(true)
     });
-    launches::with_workspace_trust(launch, trust)
+    let resolved = launches::with_workspace_trust(launch, trust)
         .map(TrustResolvedLaunch)
-        .map_err(invalid_request)
+        .map_err(invalid_request)?;
+    // New launches never get this far with such an option. A copy of a saved
+    // one can, and must not trust a folder other than the one shown.
+    if resolved.pins_approval_cwd()
+        && let Some(selection) = resolved.0.agent_selection()
+    {
+        launches::refuse_own_folder(
+            selection.harness,
+            selection.permission_flags.as_deref().unwrap_or_default(),
+        )
+        .map_err(invalid_request)?;
+    }
+    Ok(resolved)
 }
 
 /// Preserve plain Replace's exact stored launch, including historical trust.
@@ -184,6 +198,7 @@ mod tests {
             muse_trust: false,
             pi_trust: false,
             antigravity_trust: false,
+            grok_trust: false,
             root: None,
             post_clone: None,
             config_revision: 0,
@@ -195,6 +210,7 @@ mod tests {
             LaunchHarness::Muse,
             LaunchHarness::Pi,
             LaunchHarness::Antigravity,
+            LaunchHarness::GrokBuild,
         ];
         for harness in LaunchHarness::BUILT_INS.iter().copied() {
             let bare = launches::compile(LaunchSelection {
@@ -252,6 +268,7 @@ mod tests {
             muse_trust: false,
             pi_trust: false,
             antigravity_trust: false,
+            grok_trust: false,
             root: None,
             post_clone: None,
             config_revision: 0,
@@ -364,6 +381,7 @@ mod tests {
             muse_trust: false,
             pi_trust: false,
             antigravity_trust: true,
+            grok_trust: false,
             root: None,
             post_clone: None,
             config_revision: 0,
@@ -432,6 +450,224 @@ mod tests {
                 bare,
                 "clearing the opt-in preserves the complete original start and resume"
             );
+        }
+    }
+
+    /// Someone who already passes Grok's own trust flag in Custom flags still
+    /// gets Farhelm's: Grok accepts the repeat, and treating the flag as an
+    /// opposing choice would leave trust off the approval card while the launch
+    /// trusts the folder. Their word stays where it was, and turning the switch
+    /// off removes only Farhelm's.
+    #[test]
+    fn grok_trust_sits_beside_the_users_own_trust_flag() {
+        use farhelm_proto::LaunchPermission;
+
+        let config = crate::checkout_config::ResolvedCheckoutConfig {
+            keep_spare: false,
+            claude_trust: false,
+            codex_trust: false,
+            muse_trust: false,
+            pi_trust: false,
+            antigravity_trust: false,
+            grok_trust: true,
+            root: None,
+            post_clone: None,
+            config_revision: 0,
+        };
+        let bare = launches::compile(LaunchSelection {
+            custom_agent: None,
+            harness: LaunchHarness::GrokBuild,
+            model: None,
+            effort: None,
+            permissions: Some(LaunchPermission::Custom),
+            guarded_reviewer: None,
+            permission_flags: Some(vec!["--trust".into(), "--always-approve".into()]),
+            wrapper_prefix: None,
+            container: None,
+            workspace_trust: None,
+        })
+        .unwrap();
+        let trusted = configured_launch_workspace_trust(
+            bare.clone(),
+            &config,
+            TrustDestination::HostSettings,
+        )
+        .unwrap()
+        .into_launch();
+        assert_eq!(
+            trusted.agent_selection().unwrap().workspace_trust,
+            Some(true)
+        );
+        for argv in [
+            trusted.start_argv().unwrap(),
+            trusted.resume_argv().unwrap().unwrap(),
+        ] {
+            assert_eq!(
+                argv[..5],
+                [
+                    "grok",
+                    "--no-leader",
+                    "--trust",
+                    "--always-approve",
+                    "--trust"
+                ],
+                "{argv:?}"
+            );
+        }
+        assert_eq!(launches::with_workspace_trust(trusted, None).unwrap(), bare);
+    }
+
+    /// Grok trusts the folder for good because of the user's own `--trust` as
+    /// much as because of Farhelm's. So with the switch off, the folder an agent
+    /// asks for is still fixed before the card shows it. The flag must be one
+    /// Grok reads: after a bare `--` it is prompt text, and as a value it is a
+    /// different word. Muse's own trust flag lasts for one run, so it is only a
+    /// flag on the card.
+    #[test]
+    fn the_users_own_lasting_trust_flag_pins_the_folder_with_the_switch_off() {
+        use farhelm_proto::LaunchPermission;
+
+        let config = crate::checkout_config::ResolvedCheckoutConfig {
+            keep_spare: false,
+            claude_trust: false,
+            codex_trust: false,
+            muse_trust: false,
+            pi_trust: false,
+            antigravity_trust: false,
+            grok_trust: false,
+            root: None,
+            post_clone: None,
+            config_revision: 0,
+        };
+        for (harness, words, pinned) in [
+            (
+                LaunchHarness::GrokBuild,
+                vec!["--always-approve", "--trust"],
+                true,
+            ),
+            (LaunchHarness::GrokBuild, vec!["--trust-folder"], true),
+            (LaunchHarness::GrokBuild, vec!["--always-approve"], false),
+            (LaunchHarness::GrokBuild, vec!["--", "--trust"], false),
+            (LaunchHarness::GrokBuild, vec!["--trusted"], false),
+            (LaunchHarness::Muse, vec!["--trust-workspace"], false),
+        ] {
+            let launch = launches::compile(LaunchSelection {
+                custom_agent: None,
+                harness,
+                model: None,
+                effort: None,
+                permissions: Some(LaunchPermission::Custom),
+                guarded_reviewer: None,
+                permission_flags: Some(words.iter().map(ToString::to_string).collect()),
+                wrapper_prefix: None,
+                container: None,
+                workspace_trust: None,
+            })
+            .unwrap();
+            let resolved = configured_launch_workspace_trust(
+                launch.clone(),
+                &config,
+                TrustDestination::HostSettings,
+            )
+            .unwrap();
+            assert_eq!(resolved.as_launch(), &launch, "the command stays as it is");
+            assert_eq!(
+                resolved.pins_approval_cwd(),
+                pinned,
+                "{harness:?} {words:?}"
+            );
+        }
+    }
+
+    /// Custom flags could hold Grok's `--cwd` before Farhelm refused it, and
+    /// an agent can still copy such a session. Grok then trusts the folder in
+    /// the flag for good, while the approval card names another. Where nothing
+    /// gets trusted, a copy keeps working as the session it came from does.
+    ///
+    /// Spec (R-QTED7): a copied launch with `--cwd` among its options is
+    /// refused when it brings trust, from Settings, its own flag or a
+    /// disposable destination. Otherwise it passes through unchanged.
+    #[test]
+    fn a_copied_launch_cannot_trust_a_folder_named_in_its_own_flags() {
+        use farhelm_proto::LaunchPermission;
+
+        let config = |grok_trust| crate::checkout_config::ResolvedCheckoutConfig {
+            keep_spare: false,
+            claude_trust: false,
+            codex_trust: false,
+            muse_trust: false,
+            pi_trust: false,
+            antigravity_trust: false,
+            grok_trust,
+            root: None,
+            post_clone: None,
+            config_revision: 0,
+        };
+        // A new launch can't be composed with the option, so put it into a composed one, as a saved session has it.
+        let saved = |words: &[&str]| {
+            let mut launch = launches::compile(LaunchSelection {
+                custom_agent: None,
+                harness: LaunchHarness::GrokBuild,
+                model: None,
+                effort: None,
+                permissions: Some(LaunchPermission::Custom),
+                guarded_reviewer: None,
+                permission_flags: Some(words.iter().map(ToString::to_string).collect()),
+                wrapper_prefix: None,
+                container: None,
+                workspace_trust: None,
+            })
+            .unwrap();
+            let SessionLaunch::Agent {
+                selection,
+                start,
+                resume,
+                ..
+            } = &mut launch
+            else {
+                panic!("agent")
+            };
+            for word in selection
+                .permission_flags
+                .iter_mut()
+                .chain([start])
+                .chain(resume)
+                .flatten()
+            {
+                *word = word.replace("--old-cwd", "--cwd");
+            }
+            launch
+        };
+        use TrustDestination::{Disposable, HostSettings};
+        for (words, switch, destination, refused) in [
+            (
+                &["--old-cwd", "/b", "--trust"][..],
+                false,
+                HostSettings,
+                true,
+            ),
+            (&["--old-cwd=/b"][..], true, HostSettings, true),
+            (&["--old-cwd=/b"][..], false, Disposable, true),
+            (&["--old-cwd=/b"][..], false, HostSettings, false),
+            (
+                &["--trust", "--", "--old-cwd"][..],
+                false,
+                HostSettings,
+                false,
+            ),
+        ] {
+            let launch = saved(words);
+            let result =
+                configured_launch_workspace_trust(launch.clone(), &config(switch), destination);
+            if refused {
+                let error = result.expect_err("the folder in the flag would be trusted");
+                assert!(
+                    error.to_string().contains("Remove the --cwd option"),
+                    "{words:?}: {error}"
+                );
+            } else {
+                assert_eq!(result.unwrap().into_launch(), launch, "{words:?}");
+            }
         }
     }
 

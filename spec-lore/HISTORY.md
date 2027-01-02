@@ -45,6 +45,25 @@ where a later entry describes one of those decisions at more length, it repeats 
   beside `--leader`, so a repeat can't hide a shared backend. A command that passes `--leader` itself started before
   this change, so Farhelm adds nothing there.
 
+## Grok's folder trust
+
+- 2027-01-01 (R-NGR7Y, R-3WWNF, R-AHMF8, R-HMFAM) The maintainer chose a setting for Grok's folder trust, like Claude's.
+  Passing `--trust` on every launch came first, on the belief that it lasted for the one run. Grok 2.0.31 turned out to
+  save the folder in its own trust file, so the flag changes the user's Grok configuration, which was the reason
+  Claude's trust is a setting. That choice was about the setting. That Grok trusts the whole git repository comes from
+  Grok, and that sandboxes and containers get the flag with the switch off comes from R-WCNA4.
+- 2027-01-02 (R-HMFAM, R-FEC0R, R-416A7, R-NGR7Y) A `--trust` in the user's own Custom permission flags was first left
+  as one more flag on the card. It lasts just as long with the switch off, so the card now explains it, names the flag
+  as the source, and the folder is pinned. Claude's exclusion of the home folder and its parents was considered for Grok
+  and not needed: a live check had shown that Grok's trust of a plain folder doesn't cover the folders below it, and a
+  later one that the same holds in a home folder that is a git repository.
+- 2027-01-02 (R-QTED7, R-NGR7Y) Grok's `--cwd` became a reserved Custom flag after a review found that Grok trusts the
+  folder it names while the approval card shows another. Unlike the other reserved flags it is also refused when an
+  agent copies a saved session by Clone, inherited spawn or Replace, but only when that copy would trust a folder.
+  Restart keeps it, and when it grants trust its card names the folder in the flag as the one trusted. The same review
+  found that Grok's trust of an archived checkout passes to the next checkout at that path. That was left open for the
+  maintainer.
+
 ## Stored records and the schema version
 
 - 2027-01-01 (R-DEZFA) The maintainer chose to bump the database version whenever an older build couldn't read a stored

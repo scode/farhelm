@@ -226,6 +226,7 @@ const TABLES: &[(&str, Table)] = &[
             ("antigravity_trust", Carried),
             ("grok_hook_setup", Carried),
             ("antigravity_hook_setup", Carried),
+            ("grok_trust", Carried),
         ]),
     ),
     (
@@ -466,6 +467,7 @@ const PREFERENCE_COLUMNS: &[(&str, Column)] = &[
     ("voice_preamble", Carried),
     ("voice_input_device_uid", Reset("NULL")),
     ("allow_claude_direct", Reset("NULL")),
+    ("grok_trust_hint_dismissed", Carried),
 ];
 
 /// How a configuration bundle treats one registry row.
@@ -1650,6 +1652,7 @@ struct CheckoutSettings {
     antigravity_trust: bool,
     grok_hook_setup: bool,
     antigravity_hook_setup: bool,
+    grok_trust: bool,
 }
 
 /// One host's checkout override, by the bundle's host ID.
@@ -2828,7 +2831,7 @@ fn decode_checkout(
     let checkout = refuse(
         conn.query_row(
             "SELECT root, post_clone, claude_trust, codex_trust, muse_trust, pi_trust, keep_spare, \
-             antigravity_trust, grok_hook_setup, antigravity_hook_setup FROM checkout_config WHERE singleton = 1",
+             antigravity_trust, grok_hook_setup, antigravity_hook_setup, grok_trust FROM checkout_config WHERE singleton = 1",
             [],
             |row| {
                 Ok(CheckoutSettings {
@@ -2842,6 +2845,7 @@ fn decode_checkout(
                     antigravity_trust: row.get(7)?,
                     grok_hook_setup: row.get(8)?,
                     antigravity_hook_setup: row.get(9)?,
+                    grok_trust: row.get(10)?,
                 })
             },
         ),
@@ -3408,7 +3412,7 @@ const SSH_HOST_INSERT: &str = concat!(
 /// The shared checkout settings, moving the revision past the destination's.
 const CHECKOUT_UPDATE: &str = "UPDATE checkout_config SET root = ?1, post_clone = ?2, claude_trust = ?3, \
      codex_trust = ?4, muse_trust = ?5, pi_trust = ?6, keep_spare = ?7, antigravity_trust = ?8, \
-     grok_hook_setup = ?9, antigravity_hook_setup = ?10, revision = revision + 1 WHERE singleton = 1";
+     grok_hook_setup = ?9, antigravity_hook_setup = ?10, grok_trust = ?11, revision = revision + 1 WHERE singleton = 1";
 /// One per-host checkout override, on the destination's host ID.
 const CHECKOUT_HOST_INSERT: &str =
     "INSERT INTO checkout_config_host (host_id, root, post_clone) VALUES (?1, ?2, ?3)";
@@ -3448,7 +3452,8 @@ const PREFERENCES_UPDATE: &str = "UPDATE preferences SET tunnel_consent = NULL, 
      open_extensions = ?20, quick_launch_template = ?21, template_shortcuts = ?22, feedback_contact = ?23, \
      terminal_link_click = ?24, appearance = ?25, sidebar_width = ?26, host_rail_open = ?27, \
      sound_waiting = ?28, sound_approval = ?29, sound_turn_finished = ?30, terminal_text_size = ?31, \
-     sound_ssh_sign_in = ?32, idle_auto_suspend_minutes = ?33, voice_shortcut = ?34, voice_preamble = ?35 WHERE singleton = 1";
+     sound_ssh_sign_in = ?32, idle_auto_suspend_minutes = ?33, voice_shortcut = ?34, voice_preamble = ?35, \
+     grok_trust_hint_dismissed = ?36 WHERE singleton = 1";
 
 /// Replace the destination's portable configuration with `loaded`'s inside
 /// `tx`. The caller has checked the blockers in the same transaction and
@@ -3566,6 +3571,7 @@ fn apply_contents(
         antigravity_trust,
         grok_hook_setup,
         antigravity_hook_setup,
+        grok_trust,
     } = &contents.checkout;
     tx.execute(
         CHECKOUT_UPDATE,
@@ -3580,6 +3586,7 @@ fn apply_contents(
             antigravity_trust,
             grok_hook_setup,
             antigravity_hook_setup,
+            grok_trust,
         ],
     )?;
     tx.execute("DELETE FROM checkout_config_host", [])?;
@@ -3785,6 +3792,7 @@ fn write_preferences(tx: &Transaction<'_>, preferences: Preferences) -> Result<(
         idle_auto_suspend_minutes,
         voice_shortcut,
         voice_preamble,
+        grok_trust_hint_dismissed,
     } = preferences;
     tx.execute(PREFERENCES_ROW_INSERT, [])?;
     tx.execute(
@@ -3825,6 +3833,7 @@ fn write_preferences(tx: &Transaction<'_>, preferences: Preferences) -> Result<(
             idle_auto_suspend_minutes,
             voice_shortcut,
             voice_preamble,
+            grok_trust_hint_dismissed,
         ],
     )?;
     Ok(())
@@ -6446,6 +6455,8 @@ mod tests {
             conn.execute_batch(
                 "ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
                  ALTER TABLE preferences DROP COLUMN allow_claude_direct;
+                 ALTER TABLE preferences DROP COLUMN grok_trust_hint_dismissed;
+                 ALTER TABLE checkout_config DROP COLUMN grok_trust;
                  ALTER TABLE preferences DROP COLUMN voice_preamble;
                  ALTER TABLE preferences DROP COLUMN voice_shortcut;
                  ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;

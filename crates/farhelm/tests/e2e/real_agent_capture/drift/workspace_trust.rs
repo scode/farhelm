@@ -8,7 +8,7 @@ use anyhow::{Context as _, ensure};
 const PI_EXTENSION_WITNESS: &str = "farhelm-drift-pi-extension-loaded";
 const PI_TRUST_QUESTION: &str = "trust project folder?";
 
-/// Run the explicit trust choice through the real compiler. Codex and Pi also have an explicit untrusted launch
+/// Run the explicit trust choice through the real compiler. Codex, Pi and Grok Build also have an untrusted launch
 /// to exercise in a second fresh workspace.
 async fn execute(harness: LaunchHarness) -> DriftResult {
     let profile = profile(harness).expect("a trust case has a drift profile");
@@ -64,6 +64,9 @@ async fn check_launch(harness: LaunchHarness, profile: &Harness, trusted: bool) 
                 check_codex_trust_profile(&terminal, env.work, false)?;
                 return Ok(());
             }
+            if evidence == TrustEvidence::GrokTrustFile && !trusted {
+                return grok_asked(&mut terminal, &env).await;
+            }
             terminal
                 .ready(
                     profile,
@@ -86,6 +89,9 @@ async fn check_launch(harness: LaunchHarness, profile: &Harness, trusted: bool) 
                     env.private
                         .expect("Claude must have a private config")
                         .check_claude_trust()?;
+                }
+                TrustEvidence::GrokTrustFile => {
+                    check_grok_record(&env, true)?;
                 }
                 TrustEvidence::ComposerOnly => {}
             }
@@ -113,13 +119,16 @@ enum TrustEvidence {
     PiExtension,
     /// Farhelm records the trust in Claude's config at launch, which the case reads from a private copy.
     ClaudeConfig,
+    /// Grok records the folder itself when launched with `--trust`, in the private home every Grok case gets. With
+    /// trust off it has to ask, which the case checks too: that is what the setting's default promises (R-NGR7Y).
+    GrokTrustFile,
 }
 
 impl TrustEvidence {
-    /// Whether the harness also offers an explicit untrusted launch that the case checks in a second workspace.
+    /// Whether the case also checks what an untrusted launch does, in a second workspace.
     fn has_untrusted_launch(self) -> bool {
         match self {
-            Self::CodexProfile | Self::PiExtension => true,
+            Self::CodexProfile | Self::PiExtension | Self::GrokTrustFile => true,
             Self::ComposerOnly | Self::ClaudeConfig => false,
         }
     }
@@ -133,8 +142,9 @@ fn trust_evidence(harness: LaunchHarness) -> TrustEvidence {
         Codex => TrustEvidence::CodexProfile,
         Pi => TrustEvidence::PiExtension,
         Claude => TrustEvidence::ClaudeConfig,
-        Antigravity | Muse | Goose | Omp | GrokBuild | Grok | Cursor | OpenCode | Bash | Zsh
-        | Custom | AntigravityAcp | ClaudeDirect | CodexDirect => TrustEvidence::ComposerOnly,
+        GrokBuild => TrustEvidence::GrokTrustFile,
+        Antigravity | Muse | Goose | Omp | Grok | Cursor | OpenCode | Bash | Zsh | Custom
+        | AntigravityAcp | ClaudeDirect | CodexDirect => TrustEvidence::ComposerOnly,
     }
 }
 
@@ -149,8 +159,10 @@ pub(super) fn composer_cues(harness: LaunchHarness) -> &'static [&'static str] {
         Antigravity => &["? for shortcuts", "type a message"],
         Muse => &["\n❯"],
         Pi => &["%/", "?/"],
-        Cursor | OpenCode | Goose | GrokBuild | Grok | Omp | Bash | Zsh | Custom
-        | AntigravityAcp | ClaudeDirect | CodexDirect => &[],
+        // The boxed input, as in the harness profile. Grok's trust menu has no box around it.
+        GrokBuild => &["│ ❯"],
+        Cursor | OpenCode | Goose | Grok | Omp | Bash | Zsh | Custom | AntigravityAcp
+        | ClaudeDirect | CodexDirect => &[],
     }
 }
 
@@ -228,6 +240,72 @@ async fn codex_stayed_untrusted(terminal: &mut Terminal<'_>) -> DriftResult {
         }
         pace().await;
     }
+}
+
+/// Trust off passes nothing, so Grok has to put its question to the user and record no answer of its own.
+///
+/// Grok asks only where trusting the folder would let something run. Farhelm's hook file, which its setup writes into
+/// the private home before this launch, is such a thing: with no hooks and a plain folder Grok 2.0.31 opens without
+/// asking.
+async fn grok_asked(terminal: &mut Terminal<'_>, env: &DriftEnv<'_>) -> DriftResult {
+    let deadline = tokio::time::Instant::now() + START_LIMIT;
+    loop {
+        let screen = terminal.host.screen_tail(SCREEN_BYTES).to_lowercase();
+        terminal.check(&screen, false).await?;
+        if trust_prompt(&screen) {
+            check_grok_record(env, false)?;
+            println!("workspace trust disabled: Grok asked about the folder");
+            return Ok(());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(anyhow::anyhow!(
+                "Grok did not ask whether to trust the folder\n{}",
+                terminal.diagnostics()
+            )
+            .into());
+        }
+        pace().await;
+    }
+}
+
+/// Require the trust record in the case's private Grok home to list its workspace as trusted, or not to. The record
+/// starts out missing there, which means Grok trusts nothing yet.
+fn check_grok_record(env: &DriftEnv<'_>, trusted: bool) -> anyhow::Result<()> {
+    let home = env
+        .private
+        .context("Grok always gets a private home")?
+        .redirects()
+        .find_map(|(variable, path)| (variable == "GROK_HOME").then_some(path))
+        .context("the case has no private Grok home")?;
+    let record = match std::fs::read_to_string(home.join("trusted_folders.toml")) {
+        Ok(record) => record,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error).context("reading Grok's private trust record"),
+    };
+    let work = std::fs::canonicalize(env.work)?;
+    let recorded = grok_record_trusts(
+        &record,
+        work.to_str().context("Grok workspace is not UTF-8")?,
+    );
+    ensure!(
+        recorded == trusted,
+        "Grok's record of trust for the folder is {recorded}, expected {trusted}"
+    );
+    Ok(())
+}
+
+/// Grok 2.0.31 writes one `[folders."<path>"]` table per folder, with a `trusted` line that turns false when the user
+/// takes trust back. If it starts spelling that another way, the trusted launch fails its check instead of passing
+/// unseen.
+fn grok_record_trusts(record: &str, work: &str) -> bool {
+    let header = format!("[folders.\"{work}\"]");
+    record
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| *line != header)
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .any(|line| line == "trusted = true")
 }
 
 /// Stay scoped to the rendered decision screen and the restricted option shown by the installed CLI.
@@ -356,6 +434,7 @@ drift_cases! {
     drift_antigravity => Antigravity,
     drift_claude => Claude,
     drift_codex => Codex,
+    drift_grok => GrokBuild,
     drift_muse => Muse,
     drift_pi => Pi,
 }
@@ -376,6 +455,18 @@ fn workspace_trust_cases_cover_the_harnesses_that_offer_the_setting() {
             assert!(!composer_cues(harness).is_empty());
         }
     }
+}
+
+/// The trusted case passes on this record alone, so another folder's entry, or one whose trust was taken back, must
+/// not count.
+#[farhelm_testtrace::test]
+fn groks_record_trusts_only_the_folder_it_says() {
+    let record = "[folders.\"/a\"]\ntrusted = false\ndecided_at = 1\n\n\
+                  [folders.\"/b\"]\ntrusted = true\ndecided_at = 2\n";
+    assert!(grok_record_trusts(record, "/b"));
+    assert!(!grok_record_trusts(record, "/a"));
+    assert!(!grok_record_trusts(record, "/b/sub"));
+    assert!(!grok_record_trusts("", "/b"));
 }
 
 /// Codex can paint its first input hint before deciding folder access. That paint cannot prove workspace trust.

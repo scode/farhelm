@@ -90,16 +90,18 @@ pub enum TrustAgent {
     Muse = 2,
     Pi = 3,
     Antigravity = 4,
+    Grok = 5,
 }
 
 impl TrustAgent {
     /// Every trust agent, in the order the dialog stores their switches.
-    pub(super) const ALL: [TrustAgent; 5] = [
+    pub(super) const ALL: [TrustAgent; 6] = [
         TrustAgent::Claude,
         TrustAgent::Codex,
         TrustAgent::Muse,
         TrustAgent::Pi,
         TrustAgent::Antigravity,
+        TrustAgent::Grok,
     ];
 
     /// Its place in [`TrustAgent::ALL`], where the dialog keeps its state.
@@ -115,6 +117,7 @@ impl TrustAgent {
             Self::Muse => LaunchHarness::Muse,
             Self::Pi => LaunchHarness::Pi,
             Self::Antigravity => LaunchHarness::Antigravity,
+            Self::Grok => LaunchHarness::GrokBuild,
         }
     }
 
@@ -128,6 +131,7 @@ impl TrustAgent {
             LaunchHarness::Muse => Some(Self::Muse),
             LaunchHarness::Pi => Some(Self::Pi),
             LaunchHarness::Antigravity => Some(Self::Antigravity),
+            LaunchHarness::GrokBuild => Some(Self::Grok),
             LaunchHarness::AntigravityAcp
             | LaunchHarness::ClaudeDirect
             | LaunchHarness::CodexDirect
@@ -136,7 +140,6 @@ impl TrustAgent {
             | LaunchHarness::Omp
             | LaunchHarness::OpenCode
             | LaunchHarness::Grok
-            | LaunchHarness::GrokBuild
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom => None,
@@ -149,7 +152,9 @@ impl TrustAgent {
             Self::Pi => "Approving project settings and extensions",
             Self::Codex => "Folder trust for terminal Codex and Codex (Farhelm)",
             Self::Claude => "Claude (Farhelm) access and folder trust for both Claude agents",
-            Self::Muse | Self::Antigravity => "Answering the agent's folder-trust questions",
+            Self::Muse | Self::Antigravity | Self::Grok => {
+                "Answering the agent's folder-trust questions"
+            }
         }
     }
 
@@ -161,6 +166,7 @@ impl TrustAgent {
             TrustAgent::Muse => "Muse",
             TrustAgent::Pi => "Pi",
             TrustAgent::Antigravity => "Antigravity",
+            TrustAgent::Grok => "Grok",
         }
     }
 
@@ -173,6 +179,7 @@ impl TrustAgent {
             TrustAgent::Muse => ApiPath::api(&["checkout-agent-trust", "muse"]),
             TrustAgent::Pi => ApiPath::api(&["checkout-agent-trust", "pi"]),
             TrustAgent::Antigravity => ApiPath::api(&["checkout-agent-trust", "antigravity"]),
+            TrustAgent::Grok => ApiPath::api(&["checkout-agent-trust", "grok-build"]),
         }
     }
 
@@ -184,6 +191,7 @@ impl TrustAgent {
             TrustAgent::Muse => "settings-muse-trust",
             TrustAgent::Pi => "settings-pi-trust",
             TrustAgent::Antigravity => "settings-antigravity-trust",
+            TrustAgent::Grok => "settings-grok-trust",
         }
     }
 
@@ -195,6 +203,7 @@ impl TrustAgent {
             TrustAgent::Muse => "settings-muse-trust-error",
             TrustAgent::Pi => "settings-pi-trust-error",
             TrustAgent::Antigravity => "settings-antigravity-trust-error",
+            TrustAgent::Grok => "settings-grok-trust-error",
         }
     }
 
@@ -207,6 +216,7 @@ impl TrustAgent {
             TrustAgent::Muse => "Answer Muse's workspace-trust question",
             TrustAgent::Pi => "Approve Pi project resources",
             TrustAgent::Antigravity => "Skip Antigravity's workspace trust question",
+            TrustAgent::Grok => "Trust folders automatically in Grok",
         }
     }
 
@@ -216,9 +226,11 @@ impl TrustAgent {
             TrustAgent::Claude => {
                 "Mark the folder trusted in terminal Claude’s settings and let Claude (Farhelm) run project hooks, commands and servers without asking."
             }
-            TrustAgent::Codex | TrustAgent::Muse | TrustAgent::Pi | TrustAgent::Antigravity => {
-                self.mechanism()
-            }
+            TrustAgent::Codex
+            | TrustAgent::Muse
+            | TrustAgent::Pi
+            | TrustAgent::Antigravity
+            | TrustAgent::Grok => self.mechanism(),
         }
     }
 
@@ -232,7 +244,7 @@ impl TrustAgent {
                 });
                 &TERMINAL
             }
-            Self::Codex | Self::Muse | Self::Pi | Self::Antigravity => TRUST_LAUNCHES,
+            Self::Codex | Self::Muse | Self::Pi | Self::Antigravity | Self::Grok => TRUST_LAUNCHES,
         }
     }
 
@@ -278,6 +290,9 @@ impl TrustAgent {
             TrustAgent::Antigravity => {
                 "Farhelm passes Antigravity a per-launch --settings option. Its saved configuration stays as it is."
             }
+            TrustAgent::Grok => {
+                "Farhelm passes Grok its --trust option at launch. Grok then trusts the folder, or the whole git repository it belongs to, and remembers that choice. Farhelm doesn't edit Grok's list of trusted folders itself."
+            }
         }
     }
 
@@ -295,7 +310,8 @@ impl TrustAgent {
     }
 
     /// A trust choice can have effects even when Farhelm makes no persistent edit. Codex can save trust
-    /// itself and Antigravity's launch option replaces its saved list for that session.
+    /// itself, Antigravity's launch option replaces its saved list for that session, and Grok saves every folder
+    /// it is told to trust, so turning the switch off doesn't take back what earlier sessions trusted (R-NGR7Y).
     fn caveat(self) -> Option<&'static str> {
         match self {
             TrustAgent::Antigravity => Some(
@@ -307,19 +323,28 @@ impl TrustAgent {
             TrustAgent::Claude => Some(
                 "Claude (Farhelm) can't ask about folder trust, so it requires this switch on every start, even for folders Claude already trusts. That includes Restart, Replace, and sessions an agent asks to start. An agent whose requests are approved automatically can choose any folder without asking you. Claude (Farhelm) runs only on local and SSH hosts, outside sandboxes and containers. Farhelm leaves Claude's settings file alone for these sessions. Project hooks, commands, and servers may run without asking.",
             ),
+            TrustAgent::Grok => Some(
+                "Once trusted this way, a folder or git repository stays trusted in Grok after the session ends and \
+                 when you run Grok outside Farhelm, even if you turn this switch off later. To remove trust, run \
+                 /hooks-untrust in Grok.",
+            ),
             TrustAgent::Muse | TrustAgent::Pi => None,
         }
     }
 
     /// Whether the block carries the caution box under its help: only Claude's, whose trust is an edit of Claude's own
-    /// settings file, with the risks that brings (R-RBSN0: "The caution explains ..."). The others pass a per-launch
-    /// answer (a command-line option or a temporary profile) and state the risks under the switch.
+    /// settings file, with the risks that brings (R-RBSN0: "The caution explains ..."). The others pass an
+    /// answer with the launch (a command-line option or a temporary profile) and state the risks under the switch.
+    /// That includes Grok, which saves the answer itself: its caveat says so, and no file of Grok's is at risk from
+    /// an edit of ours.
     pub(super) fn has_caution(self) -> bool {
         match self {
             TrustAgent::Claude => true,
-            TrustAgent::Codex | TrustAgent::Muse | TrustAgent::Pi | TrustAgent::Antigravity => {
-                false
-            }
+            TrustAgent::Codex
+            | TrustAgent::Muse
+            | TrustAgent::Pi
+            | TrustAgent::Antigravity
+            | TrustAgent::Grok => false,
         }
     }
 
@@ -331,6 +356,7 @@ impl TrustAgent {
             TrustAgent::Codex => Some(Choice::ShowCodexTrustHint),
             TrustAgent::Muse => Some(Choice::ShowMuseTrustHint),
             TrustAgent::Antigravity => Some(Choice::ShowAntigravityTrustHint),
+            TrustAgent::Grok => Some(Choice::ShowGrokTrustHint),
             TrustAgent::Pi => None,
         }
     }
@@ -340,7 +366,7 @@ impl TrustAgent {
     /// Claude's reader supplies its own flag. The band points at a setting that applies only to structured Claude
     /// launches, including launches into new managed checkouts.
     ///
-    /// Codex, Muse and Antigravity share the neutral question flag. The structured launch names the setting they use.
+    /// Codex, Muse, Antigravity and Grok share the neutral question flag. The structured launch names the setting they use.
     /// Pi's project approval has no recognized question.
     pub(crate) fn asking(info: &SessionInfo) -> Option<TrustAgent> {
         let agent = info
@@ -355,7 +381,7 @@ impl TrustAgent {
         }
         let agent = agent?;
         match agent {
-            Self::Codex | Self::Muse | Self::Antigravity => Some(agent),
+            Self::Codex | Self::Muse | Self::Antigravity | Self::Grok => Some(agent),
             // Claude uses its own flag above. Pi offers a switch without a hint.
             Self::Claude | Self::Pi => None,
         }
@@ -401,6 +427,15 @@ impl TrustAgent {
                 settings: "Settings",
                 settings_help: "Open Settings at the Antigravity workspace trust switch",
                 dismiss_help: "Hide this Antigravity note in all sessions. You can turn it back on in Settings.",
+            }),
+            TrustAgent::Grok => Some(BandWords {
+                lead: "Grok asks whether to trust this folder. ",
+                rest: "Farhelm can pass Grok's --trust option at launch. It's off by default because that trusts the \
+                       repository's hooks, settings, and commands, and Grok keeps trusting the folder (or its whole \
+                       git repository) outside Farhelm too.",
+                settings: "Settings",
+                settings_help: "Open Settings at the Grok Build 2.x folder-trust switch",
+                dismiss_help: "Hide this Grok note in all sessions. You can turn it back on in Settings.",
             }),
             TrustAgent::Pi => None,
         }

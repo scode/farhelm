@@ -1390,7 +1390,8 @@ pub(super) fn settings_antigravity_setup(state: &SceneState, window: &mut Window
     );
 }
 
-/// Grok's page shows which files the all-hosts switch lets Farhelm write and how to undo those writes.
+/// Grok's page opens on its trust switch, which warns that Grok keeps trusting a folder outside Farhelm. The hook
+/// setup follows, and its removal help starts below the fold.
 pub(super) fn settings_grok_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     settings_scene(
         state,

@@ -128,9 +128,10 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-FHFW5: Replace creates a new session (new id, fresh conversation) with the same host, directory and title, then
   deletes the source, including its temporary prompt attachments (R-A24HN).
 - R-QK6P5: Plain Replace copies the stored launch exactly, except that an agent's Replace recomputes workspace trust
-  (R-ZTZX0). For a new launch see R-NSDWM. On a YOLO question, "Replace as guarded instead" recompiles it; a command
-  launch reruns its saved start command. If launch records disagree, show the host refusal, withhold the YOLO question
-  and prevent a retry from an open question.
+  (R-ZTZX0). There a Grok launch with a saved Custom `--cwd` is refused if it would grant trust (R-QTED7). For a new
+  launch see R-NSDWM. On a YOLO question, "Replace as guarded instead" recompiles it; a command launch reruns its saved
+  start command. If launch records disagree, show the host refusal, withhold the YOLO question and prevent a retry from
+  an open question.
 - R-P1BHA: Replace from the row menu asks for inline confirmation without opening the launcher.
 - R-5ET5A: Replace creates before it deletes, so a failed create leaves the source untouched. If the following removal
   fails, the reply (for the app past the reply deadline, the notice in the notices bell) says that the new session

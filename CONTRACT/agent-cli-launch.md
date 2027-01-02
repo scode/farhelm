@@ -447,7 +447,8 @@ When the agent describes a launch, an omitted permission is the new agent's defa
 session's in either direction, and an omitted wrapper prefix is dropped. `--title` isn't a launch flag. A first message
 that the copied launch can't take is refused before the card (R-83CE3, R-26DT9). A request to copy a session whose
 stored launch can't be reused (from before launch kinds, Cursor or old Grok) is refused before any card, pointing at the
-launch flags; a retired containerized session is refused either way. A copied wrapper prefix counts as the agent's own
+launch flags; a retired containerized session is refused either way. So is a copied Grok Build launch with `--cwd` in
+its saved Custom flags if the copy would grant trust (R-QTED7). A copied wrapper prefix counts as the agent's own
 (R-H87KX). A folder that no longer resolves to the old session's recorded directory is refused before the card
 (R-FEC0R). A session with no recorded directory uses what its folder resolves to now.
 

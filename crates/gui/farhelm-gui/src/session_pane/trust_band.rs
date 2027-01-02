@@ -1,8 +1,6 @@
-//! The trust hint band above the agent terminal offers Settings while a recognized workspace-trust question is
-//! visible. Claude, Codex, Muse and Antigravity show it in any directory on hosts where trust follows Settings.
+//! This band displays the trust hint for the current terminal (R-45MFK, R-AB9VF, R-HBHEW).
 //!
-//! R-45MFK ("While Claude's trust question is visible") and R-AB9VF (Codex, Muse and Antigravity show the same
-//! nonmodal discovery hint). Ported from the old app's `ClaudeTrustBand` (`claude_trust.rs`) and
+//! Ported from the old app's `ClaudeTrustBand` (`claude_trust.rs`) and
 //! `AgentTrustBand` (`workspace_trust.rs`) at reference commit `24bc0580`, with their words, buttons, hover help and
 //! failure line, and their shared look from `.claude-trust-band` in `app.css`. The orchestrator assigned the band to the
 //! session view on 2026-11-14, and decided on 2026-11-16 that Codex's and Muse's are built as this one. Here's the TLDR
@@ -10,8 +8,8 @@
 //!
 //! - **When it shows** ([`Facts::shows`]): the open session's agent terminal shows the question, trust is known off,
 //!   the hint has not been dismissed, and × has not hidden this occurrence.
-//! - **Which agent asks** ([`TrustAgent::asking`]): Claude by its own flag, Codex, Muse and Antigravity by the harness-neutral flag
-//!   and the session's structured launch. The band shows one agent's note at a time and takes its read, its Settings
+//! - **Which agent asks** ([`TrustAgent::asking`]): Claude by its own flag, Codex, Muse, Antigravity and Grok by the
+//!   harness-neutral flag and the session's structured launch. The band shows one agent's note at a time and takes its read, its Settings
 //!   entry point, its dismissal and its words ([`TrustAgent::band_words`]) from that agent; it never branches on the
 //!   agent itself.
 //! - **What it reads, and when.** The question and the dismissal are pushed and read while drawing. The agent's trust

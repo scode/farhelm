@@ -120,6 +120,7 @@ pub(crate) async fn put_preferences(
         || patch.muse_trust_hint_dismissed.is_some()
         || patch.pi_trust_hint_dismissed.is_some()
         || patch.antigravity_trust_hint_dismissed.is_some()
+        || patch.grok_trust_hint_dismissed.is_some()
         || patch.grok_hook_hint_dismissed.is_some()
         || patch.antigravity_hook_hint_dismissed.is_some();
     let tunnel_consent_changed = patch.tunnel_consent.is_some();
@@ -1555,6 +1556,7 @@ mod tests {
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,
                 antigravity_trust_hint_dismissed: None,
+                grok_trust_hint_dismissed: None,
                 grok_hook_hint_dismissed: None,
                 antigravity_hook_hint_dismissed: None,
                 tunnel_consent: None,
@@ -1695,6 +1697,7 @@ mod tests {
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,
                 antigravity_trust_hint_dismissed: None,
+                grok_trust_hint_dismissed: None,
                 grok_hook_hint_dismissed: None,
                 antigravity_hook_hint_dismissed: None,
                 tunnel_consent: None,

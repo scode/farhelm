@@ -222,10 +222,11 @@ then checks for `UserPromptSubmit` followed by `Stop` and a resumable capture of
 
 The `workspace_trust` category launches each agent that offers a trust choice in a fresh directory with that choice and
 never answers a trust question: a trusted launch has to reach the composer on its own. Codex's trusted launch runs in a
-new git project inside that directory. Codex and Pi also get an explicit untrusted launch in a second directory. The
-case then checks the effect where the agent shows it: the per-session profile Codex's process names carries the trust
-for that directory, Pi loads a project extension only when trusted, and Farhelm records the trust in Claude's
-configuration, which the case reads from a private copy (see below).
+new git project inside that directory. Codex and Pi also get an explicit untrusted launch in a second directory, and
+Grok Build one with trust off, where it has to ask. The case then checks the effect where the agent shows it: the
+per-session profile Codex's process names carries the trust for that directory, Pi loads a project extension only when
+trusted, Grok records the folder in its own trust file, and Farhelm records the trust in Claude's configuration. Grok's
+and Claude's files are read from a private copy (see below).
 
 The `instructions_delivery` category asks an agent in two fresh sessions which command its startup context gives for
 `$farhelm`. The enabled run must name the command, and the disabled run must answer that it received no command. Both
@@ -379,10 +380,10 @@ prompt reaches a working Claude.** Until that entry is settled, a drift run trea
 file it again in "Immediate". Any other failure in this category still gets triaged as usual, and so does a change in
 how Claude's busy check fails.
 
-An agent may save a trust choice for the temporary directory. To keep the installed version under test, the cases
-disable automatic updates with an environment variable for Claude, Grok Build and Muse and a temporary configuration
-overlay for OMP. Grok's cases also turn off its sidebar through `GROK_CONFIG`. Grok opens the sidebar on terminals 140
-columns or wider, where it takes up the start of each line that the reply checks read.
+An agent other than Grok may save a trust choice for the temporary directory. To keep the installed version under test,
+the cases disable automatic updates with an environment variable for Claude, Grok Build and Muse and a temporary
+configuration overlay for OMP. Grok's cases also turn off its sidebar through `GROK_CONFIG`. Grok opens the sidebar on
+terminals 140 columns or wider, where it takes up the start of each line that the reply checks read.
 
 ## Upgrading the agents first
 

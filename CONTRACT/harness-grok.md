@@ -1,6 +1,6 @@
 +++
 kind = "harness"
-scope = "Grok Build 2.x and old Grok sessions: launch choices and permissions, opt-in hooks, backend ownership, report attribution and pinning, UUID selection, conversation records and Restart"
+scope = "Grok Build 2.x and old Grok sessions: launch choices and permissions, trust switch, opt-in hooks, backend ownership, report attribution and pinning, UUID selection, conversation records and Restart"
 +++
 
 # Grok
@@ -40,6 +40,8 @@ Antigravity) is in the agent-integration part; the cross-harness Restart promise
   Resume requires a verified capture and passes only its UUID as one literal selector value.
 - R-R817Q: Grok Build 2.x reads Waiting from recognized trust questions, approvals, questions and plan approvals, with
   or without hooks. Unfamiliar screens and old Grok use generic activity status.
+- R-NGR7Y: A trust switch passes `--trust`. With it, or with the user's own `--trust` or `--trust-folder` in Custom
+  flags, Grok keeps trusting the folder or its git repository (detail).
 
 **Hook files**
 
@@ -188,6 +190,54 @@ test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_cards_above
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_work_is_read_from_the_title_or_the_rows_above_the_composer,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_unrecognized_screens_keep_generic_history,
 test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in
+
+### R-NGR7Y: Grok's trust switch
+
+The switch is off by default and follows the same destination policy as the other agents' (R-3WWNF, R-WCNA4, R-DAWVX),
+under **Agents → Grok Build 2.x**. With trust off Farhelm passes nothing and Grok asks as usual. The flag sits with the
+other options, before the resume selector and `{farhelm_args}`. Command launches get none.
+
+A `--trust` of the user's own in Custom permission flags stays, and Farhelm still adds its own: the flag can only turn
+trust on and Grok accepts it twice. Alone it lasts just as long, so the approval card and the folder pin treat it as
+trust (R-HMFAM, R-FEC0R), also under its other name, `--trust-folder`.
+
+Grok trusts the folder in its own `--cwd` when it has one, not the folder it starts in. So Custom permission flags can't
+hold `--cwd` (R-QTED7). A session saved with it keeps it on Restart, and a `--trust` beside it then trusts that folder.
+An approval card for such a Restart says so (R-HMFAM).
+
+Given `--trust`, Grok saves the folder as trusted in its own trust file (trusted_folders.toml in Grok's home), or the
+whole git repository when the folder is in one (R-AHMF8). So the choice outlives the session and holds outside Farhelm,
+and the switch's help, the hint and the approval cards say so. Farhelm never writes that file. Turning the switch off
+later doesn't take that back; only Grok's own `/hooks-untrust` does. The help and the cards also say, as for the other
+agents, that the repository's hooks, settings and commands can run without asking (R-ZASES, R-HMFAM).
+
+Unlike Claude's edit (R-40REP), this doesn't skip the home folder and its parents, because Grok's trust of a plain
+folder doesn't reach the folders below. Grok Build 2.0.31 still asked in a trusted folder's subfolder and in a
+repository inside a trusted one, but not in that repository's own subfolders. In a home folder that is itself a git
+repository, it trusted only the subfolder it was started in and still asked in the next one. Its documentation agrees,
+and counts the home folder and the filesystem root as trusted. Not tried: a home folder inside a larger git repository,
+where trust given beside the home folder might cover it.
+
+Open limit, not decided: Grok keeps trusting a managed checkout after the session is archived. Farhelm can reuse the
+freed path for another repository, and Grok then trusts that one without asking, even with the switch off by then.
+Farhelm takes back the trust it gave Claude (R-TG45F) but not Grok's.
+
+With trust off, Grok asks only where trusting the folder would let something run, which includes any hook file in Grok's
+home, Farhelm's among them.
+
+A helm from before the switch would repeat a saved `--trust` when it clones a session into another folder, because it
+doesn't know the flag is a trust choice. The protocol version excludes such a helm (R-BHMV9).
+
+Why: the maintainer wanted the same choice as for Claude, whose trust also outlives the session, because either way the
+user's own agent configuration changes.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::workspace_trust_compiles_only_for_supported_harnesses,
+test:crates/farhelm-helm/src/launches.rs::custom_delimiter_keeps_every_farhelm_argument_in_options,
+test:crates/farhelm-helm/src/workspace_trust.rs::grok_trust_sits_beside_the_users_own_trust_flag,
+test:crates/farhelm-proto/src/io.rs::handshake_refuses_protocol_mismatch,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::every_trust_switch_says_which_launches_it_covers,
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::groks_band_says_grok_remembers_the_answer,
+test:crates/farhelm/tests/e2e/real_agent_capture/drift/workspace_trust.rs::drift_grok, review
 
 ### R-HR0F4: Hook files Farhelm owns
 

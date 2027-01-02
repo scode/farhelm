@@ -226,6 +226,8 @@ pub(super) enum Choice {
     ShowMuseTrustHint,
     /// Antigravity's hint covers ordinary directories and managed checkouts.
     ShowAntigravityTrustHint,
+    /// Grok's page uses its own shared hint dismissal, separate from the one for its hook offers.
+    ShowGrokTrustHint,
     /// Restore both hook setup offers for this agent through one shared preference.
     ShowHookSetupHint(HookAgent),
     /// Notifications, Sounds: Session waiting, on by default (the status sounds' switches read unset through
@@ -257,6 +259,7 @@ impl Choice {
         Choice::ShowCodexTrustHint,
         Choice::ShowMuseTrustHint,
         Choice::ShowAntigravityTrustHint,
+        Choice::ShowGrokTrustHint,
         Choice::ShowHookSetupHint(HookAgent::Grok),
         Choice::ShowHookSetupHint(HookAgent::Antigravity),
         Choice::SoundWaiting,
@@ -287,6 +290,7 @@ impl Choice {
             Self::ShowAntigravityTrustHint => {
                 Section::Agent(super::TrustAgent::Antigravity.harness())
             }
+            Self::ShowGrokTrustHint => Section::Agent(super::TrustAgent::Grok.harness()),
             Self::SoundWaiting
             | Self::SoundApproval
             | Self::SoundTurnFinished
@@ -312,6 +316,7 @@ impl Choice {
             Choice::ShowCodexTrustHint => "codex_trust_hint_dismissed",
             Choice::ShowMuseTrustHint => "muse_trust_hint_dismissed",
             Choice::ShowAntigravityTrustHint => "antigravity_trust_hint_dismissed",
+            Choice::ShowGrokTrustHint => "grok_trust_hint_dismissed",
             Choice::SoundWaiting => "sound_waiting",
             Choice::SoundApproval => "sound_approval",
             Choice::SoundTurnFinished => "sound_turn_finished",
@@ -341,6 +346,7 @@ impl Choice {
             Choice::ShowCodexTrustHint => preferences.codex_trust_hint_dismissed,
             Choice::ShowMuseTrustHint => preferences.muse_trust_hint_dismissed,
             Choice::ShowAntigravityTrustHint => preferences.antigravity_trust_hint_dismissed,
+            Choice::ShowGrokTrustHint => preferences.grok_trust_hint_dismissed,
             Choice::SoundWaiting
             | Choice::SoundApproval
             | Choice::SoundTurnFinished
@@ -359,6 +365,7 @@ impl Choice {
             | Choice::ShowCodexTrustHint
             | Choice::ShowMuseTrustHint
             | Choice::ShowAntigravityTrustHint
+            | Choice::ShowGrokTrustHint
             | Choice::ShowHookSetupHint(_) => field != Some(true),
             Choice::SkipSessionConfirmations
             | Choice::AllowClaudeDirect
@@ -376,6 +383,7 @@ impl Choice {
             | Choice::ShowCodexTrustHint
             | Choice::ShowMuseTrustHint
             | Choice::ShowAntigravityTrustHint
+            | Choice::ShowGrokTrustHint
             | Choice::ShowHookSetupHint(_) => !on,
             Choice::SkipSessionConfirmations
             | Choice::AllowClaudeDirect
@@ -411,6 +419,7 @@ impl Choice {
             Choice::ShowCodexTrustHint => "settings-codex-trust-hint",
             Choice::ShowMuseTrustHint => "settings-muse-trust-hint",
             Choice::ShowAntigravityTrustHint => "settings-antigravity-trust-hint",
+            Choice::ShowGrokTrustHint => "settings-grok-trust-hint",
             Choice::SoundWaiting => "settings-sound-waiting",
             Choice::SoundApproval => "settings-sound-approval",
             Choice::SoundTurnFinished => "settings-sound-turn-finished",
@@ -441,6 +450,7 @@ impl Choice {
             Choice::ShowAntigravityTrustHint => {
                 "Show the hint when Antigravity asks about folder trust"
             }
+            Choice::ShowGrokTrustHint => "Show the hint when Grok asks about folder trust",
             Choice::SoundWaiting => "Session waiting",
             Choice::SoundApproval => "Approval request",
             Choice::SoundTurnFinished => "Turn finished",
@@ -487,6 +497,9 @@ impl Choice {
             }
             Choice::ShowAntigravityTrustHint => {
                 "Show a note above the terminal when Antigravity asks whether to trust the folder"
+            }
+            Choice::ShowGrokTrustHint => {
+                "Show a note above the terminal when Grok asks whether to trust the folder"
             }
             Choice::SoundWaiting => "Play a bell when a session starts waiting for your answer",
             Choice::SoundApproval => {
@@ -547,7 +560,8 @@ impl Choice {
             Choice::ShowClaudeTrustHint
             | Choice::ShowCodexTrustHint
             | Choice::ShowMuseTrustHint
-            | Choice::ShowAntigravityTrustHint => "",
+            | Choice::ShowAntigravityTrustHint
+            | Choice::ShowGrokTrustHint => "",
             Choice::SoundWaiting
             | Choice::SoundApproval
             | Choice::SoundTurnFinished
@@ -599,6 +613,7 @@ impl Choice {
             Choice::ShowAntigravityTrustHint => {
                 "Could not save whether to show the Antigravity trust hint: "
             }
+            Choice::ShowGrokTrustHint => "Could not save whether to show the Grok trust hint: ",
             Choice::SoundWaiting => "Could not save whether to play the waiting sound: ",
             Choice::SoundApproval => "Could not save whether to play the approval sound: ",
             Choice::SoundTurnFinished => "Could not save whether to play the turn finished sound: ",

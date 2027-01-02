@@ -381,7 +381,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 121;
+pub(crate) const SCHEMA_VERSION: i64 = 122;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -521,6 +521,38 @@ fn add_claude_consent(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
         tx.execute_batch("UPDATE preferences SET allow_claude_direct = NULL;")?;
     } else {
         tx.execute_batch("ALTER TABLE preferences ADD COLUMN allow_claude_direct INTEGER CHECK (allow_claude_direct IN (0, 1));")?;
+    }
+    Ok(())
+}
+
+/// Grok's folder-trust switch and its hint dismissal. Both schema paths append
+/// the preference after Claude consent, so a fresh database and an upgraded one
+/// order the columns alike, which bundle import checks. An earlier migration
+/// may already have built `checkout_config` from today's declaration, so each
+/// column is added only where it is missing.
+fn add_grok_trust(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
+    for (table, column, declaration) in [
+        (
+            "checkout_config",
+            "grok_trust",
+            "INTEGER NOT NULL DEFAULT 0 CHECK (grok_trust IN (0, 1))",
+        ),
+        (
+            "preferences",
+            "grok_trust_hint_dismissed",
+            "INTEGER CHECK (grok_trust_hint_dismissed IN (0, 1))",
+        ),
+    ] {
+        let present: bool = tx.query_row(
+            "SELECT count(*) != 0 FROM pragma_table_info(?1) WHERE name = ?2",
+            rusqlite::params![table, column],
+            |row| row.get(0),
+        )?;
+        if !present {
+            tx.execute_batch(&format!(
+                "ALTER TABLE {table} ADD COLUMN {column} {declaration};"
+            ))?;
+        }
     }
     Ok(())
 }
@@ -942,7 +974,8 @@ const CHECKOUT_CONFIG_SCHEMA: &str = "\
                  keep_spare INTEGER NOT NULL DEFAULT 1 CHECK (keep_spare IN (0, 1)),
                  antigravity_trust INTEGER NOT NULL DEFAULT 0 CHECK (antigravity_trust IN (0, 1)),
                  grok_hook_setup INTEGER NOT NULL DEFAULT 0 CHECK (grok_hook_setup IN (0, 1)),
-                 antigravity_hook_setup INTEGER NOT NULL DEFAULT 0 CHECK (antigravity_hook_setup IN (0, 1))
+                 antigravity_hook_setup INTEGER NOT NULL DEFAULT 0 CHECK (antigravity_hook_setup IN (0, 1)),
+                 grok_trust INTEGER NOT NULL DEFAULT 0 CHECK (grok_trust IN (0, 1))
              ) STRICT;
              INSERT INTO checkout_config (singleton, root, post_clone, revision)
                  VALUES (1, NULL, NULL, 0);
@@ -2337,6 +2370,13 @@ pub struct PreferencePatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub antigravity_trust_hint_dismissed: Option<Option<bool>>,
+    /// Null restores the Grok trust hint. An omitted field keeps its dismissal.
+    #[serde(
+        default,
+        deserialize_with = "double_option_bool",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub grok_trust_hint_dismissed: Option<Option<bool>>,
     /// Null restores an agent's hook prompt and session hint. An omitted field keeps its dismissal.
     #[serde(
         default,
@@ -3934,6 +3974,7 @@ pub struct HelmStore {
 /// - 119: schedule the same one-time check as 115 for ordinary SSH hosts (R-FZTH7).
 /// - 120: admit app-wide notices for failed agent environment launches.
 /// - 121: keep Claude (Farhelm) consent local to this helm.
+/// - 122: Grok's folder-trust switch and its hint dismissal, both unset on upgrade.
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -4290,7 +4331,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 121;",
+              PRAGMA user_version = 122;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -4319,6 +4360,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         // After the idle timeout, matching schema 114's migration order.
         add_voice_columns(&tx)?;
         add_claude_consent(&tx)?;
+        add_grok_trust(&tx).context("adding the Grok trust hint dismissal")?;
         // After the suspend cause, matching schema 116's migration order.
         add_missing_host_columns(&tx, &[MANAGED_BY_COLUMN])
             .context("adding who manages each host")?;
@@ -6575,6 +6617,12 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         tx.execute_batch("PRAGMA user_version = 121;")?;
         version = 121;
     }
+    if version == 121 {
+        add_grok_trust(&tx).context("adding the Grok trust setting")?;
+        tx.execute_batch("PRAGMA user_version = 122;")
+            .context("migrating helm.db to schema version 122")?;
+        version = 122;
+    }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
         // release the write lock cleanly rather than leaving it to an
@@ -7730,7 +7778,7 @@ fn read_preferences(conn: &Connection) -> anyhow::Result<Preferences> {
     conn
                 .query_row(
                     "SELECT list_sort, last_selected, compact, remembered_permissions, codex_trust_hint_dismissed, skip_host_remove_confirmation, skip_host_setup_confirmation, feedback_contact, terminal_link_click, skip_session_confirmations, quick_launch_template, template_shortcuts, welcome_seen, claude_trust_hint_dismissed, tunnel_consent, name_session_on_quick_launch, muse_trust_hint_dismissed, pi_trust_hint_dismissed, color_terminal_frames, remembered_wrapper_prefixes, open_extensions, visit_history, auto_update_remote_hosts, last_container_host, \
-                            appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements, idle_auto_suspend_minutes, voice_shortcut, voice_preamble, voice_input_device_uid, allow_claude_direct \
+                            appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements, idle_auto_suspend_minutes, voice_shortcut, voice_preamble, voice_input_device_uid, allow_claude_direct, grok_trust_hint_dismissed \
                      FROM preferences WHERE singleton = 1",
                     [],
                     |row| {
@@ -7771,6 +7819,7 @@ fn read_preferences(conn: &Connection) -> anyhow::Result<Preferences> {
                             muse_trust_hint_dismissed: row.get(16)?,
                             pi_trust_hint_dismissed: row.get(17)?,
                             antigravity_trust_hint_dismissed: row.get(32)?,
+                            grok_trust_hint_dismissed: row.get(43)?,
                             name_session_on_quick_launch: row.get(15)?,
                             color_terminal_frames: row.get(18)?,
                             open_extensions: row.get(20)?,
@@ -7968,8 +8017,8 @@ impl HelmStore {
                 .execute(
                     "INSERT INTO preferences \
                          (singleton, list_sort, last_selected, compact, remembered_permissions, codex_trust_hint_dismissed, skip_host_remove_confirmation, skip_host_setup_confirmation, feedback_contact, terminal_link_click, skip_session_confirmations, quick_launch_template, template_shortcuts, welcome_seen, claude_trust_hint_dismissed, tunnel_consent, name_session_on_quick_launch, muse_trust_hint_dismissed, pi_trust_hint_dismissed, color_terminal_frames, open_extensions, visit_history, auto_update_remote_hosts, \
-                          appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements, idle_auto_suspend_minutes, voice_shortcut, voice_preamble, voice_input_device_uid, allow_claude_direct) \
-                     VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?19, ?21, ?23, ?25, ?27, ?29, ?31, ?33, ?35, ?37, ?39, ?41, ?42, ?44, ?46, ?48, ?50, ?52, ?54, ?56, ?58, ?60, ?62, ?64, ?66, ?68, ?70, ?72, ?74, ?76, ?78, ?80) \
+                          appearance, sidebar_width, host_rail_open, sound_waiting, sound_approval, sound_turn_finished, terminal_text_size, sound_ssh_sign_in, antigravity_trust_hint_dismissed, last_whats_new_release, show_whats_new, grok_hook_hint_dismissed, antigravity_hook_hint_dismissed, check_announcements, idle_auto_suspend_minutes, voice_shortcut, voice_preamble, voice_input_device_uid, allow_claude_direct, grok_trust_hint_dismissed) \
+                     VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?19, ?21, ?23, ?25, ?27, ?29, ?31, ?33, ?35, ?37, ?39, ?41, ?42, ?44, ?46, ?48, ?50, ?52, ?54, ?56, ?58, ?60, ?62, ?64, ?66, ?68, ?70, ?72, ?74, ?76, ?78, ?80, ?82) \
                      ON CONFLICT (singleton) DO UPDATE SET \
                          list_sort = CASE WHEN ?10 THEN excluded.list_sort ELSE list_sort END, \
                          last_selected = CASE WHEN ?11 THEN excluded.last_selected \
@@ -8016,7 +8065,8 @@ impl HelmStore {
                          voice_shortcut = CASE WHEN ?75 THEN excluded.voice_shortcut ELSE voice_shortcut END, \
                          voice_preamble = CASE WHEN ?77 THEN excluded.voice_preamble ELSE voice_preamble END, \
                          voice_input_device_uid = CASE WHEN ?79 THEN excluded.voice_input_device_uid ELSE voice_input_device_uid END, \
-                         allow_claude_direct = CASE WHEN ?81 THEN excluded.allow_claude_direct ELSE allow_claude_direct END",
+                         allow_claude_direct = CASE WHEN ?81 THEN excluded.allow_claude_direct ELSE allow_claude_direct END, \
+                         grok_trust_hint_dismissed = CASE WHEN ?83 THEN excluded.grok_trust_hint_dismissed ELSE grok_trust_hint_dismissed END",
                     rusqlite::params![
                         sort,
                         selected,
@@ -8099,6 +8149,8 @@ impl HelmStore {
                         patch.voice_input_device_uid.is_some(),
                         patch.allow_claude_direct.flatten(),
                         patch.allow_claude_direct.is_some(),
+                        patch.grok_trust_hint_dismissed.flatten(),
+                        patch.grok_trust_hint_dismissed.is_some(),
                     ],
                 )
                 .context("writing the client preference")?;
@@ -18631,6 +18683,7 @@ mod tests {
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,
                 antigravity_trust_hint_dismissed: None,
+                grok_trust_hint_dismissed: None,
                 grok_hook_hint_dismissed: None,
                 antigravity_hook_hint_dismissed: None,
                 tunnel_consent: None,
@@ -18689,6 +18742,7 @@ mod tests {
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,
                 antigravity_trust_hint_dismissed: None,
+                grok_trust_hint_dismissed: None,
                 grok_hook_hint_dismissed: None,
                 antigravity_hook_hint_dismissed: None,
                 tunnel_consent: None,
@@ -18746,6 +18800,7 @@ mod tests {
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,
                 antigravity_trust_hint_dismissed: None,
+                grok_trust_hint_dismissed: None,
                 grok_hook_hint_dismissed: None,
                 antigravity_hook_hint_dismissed: None,
                 tunnel_consent: None,
@@ -18852,6 +18907,7 @@ mod tests {
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,
                 antigravity_trust_hint_dismissed: None,
+                grok_trust_hint_dismissed: None,
                 grok_hook_hint_dismissed: None,
                 antigravity_hook_hint_dismissed: None,
                 tunnel_consent: None,
@@ -22421,6 +22477,7 @@ mod tests {
                  ALTER TABLE preferences DROP COLUMN voice_preamble;
                  ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
                  ALTER TABLE preferences DROP COLUMN allow_claude_direct;
+                 ALTER TABLE preferences DROP COLUMN grok_trust_hint_dismissed;
                  ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
                  ALTER TABLE hosts DROP COLUMN provisioning_warning_json;
                  ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
@@ -22548,6 +22605,7 @@ mod tests {
                  ALTER TABLE preferences DROP COLUMN voice_preamble;
                  ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
                  ALTER TABLE preferences DROP COLUMN allow_claude_direct;
+                 ALTER TABLE preferences DROP COLUMN grok_trust_hint_dismissed;
                  PRAGMA user_version = 113;",
             )
             .unwrap();
@@ -23314,6 +23372,7 @@ mod tests {
         const TO_107: &str = "
             ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
                  ALTER TABLE preferences DROP COLUMN allow_claude_direct;
+                 ALTER TABLE preferences DROP COLUMN grok_trust_hint_dismissed;
             ALTER TABLE preferences DROP COLUMN voice_preamble;
             ALTER TABLE preferences DROP COLUMN voice_shortcut;
             ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
@@ -23460,8 +23519,10 @@ mod tests {
              ALTER TABLE preferences DROP COLUMN voice_preamble;
              ALTER TABLE preferences DROP COLUMN voice_input_device_uid;
                  ALTER TABLE preferences DROP COLUMN allow_claude_direct;
+                 ALTER TABLE preferences DROP COLUMN grok_trust_hint_dismissed;
              ALTER TABLE checkout_config DROP COLUMN grok_hook_setup;
-             ALTER TABLE checkout_config DROP COLUMN antigravity_hook_setup;",
+             ALTER TABLE checkout_config DROP COLUMN antigravity_hook_setup;
+             ALTER TABLE checkout_config DROP COLUMN grok_trust;",
         )
         .expect("a fresh schema declares the later preference and hook setup columns");
     }
@@ -25095,6 +25156,7 @@ mod tests {
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,
                 antigravity_trust_hint_dismissed: None,
+                grok_trust_hint_dismissed: None,
                 grok_hook_hint_dismissed: None,
                 antigravity_hook_hint_dismissed: None,
                 tunnel_consent: None,
@@ -25203,6 +25265,7 @@ mod tests {
                 muse_trust_hint_dismissed: None,
                 pi_trust_hint_dismissed: None,
                 antigravity_trust_hint_dismissed: None,
+                grok_trust_hint_dismissed: None,
                 grok_hook_hint_dismissed: None,
                 antigravity_hook_hint_dismissed: None,
                 tunnel_consent: None,
@@ -25811,9 +25874,17 @@ mod tests {
             .await
             .unwrap();
         let schema = schema_objects(&store.conn.lock());
-        store.conn.lock().execute_batch(
-            "ALTER TABLE preferences DROP COLUMN allow_claude_direct; PRAGMA user_version = 120;"
-        ).unwrap();
+        store
+            .conn
+            .lock()
+            .execute_batch(
+                "ALTER TABLE preferences DROP COLUMN allow_claude_direct;
+             -- Schema 122's columns, so the migrations add all of them in order.
+             ALTER TABLE preferences DROP COLUMN grok_trust_hint_dismissed;
+             ALTER TABLE checkout_config DROP COLUMN grok_trust;
+             PRAGMA user_version = 120;",
+            )
+            .unwrap();
         drop(store);
         let path = dir.path().join("helm.db");
         let migrated = HelmStore::open(&path).await.unwrap();
@@ -25870,7 +25941,7 @@ mod tests {
                    CASE WHEN NEW.tunnel_consent IS OLD.tunnel_consent AND NEW.allow_claude_direct IS OLD.allow_claude_direct THEN 1 ELSE 2 END
                  BEGIN SELECT RAISE(ABORT, 'wrong preference consent sync'); END;
                  CREATE TEMP TRIGGER observe_agent_consent BEFORE UPDATE OF
-                   claude_trust, codex_trust, muse_trust, pi_trust, antigravity_trust,
+                   claude_trust, codex_trust, muse_trust, pi_trust, antigravity_trust, grok_trust,
                    grok_hook_setup, antigravity_hook_setup ON main.checkout_config
                  WHEN (SELECT synchronous FROM pragma_synchronous) != 2
                  BEGIN SELECT RAISE(ABORT, 'agent trust and hook-setup writes need FULL'); END;",
@@ -25882,6 +25953,7 @@ mod tests {
             farhelm_proto::LaunchHarness::Muse,
             farhelm_proto::LaunchHarness::Pi,
             farhelm_proto::LaunchHarness::Antigravity,
+            farhelm_proto::LaunchHarness::GrokBuild,
         ] {
             for trusted in [true, false] {
                 store.set_agent_trust(agent, trusted).await.unwrap();
@@ -25890,7 +25962,8 @@ mod tests {
                     || saved.codex_trust
                     || saved.muse_trust
                     || saved.pi_trust
-                    || saved.antigravity_trust;
+                    || saved.antigravity_trust
+                    || saved.grok_trust;
                 assert_eq!(any, trusted, "{agent:?} is the only agent that can be on");
             }
         }

@@ -2991,6 +2991,13 @@ fn each_switch_saves_its_own_preference_field_under_the_preferences_key(cx: &mut
             true,
         ),
         (
+            Section::Agent(TrustAgent::Grok.harness()),
+            Choice::ShowGrokTrustHint,
+            "grok_trust_hint_dismissed",
+            true,
+            true,
+        ),
+        (
             Section::Agent(TrustAgent::Antigravity.harness()),
             Choice::ShowHookSetupHint(HookAgent::Antigravity),
             "antigravity_hook_hint_dismissed",
@@ -3289,6 +3296,7 @@ fn name_sessions_on_quick_launch_reads_as_on_when_the_helm_stored_no_choice() {
         Choice::ShowCodexTrustHint,
         Choice::ShowMuseTrustHint,
         Choice::ShowAntigravityTrustHint,
+        Choice::ShowGrokTrustHint,
         Choice::ShowHookSetupHint(HookAgent::Grok),
         Choice::ShowHookSetupHint(HookAgent::Antigravity),
     ];
@@ -3324,6 +3332,7 @@ fn name_sessions_on_quick_launch_reads_as_on_when_the_helm_stored_no_choice() {
         "codex_trust_hint_dismissed",
         "muse_trust_hint_dismissed",
         "antigravity_trust_hint_dismissed",
+        "grok_trust_hint_dismissed",
         "grok_hook_hint_dismissed",
         "antigravity_hook_hint_dismissed",
     ];
@@ -4671,12 +4680,13 @@ pub(super) fn sent_reads(helm: &mut FakeHelm) -> Vec<(u64, String)> {
 }
 
 /// The independent trust routes, indexed by the agent's stable trust slot.
-const TRUST_PATHS: [&str; 5] = [
+const TRUST_PATHS: [&str; 6] = [
     "/api/checkout-claude-trust",
     "/api/checkout-agent-trust/codex",
     "/api/checkout-agent-trust/muse",
     "/api/checkout-agent-trust/pi",
     "/api/checkout-agent-trust/antigravity",
+    "/api/checkout-agent-trust/grok-build",
 ];
 
 /// A help paragraph has text that a platform adapter can read as a label.
@@ -4691,22 +4701,26 @@ fn accessible_help_contains(cx: &mut VisualTestContext, expected: &str) -> bool 
     })
 }
 
-/// Answer one trust read and, on Antigravity's page, the separate hook setup read. Neither changes the hint preference.
+/// Answer one trust read and, on Antigravity's and Grok's pages, the separate hook setup read. Neither changes the hint preference.
 fn answer_trust(
     helm: &mut FakeHelm,
     reads: &[(u64, String)],
     enabled: bool,
     cx: &mut VisualTestContext,
 ) {
-    let antigravity = reads[0].1 == TRUST_PATHS[4];
-    assert_eq!(reads.len(), if antigravity { 2 } else { 1 });
+    let hooks = match reads[0].1.as_str() {
+        "/api/checkout-agent-trust/antigravity" => Some("/api/agent-hook-setup/antigravity"),
+        "/api/checkout-agent-trust/grok-build" => Some("/api/agent-hook-setup/grok"),
+        _ => None,
+    };
+    assert_eq!(reads.len(), if hooks.is_some() { 2 } else { 1 });
     helm.reply(
         reads[0].0,
         200,
         Some(json!({ "enabled": enabled, "hint_dismissed": false })),
     );
-    if antigravity {
-        assert_eq!(reads[1].1, "/api/agent-hook-setup/antigravity");
+    if let Some(hooks) = hooks {
+        assert_eq!(reads[1].1, hooks);
         helm.reply(reads[1].0, 200, Some(json!({ "enabled": false })));
     }
     settle(cx);
@@ -4922,10 +4936,14 @@ fn grok_hook_setup_and_its_hint_are_independent_settings(cx: &mut TestAppContext
     assert_eq!(heading(cx).as_deref(), Some("Grok Build 2.x"));
     assert_switch_unavailable(cx, agent.id(), super::hook_settings::LABEL);
     let reads = sent_reads(&mut helm);
-    let [(read, path)] = reads.as_slice() else {
-        panic!("only the Grok setup read: {reads:?}")
+    let [(trust_read, trust_path), (read, path)] = reads.as_slice() else {
+        panic!("Grok's trust and hook setup reads: {reads:?}")
     };
+    assert_eq!(trust_path, TRUST_PATHS[TrustAgent::Grok.index()]);
     assert_eq!(path, "/api/agent-hook-setup/grok");
+    // Folder trust stays unread, so a hook save that depended on it would show up below.
+    helm.reply(*trust_read, 503, Some(json!("fixture trust read refused")));
+    settle(cx);
     click(cx, agent.id());
     assert!(sent(&mut helm).is_empty(), "unknown consent is unavailable");
     helm.reply(*read, 200, Some(json!({ "enabled": false })));
@@ -4958,6 +4976,7 @@ fn grok_hook_setup_and_its_hint_are_independent_settings(cx: &mut TestAppContext
     helm.reply(save, 204, None);
     settle(cx);
     assert_eq!(switch_on(cx, agent.id()), Some(true));
+    into_view(cx, agent.dismissal_id());
     click(cx, agent.dismissal_id());
     let (_, body) = one_save(&mut helm);
     assert_eq!(body, json!({ "grok_hook_hint_dismissed": false }));
@@ -5163,19 +5182,25 @@ fn selecting_hook_removal_help_does_not_install_hooks(cx: &mut TestAppContext) {
     open_settings(cx);
     click_section(cx, Section::Agent(HookAgent::Grok.harness()));
     let reads = sent_reads(&mut helm);
-    let [(read, route)] = reads.as_slice() else {
+    // The page reads folder trust first, and its block pushes the hook help below the fold.
+    let [_, (_, route)] = reads.as_slice() else {
         panic!("{reads:?}")
     };
-    helm.reply(*read, 200, Some(json!({ "enabled": false })));
+    for (read, _) in &reads {
+        helm.reply(*read, 200, Some(json!({ "enabled": false })));
+    }
     settle(cx);
+    into_view(cx, "settings-grok-hook-setup-consent");
     click(cx, "settings-grok-hook-setup-consent");
     assert!(sent(&mut helm).is_empty());
+    into_view(cx, "settings-grok-hook-setup-removal");
     copy_consent_help(
         &mut helm,
         cx,
         "settings-grok-hook-setup-removal",
         "~/.grok/hooks/farhelm.json",
     );
+    into_view(cx, HookAgent::Grok.id());
     click_consent_label(&mut helm, cx, HookAgent::Grok.id(), route);
 }
 
@@ -5215,6 +5240,7 @@ fn help_copied_under_a_question_still_counts(cx: &mut TestAppContext) {
         helm.reply(read, 200, Some(json!({ "enabled": false })));
     }
     settle(cx);
+    into_view(cx, "settings-grok-hook-setup-removal");
     select_help(cx, "settings-grok-hook-setup-removal");
     keys(cx, "escape");
     assert_eq!(
@@ -5347,6 +5373,13 @@ fn every_trust_switch_says_which_launches_it_covers(cx: &mut TestAppContext) {
                 "Claude (Farhelm) can't ask about folder trust, so it requires this switch on every start",
                 "That includes Restart, Replace, and sessions an agent asks to start. An agent whose requests are approved automatically can choose any folder without asking you.",
                 "Claude (Farhelm) runs only on local and SSH hosts, outside sandboxes and containers.",
+            ],
+            // The other flags answer one launch. Someone turning this on has to know Grok keeps the answer.
+            TrustAgent::Grok => &[
+                "Grok then trusts the folder, or the whole git repository it belongs to, and remembers that choice.",
+                "Once trusted this way, a folder or git repository stays trusted in Grok after the session ends and \
+                 when you run Grok outside Farhelm, even if you turn this switch off later. To remove trust, run \
+                 /hooks-untrust in Grok.",
             ],
             TrustAgent::Codex | TrustAgent::Muse | TrustAgent::Pi | TrustAgent::Antigravity => &[],
         };
@@ -8282,9 +8315,14 @@ fn a_close_waits_for_the_hook_setup_switch(cx: &mut TestAppContext) {
     });
     settle(cx);
     let reads = sent_reads(&mut helm);
-    let [(read, _)] = reads.as_slice() else {
-        panic!("only the Grok setup read: {reads:?}")
+    let [(trust_read, _), (read, _)] = reads.as_slice() else {
+        panic!("Grok's trust and hook setup reads: {reads:?}")
     };
+    helm.reply(
+        *trust_read,
+        200,
+        Some(json!({ "enabled": false, "hint_dismissed": false })),
+    );
     helm.reply(*read, 200, Some(json!({ "enabled": true })));
     settle(cx);
     assert_eq!(switch_on(cx, agent.id()), Some(true), "the premise");
