@@ -4,3 +4,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 
 - [`compact-estimate-followups`](reports/compact-estimate-followups.report.md) landed 2027-01-01 in #7590, #7591: accept Codex >= 0.180.0 post-compaction estimates and add real-Claude `/compact` Podman driver check
 - [`agent-replace-template-folders`](reports/agent-replace-template-folders.report.md) landed 2027-01-01 in #7593: resolve differently spelled template folders on the host in `farhelm agent replace`
+- [`replace-agent-in-supervisor`](reports/replace-agent-in-supervisor.report.md) landed 2027-01-02 in #7610, #7612, #7613, #7620: Build the new Replace in the supervisor, used only by tests for now: keep the session and its tabs, stop its agent and start another, in all combinations of terminal and chat.

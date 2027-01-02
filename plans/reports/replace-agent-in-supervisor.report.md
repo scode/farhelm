@@ -125,3 +125,61 @@ spec review caught a case where restarting a chat after an interrupted switch co
 fixed that and clarified consent and recovery rules. A separate review of the changes found one missing reference to the
 profile cleanup rule. I corrected and verified that locally. I skipped the in-app wording review because no user-visible
 text changed.
+
+### Landing
+
+This was the only plan in this landing. It landed as delivered, apart from one value in a test. While it was being
+built, main gained the model and effort shown above the prompt in Claude chats
+([#7623](https://github.com/scode/farhelm/pull/7623/changes),
+[#7624](https://github.com/scode/farhelm/pull/7624/changes)), new advice to agents about deleting a replaced session
+([#7609](https://github.com/scode/farhelm/pull/7609/changes), which the report covers), a test setting for Grok
+([#7615](https://github.com/scode/farhelm/pull/7615/changes)) and some TODO and effort notes.
+
+I rebased the plan twice, because the Claude changes came in while I was checking it. Nothing conflicted in the text,
+but the effort change affected one of this plan's tests. The effort is saved with the chat's state in a new format,
+number 19. The test used 19 to stand for a format from a newer Farhelm that this version can't read, so I changed it to
+20. Otherwise the two fit together. The new agent starts with the model and effort in its launch settings and reports
+its own. A switch made while the old chat ran doesn't carry over.
+
+I had the plan reviewed again in full after the first rebase, because it changes the rules for when Farhelm may stop an
+agent that it lost track of. Four fresh reviewers split the specs between them and looked for bugs, and another looked
+for conflicts with main. I also read the code and the spec changes myself. Nobody found a bug or anything that had to
+change before landing. After the second rebase I read the Claude changes separately and had the conflict check done
+again. I paid most attention to what people use today. Restart, creating and deleting sessions and today's Replace
+behave as before.
+
+There's one small addition that can't matter until milestone 6. If a session went from Codex in a terminal to a chat and
+the switch was interrupted, restarting the chat removes the profile file that Codex left.
+
+A few things to know for what comes next:
+
+- The Restart bug that went under "Immediate" in the TODO after you reviewed the previous milestone is still there. If
+  Farhelm's record of where a terminal agent runs is damaged and points to an open tab, restarting the agent can
+  disconnect you from that tab. The check that prevents this is now on main, but only the new operation uses it. The
+  plan said to leave Restart alone, and I did too, because the fix has its own plan, `restart-spares-other-terminals`.
+  It was waiting for this one and can start now.
+- After an older backup is restored, a session can turn out to hold a newer agent than its record shows. The new
+  operation then refuses unless the app's request agrees to stop the agent whatever it's doing. The refusal only says
+  that Farhelm couldn't replace it, not what to do next. Nobody can see that message yet. I left it for milestone 6,
+  which writes the questions and messages people will see. It could ask for that consent, or send an agent's request
+  back to the user.
+- The brief for this effort (`efforts/replace-agent-in-place.md`) still says that nothing in its design has been built
+  and that this milestone takes three PRs. It took four, and the first part was out of date even before. I left the
+  brief alone because such briefs are updated when you review a plan.
+
+Checks for the landing:
+
+- I ran the tests and Clippy on a rented Linux machine (x86-64), because these builds are slow here.
+- After the first rebase, before the Claude model and effort changes came in, I ran all tests of the supervisor and the
+  command line tool, end-to-end tests included (`cargo nextest run -p farhelm-supervisor -p farhelm`). All 4,646 passed
+  (run `47ba8ae8-0c40-46c8-8df1-0292389d4e1b`). That covers the failures the report mentions, including the Podman one.
+  None came back.
+- On the version that landed, with those changes and the fixed test, I ran all supervisor tests and the end-to-end tests
+  for chats (`direct_agents`) again. All 3,650 passed (run `193e4403-9814-4fdb-9c1f-3985621d88e9`). I didn't repeat the
+  other end-to-end tests, since neither the Claude changes nor the test fix touches what they cover.
+- One test skipped itself in both runs because that machine has no zsh. The report has a passing run with zsh.
+- Clippy passes on the version that landed.
+- Formatting, whitespace, changelog, TODO, test delay, instruction and spec checks pass on it too. The spec check gives
+  379 warnings and no errors, one warning more than in the report. The new one comes from main.
+- I skipped the desktop app, macOS and real agents. Only tests call the new operation so far. No test replaces a chat
+  that uses Farhelm's real Claude code. For that combination I relied on reading the code.
