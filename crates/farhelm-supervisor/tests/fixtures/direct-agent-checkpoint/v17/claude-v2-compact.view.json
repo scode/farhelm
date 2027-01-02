@@ -6,11 +6,20 @@
     "conversation": 0,
     "unexpected_reset": false,
     "meta": {
-      "compact_supported": true,
       "compact": {
         "request_id": "manual",
         "status": "running"
-      }
+      },
+      "compact_supported": true,
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [],
+          "current": "m",
+          "id": "model",
+          "name": "Model"
+        }
+      ]
     }
   },
   "status": "CoreStatus { run_id: None, phase: Ready, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 1100, conversation: None, yolo_latched: false, permission_summary: None, ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false, compacting: true }"

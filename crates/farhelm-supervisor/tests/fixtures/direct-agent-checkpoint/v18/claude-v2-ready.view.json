@@ -3,6 +3,15 @@
     "conversation": 0,
     "meta": {
       "compact_supported": true,
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [],
+          "current": "m",
+          "id": "model",
+          "name": "Model"
+        }
+      ],
       "context": {
         "size": 400000,
         "source": "claude_estimate",

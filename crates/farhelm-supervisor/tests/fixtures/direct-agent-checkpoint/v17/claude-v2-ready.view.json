@@ -7,6 +7,15 @@
     "unexpected_reset": false,
     "meta": {
       "compact_supported": true,
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [],
+          "current": "m",
+          "id": "model",
+          "name": "Model"
+        }
+      ],
       "context": {
         "used": 40877,
         "size": 400000,

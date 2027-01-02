@@ -2481,6 +2481,50 @@ fn an_empty_setting_opens_an_explanation() {
     });
 }
 
+/// Claude reports its model but can't switch it while running. The user must still see what the session runs on,
+/// and the way to change it has to read the same in the setting's menu as after a typed command. Showing the values
+/// must not bring the two commands into the slash menu.
+#[test]
+fn claude_shows_settings_it_cannot_switch() {
+    with_real_text_system(|cx| {
+        let sessions = direct_sessions_for(LaunchHarness::ClaudeDirect);
+        let mut h = harness_with_sessions(cx, sessions, vec![]);
+        let values = ["claude-opus-5-6", "high"];
+        let mut meta = reported([Some(values[0]), Some(values[1]), None]);
+        for (option, value) in meta.config_options.iter_mut().zip(values) {
+            option.current = value.into();
+            option.choices.clear();
+        }
+        h.attach(advertising(snapshot(vec![], None, vec![]), meta));
+        h.choose();
+        h.present();
+        assert_eq!(
+            h.settings_shown(),
+            [pair("Model", "claude-opus-5-6"), pair("Effort", "high")]
+        );
+        h.type_in("/");
+        let rows = h.menu_rows();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].contains("/clear"), "{rows:?}");
+        h.type_in("model");
+        keys(h.cx, "enter");
+        assert!(
+            test_support::label(h.cx, super::REFUSAL_ID)
+                .unwrap()
+                .contains("Restart with")
+        );
+        keys(h.cx, "ctrl-c");
+        h.present();
+        keys(h.cx, "shift-tab shift-tab enter");
+        h.present();
+        assert!(h.has_element("prompt-setting-menu"));
+        let help = test_support::label(h.cx, "prompt-setting-help").unwrap();
+        assert!(help.contains("Restart with…"), "{help}");
+        assert!(help.contains("Current: claude-opus-5-6."), "{help}");
+        assert!(h.sent().is_empty());
+    });
+}
+
 /// After the menu disappears a second press lands on the transcript.
 /// Put a real foldable heading underneath and prove a fresh click still works.
 #[test]

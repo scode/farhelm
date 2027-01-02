@@ -1513,13 +1513,16 @@ impl ViewRefusal {
             ViewRefusal::Slash(
                 slash::Refusal::NoOption(slash::Builtin::Model | slash::Builtin::Effort)
                 | slash::Refusal::EmptyChoices(slash::Builtin::Model | slash::Builtin::Effort),
-            ) if agent.restart_for_settings() => refusal_sentence(
-                "Use Restart with… to change the model or effort. This session can't switch while running.",
-            ),
+            ) if agent.restart_for_settings() => refusal_sentence(RESTART_FOR_SETTINGS),
             ViewRefusal::Slash(refusal) => refusal.sentence(REFUSAL_ID),
         }
     }
 }
+
+/// Where to change the model or effort of an agent that can't switch while running. A typed command and the
+/// setting's own menu (R-QHC43) have to give the same advice.
+pub(super) const RESTART_FOR_SETTINGS: &str =
+    "You can't change the model or effort mid-session. Use Restart with… instead.";
 
 /// What a prompt the supervisor holds for the agent says after its text. The supervisor's is the session's only
 /// queue (R-ATSYP), so it needs no word saying whose queue it is.
