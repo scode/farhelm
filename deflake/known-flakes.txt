@@ -11,3 +11,4 @@
 nextest farhelm::e2e scoped_podman::failed_podman_stop_warns_on_restart_and_in_the_delete_reply  # systemd-check-kills-scope-too-early
 nextest farhelm::e2e session_lifecycle::a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server  # tmux-pane-scope-checked-too-early
 nextest farhelm-supervisor service::handlers::tests::github_checkout_dispatch_paths_preserve_authority_and_require_configuration  # refusing-host-gone-before-lookup
+nextest farhelm-supervisor service::core::host_restart::tests::a_deleted_restarts_scope_is_retried_at_startup_after_its_host_is_gone  # next-supervisor-before-last-is-gone
