@@ -5,6 +5,10 @@ cited rule; nothing here is a current rule.
 
 ## Recovering a chat
 
+- 2027-01-01 (R-HADPJ, R-BQ832) An unreadable checkpoint can hide work without hiding which session owns the host. With
+  consent to stop that work, replacement can proceed without the old history, subject to the same host checks as
+  unconditional Delete. See R-FWBYQ.
+
 - 2027-01-01 (R-1PMHJ, R-KMFRF, R-BQ832, R-K32D7, R-ACCKR) An in-place Replace can discover work just as Restart can.
   Refusal for lack of consent reconnects the chat it read, even an idle one when another launch caused the refusal. Once
   replaced, its last conversation can identify what the user lost, but can't count for the new agent. Only undelivered

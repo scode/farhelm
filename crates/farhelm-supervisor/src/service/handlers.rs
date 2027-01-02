@@ -11764,6 +11764,7 @@ mod tests {
                     activity: crate::service::ticker::ActivitySample::unsampled(),
                 },
                 session: SessionCells {
+                    duplicate_terminals: Default::default(),
                     unread_tabs: Default::default(),
                     last_activity_at: crate::service::core::activity_stamp(1_700_000_000),
                     last_work_started_at: crate::service::core::activity_stamp(1_700_000_000_000),
@@ -11974,6 +11975,7 @@ mod tests {
                 activity: crate::service::ticker::ActivitySample::unsampled(),
             },
             session: SessionCells {
+                duplicate_terminals: Default::default(),
                 unread_tabs: Default::default(),
                 last_activity_at: crate::service::core::activity_stamp(created_at),
                 last_work_started_at: crate::service::core::activity_stamp(

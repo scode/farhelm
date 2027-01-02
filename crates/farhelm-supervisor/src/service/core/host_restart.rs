@@ -159,11 +159,7 @@ impl SettledAgentLaunches {
 /// A restored database can know only the previous agent. Restart's
 /// refusal points to Replace, which would be circular here.
 pub(super) fn other_agent_replace_refusal() -> anyhow::Error {
-    RequestError::new(
-        ErrorKind::Conflict,
-        "Another agent started in this session after the one shown. Farhelm couldn't replace it.",
-    )
-    .into()
+    super::replace::NeedsCleanup::OtherAgent.into()
 }
 
 /// Read the records Restart will settle before fencing any starter. Both
@@ -199,7 +195,7 @@ pub(super) async fn restart_records(
 }
 
 /// Retire a settled gone host's launch record once its remaining cleanup is confirmed.
-pub(super) async fn retire_gone_launch_records(records: impl IntoIterator<Item = PathBuf>) {
+pub(crate) async fn retire_gone_launch_records(records: impl IntoIterator<Item = PathBuf>) {
     for path in records {
         if let Err(error) = tokio::fs::remove_file(&path).await
             && error.kind() != std::io::ErrorKind::NotFound
@@ -1173,12 +1169,14 @@ impl Supervisor {
         request: &ReplaceRequest,
         prepared: &super::replace::Prepared,
         _lifecycle: &super::KeyedGuard,
+        files: &crate::service::session_hosts::LaunchFiles,
     ) -> Result<Stopped<OldTerminal<'a>>, ReplaceFailure> {
         let agent = super::TerminalAgentToStop::inspect(entry, super::TerminalRelaunch::Replace)?;
         let outstanding = self
-            .settle_outstanding_launches(entry, Some(request))
+            .settle_outstanding_launches(entry, Some((request, files)))
             .await?;
         let units = outstanding.scope_units(entry);
+        self.recheck_bulk_replace(entry, request).await?;
         // These pins came from a host reporting a running child. Neither
         // the displayed terminal's exit nor its idle status covers them.
         // A leftover child of a gone host is in `agent` and doesn't count.
@@ -1269,20 +1267,18 @@ impl Supervisor {
     pub(super) async fn settle_outstanding_launches(
         &self,
         entry: &SessionEntry,
-        replace: Option<&ReplaceRequest>,
+        replace: Option<(&ReplaceRequest, &crate::service::session_hosts::LaunchFiles)>,
     ) -> anyhow::Result<SettledAgentLaunches> {
         let session_id = entry.info.id.as_str();
-        let (held, held_generation) = match entry.terminal.as_ref() {
-            Some(host) => (
-                host.socket().file_name().map(ToOwned::to_owned),
-                match host.tag().map(|tag| &tag.role) {
-                    Some(crate::hosts::HostRole::Agent { generation, .. }) => Some(*generation),
-                    Some(crate::hosts::HostRole::Tab { .. }) | None => None,
-                },
-            ),
-            None => (None, None),
+        let held = entry
+            .terminal
+            .as_ref()
+            .and_then(|host| host.socket().file_name());
+        let held_generation = entry.held_terminal_generation();
+        let (replace, files) = match replace {
+            Some((request, files)) => (Some(request), files.clone()),
+            None => (None, self.launch_files_of(session_id).await?),
         };
-        let files = self.launch_files_of(session_id).await?;
         let mut settled = SettledAgentLaunches {
             highest: files.highest,
             ..Default::default()
@@ -1312,7 +1308,10 @@ impl Supervisor {
                 .map_err(|error| chat_refusal(error.into()))?;
         }
         for (generation, path, record) in records {
-            let already_settled = held_generation.is_some_and(|held| generation < held);
+            // A restore can leave a second agent at the listed launch
+            // number, even when we have a terminal for that number.
+            let already_settled = held_generation.is_some_and(|held| generation < held)
+                && generation < entry.generation;
             let refused = |why: String| {
                 if replace.is_some() {
                     return anyhow::anyhow!(
@@ -1371,18 +1370,13 @@ impl Supervisor {
                 }
             };
             let socket = self.recorded_socket(&record)?;
-            if socket.file_name() == held.as_deref()
+            if socket.file_name() == held
                 && (replace.is_none() || held_generation == Some(generation))
             {
                 continue;
             }
             if replace.is_some() {
                 self.check_unheld_terminal(&socket).await?;
-                if held_generation == Some(generation) {
-                    anyhow::bail!(
-                        "Farhelm found two terminals for the same launch. Check the session before trying Replace again."
-                    );
-                }
                 if already_settled {
                     continue;
                 }
@@ -1454,8 +1448,16 @@ impl Supervisor {
                         return Err(refused("The terminal belongs to another session.".into()));
                     }
                     Ok(_) => {}
+                    Err(_) if replace.is_some() => {
+                        return Err(super::replace::NeedsCleanup::Unreadable.into());
+                    }
                     Err(unreadable) => return Err(refused(unreadable.to_string())),
                 },
+                super::AtRecordedSocket::NoAnswer(_) | super::AtRecordedSocket::NoInfo { .. }
+                    if replace.is_some() =>
+                {
+                    return Err(super::replace::NeedsCleanup::Unreadable.into());
+                }
                 super::AtRecordedSocket::NoAnswer(error) => return Err(refused(error.to_string())),
                 super::AtRecordedSocket::NoInfo { error, .. } => {
                     return Err(refused(error.to_string()));

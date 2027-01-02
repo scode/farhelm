@@ -1413,6 +1413,10 @@ struct Inner {
     /// runtime adopted in `adopted`; only one with neither is a startup
     /// placeholder ([`HostTerminal::is_startup_placeholder`]).
     placeholder: bool,
+    /// Discovery found several terminals for this launch. The placeholder
+    /// may still name one of them for Delete, so its socket alone can't
+    /// tell Replace whether it can account for every agent.
+    duplicate_agent_launch: bool,
     /// The host's client tag, as its `Info` gave it at adoption, when this
     /// build reads it: what a host is for (`HostTerminal::tag`).
     tag: Option<HostTag>,
@@ -2115,6 +2119,7 @@ impl HostTerminal {
                 adopted: peer,
                 adopted_size: Some(info.size),
                 placeholder: false,
+                duplicate_agent_launch: false,
                 tag,
             }),
         })
@@ -2144,6 +2149,34 @@ impl HostTerminal {
         peer: Option<HostProcess>,
     ) -> HostTerminal {
         Self::ended(socket, Liveness::Unavailable { reason, peer }, None, None)
+    }
+
+    /// Keep the same non-retryable reason and socket that Delete uses.
+    /// Only an in-place Replace needs to distinguish this conflict from
+    /// other failures to identify a terminal.
+    pub(crate) fn duplicate_agents(
+        socket: &Path,
+        duplicate: &super::registry::DuplicateAgents,
+    ) -> Self {
+        Self::unavailable(
+            socket,
+            Unavailability::Unidentified(duplicate.to_string()),
+            None,
+        )
+        .with_duplicate_agent_launch()
+    }
+
+    /// Set the evidence before sharing this placeholder with the session.
+    fn with_duplicate_agent_launch(mut self) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("nothing else holds a new handle")
+            .duplicate_agent_launch = true;
+        self
+    }
+
+    /// This is evidence from discovery. Only a fresh scan can clear it.
+    pub(crate) fn has_duplicate_agent_launch(&self) -> bool {
+        self.inner.duplicate_agent_launch
     }
 
     /// A host a retry found gone, retaining what `old`, the handle the retry
@@ -2227,12 +2260,20 @@ impl HostTerminal {
         reason: Unavailability,
         peer: Option<HostProcess>,
     ) -> HostTerminal {
-        Self::ended(
+        let host = Self::ended(
             self.socket(),
             Liveness::Unavailable { reason, peer },
             self.adopted_process(),
             Some(&self.status()),
-        )
+        );
+        // A refused Delete can discover another agent at this socket
+        // and change the reason. It learned nothing about the second
+        // terminal, so Replace must still refuse.
+        if self.has_duplicate_agent_launch() {
+            host.with_duplicate_agent_launch()
+        } else {
+            host
+        }
     }
 
     /// A handle with final liveness and closed request channels. Used when
@@ -2289,6 +2330,7 @@ impl HostTerminal {
                 adopted,
                 adopted_size: None,
                 placeholder: true,
+                duplicate_agent_launch: false,
                 tag: None,
             }),
         }

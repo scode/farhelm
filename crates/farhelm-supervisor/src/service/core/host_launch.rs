@@ -920,7 +920,7 @@ impl Supervisor {
     /// Stop at the limit of the runtime's authority. A failed launch
     /// can fall back to a host tagged for the session. Closing one tab
     /// cannot, since that would include its siblings (R-W9XEF).
-    pub(super) async fn end_runtime_host(
+    pub(crate) async fn end_runtime_host(
         &self,
         host: &HostTerminal,
         socket: &Path,

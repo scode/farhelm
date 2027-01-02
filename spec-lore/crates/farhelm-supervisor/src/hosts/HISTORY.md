@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Replacing an agent
 
+- 2027-01-01 (R-NNGTQ, R-9K9QQ, R-KQHJK) A lost agent can have a host no runtime holds. In-place Replace inherits
+  unconditional Delete's checks on the directory, the tag and the child so it can reach the same processes, even when
+  the host gives no usable answer.
+
 - 2027-01-01 (R-KQHJK) Switching agent kinds doesn't change which child can outlive a host. In-place Replace needs the
   same pinned roots on stop and on rollback as Restart.
 

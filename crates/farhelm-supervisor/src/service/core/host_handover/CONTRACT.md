@@ -32,9 +32,7 @@ reason = "36 rule summaries come to 6.7 KB, over the 3.0 KB summary cap for a mo
 
 # Terminals across supervisor restarts
 
-What the rest of the supervisor and its users may rely on when a supervisor stops and another starts on the same state
-directory: which terminal history survives, what a host that cannot be used looks like, and what the startup reclaim of
-orphaned hosts may and may not end.
+What history survives, how unusable hosts appear and which orphans startup can end on the same state directory.
 
 ## Summary
 
@@ -49,9 +47,9 @@ orphaned hosts may and may not end.
 
 **Hosts that cannot be used**
 
-- R-6EKEX: Unusable hosts aren't gone. Record nothing durable. Show unknown for unsettled sessions, unadoptable later
-  launches and conflicts at the row's generation (detail). No terminal for a chat alone (conflicts, R-PJ6RK). Refuse
-  operations except per R-BQ832 and R-NNGTQ. No-tabs Delete rechecks the main startup placeholder's socket.
+- R-6EKEX: Unusable isn't gone. Persist nothing. Unknown for unsettled sessions, unadopted later launches and conflicts
+  (detail). No terminal for chat alone. Refuse except R-BQ832, R-NNGTQ or unconditional stop consent for in-place
+  Replace (undo stays unknown). No-tabs Delete rechecks the main startup placeholder's socket.
 - R-06A3M: Reload adopts usable live hosts tagged for the recorded session and tab. An unreadable record, wrong tag or
   unusable host that may run leaves a listed placeholder. Close refuses if it cannot verify the host from the record or
   confirm cleanup, with advice by cause (R-KW9AD, R-7KBNE, R-W9PAV; empty sockets and limits on Delete and Restart in
@@ -105,17 +103,20 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_
 
 ### R-6EKEX: Unusable hosts
 
-No answer, busy, protocol mismatch, wrong or unreadable tag, unpinnable child, failed scan or unreadable record leaves
-the host alone. Ignore even a later sentinel. See R-NNGTQ and R-DMQQK for Delete.
+Leave silent, busy or incompatible hosts alone. Likewise for wrong or unreadable tags, unpinnable children, failed scans
+or unreadable records. Ignore later sentinels. Exceptions for Delete (R-NNGTQ, R-DMQQK) and in-place Replace with
+consent to stop the agent whatever its state (R-FWBYQ).
 
-Both reloads (R-T4JF9) show authoritative unknown (R-PR742) for a later launch still starting or resisting reading,
-adoption or a row move, including another agent's host even after exit. At the row's generation this covers R-PJ6RK's
-wrong terminal agent and, without an address, a launch of the other kind unless gone. Only in memory the row is
-launching without address or proof of absence. No chat runtime. No terminal for a chat alone. Keep a conflicting
-terminal for Delete (R-PJ6RK). Restart refuses another agent's answering host at that generation or later (R-RZ3CE) and
-carries readable transcripts only from the current agent. Refusal or definitive undo (R-C0AHZ) keeps this treatment
-except that refusal for work reconnects the agent (R-BQ832). Undo keeps a later host discoverable below the new number
-by leaving the row launching without address (R-KZ016).
+Both reloads (R-T4JF9) show authoritative unknown (R-PR742) for later launches still starting, unreadable, unadoptable
+or failing a row move, even another agent's exited host. At the row's generation include R-PJ6RK's wrong terminal agent
+and, absent an address, the other kind unless gone. In memory only, keep the row launching without address, proof of
+absence or chat runtime. No terminal for a chat alone. Keep a conflicting terminal for Delete or in-place Replace
+(R-PJ6RK). Restart refuses another agent's answering host at that generation or later (R-RZ3CE) and carries readable
+transcripts only from the current agent.
+
+Refusal and undo keep this state (R-C0AHZ, R-6T2HM), even after the host ends. Refusal for work reconnects the agent
+(R-BQ832). Undo leaves the row launching without address to keep a later host discoverable below the new number
+(R-KZ016).
 
 An incomplete listing acts like an unreadable later launch unless a non-Error row's own agent still runs. Restart stops
 it before replacement. Terminal agents also require a scan finding no newer live host of any agent. Recovery (R-WQRM7)
@@ -123,6 +124,7 @@ skips kept agents. Their exits are recorded but list as unknown until tabs are k
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::unlisted_launch_records_defer_the_stored_outcome,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::replace_ends_a_silent_terminal,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::unlisted_launches_do_not_hide_a_newer_terminal_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_host_records_nothing_and_its_verbs_refuse,
@@ -133,7 +135,7 @@ test:crates/farhelm/tests/e2e/host_relaunches.rs::undo_after_restore_keeps_the_s
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_after_undo_recovers_the_later_transcript_on_reload,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_keeps_the_history_of_a_session_the_start_could_not_judge,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_launch_record_leaves_its_session_unavailable,
-test:crates/farhelm/tests/e2e/host_restarts.rs::an_unreadable_host_is_left_alone_and_adopted_once_readable
+test:crates/farhelm/tests/e2e/host_restarts.rs::an_unreadable_host_is_left_alone_and_adopted_once_readable, review
 
 ### R-06A3M: Tab hosts across a restart
 

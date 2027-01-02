@@ -87,7 +87,8 @@ socket directories, client tags, discovery and `stop-terminal-hosts` live in the
   unreadable host = unattributed.
 - R-NNGTQ: An unreadable host records nothing durable and leaves an unsettled session unknown, refusing Stop, Restart,
   prompts, and guarded Delete; foreign or unreadable agent-host tags refuse every Delete before teardown (exceptions for
-  a no-tabs Delete and for a covered tab in detail).
+  a no-tabs Delete and for a covered tab in detail). An in-place Replace with consent to stop the agent whatever its
+  state can end an agent's host only within unconditional Delete's limits (R-JTD92).
 - R-ZF624: The ticker samples a host's screen and title only after the runtime has caught up with the host's journal. It
   reads size, completed resize request and size change count together. Both counters start over on re-adoption. The
   host's size at adoption is available before replay finishes. The shared notifier wakes the reap pass so exits are
@@ -99,7 +100,8 @@ socket directories, client tags, discovery and `stop-terminal-hosts` live in the
   settled by either Restart or a terminal host settled by chat Restart, keep that connection through the sweep for
   shutdown afterwards. Drop a transcript reader's connection after the read, keeping the pin. See the detail on an
   unread child for when a failed create signals a verified agent host and when a failed Restart leaves it running or
-  cannot confirm cleanup.
+  cannot confirm cleanup. An in-place Replace pins as Restart does, or as unconditional Delete does for a lost agent's
+  hosts (R-FWBYQ).
 - R-EXVER: The host carries no session marker and is outside the launch's scope, so Stop leaves the host running and
   showing the final screen.
 - R-2SM19: A launch that never started is classified, and quoted from the emulator's screen (a directly integrated
@@ -315,6 +317,9 @@ teardown when it is a recorded host no runtime holds, or the session's runtime f
 (a newer Farhelm's); the runtime's host is otherwise judged by the runtime's status, and a foreign tag found only at
 Delete's last connection to it keeps the session for a retry (R-FYA95).
 
+An in-place Replace with consent to stop the agent whatever its state follows unconditional Delete's rules here for
+agents' hosts only (R-FWBYQ).
+
 A Delete requiring only that no tabs be open has permission to stop the agent. It can end an unreadable main terminal if
 the supervisor holds the host process identity pinned at adoption (whether on its runtime or on a handle kept after a
 failed re-adoption retry). The supervisor must check the pinned child (R-KQHJK) and confirm the adopted host ended
@@ -332,6 +337,8 @@ socket of a main terminal it adopted: if that is a shell tab, its shell keeps ru
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_host_records_nothing_and_its_verbs_refuse,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::replace_ends_a_silent_terminal,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::replace_refuses_wrong_or_unverifiable_records_without_stopping_anything,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unconditional_delete_refuses_a_host_its_runtime_found_foreign_before_teardown,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::no_tabs_delete_checks_the_host_at_a_main_placeholders_socket,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_ended_agent_guard_refuses_a_host_lost_before_taking_its_root,
@@ -344,7 +351,8 @@ test:crates/farhelm/tests/e2e/host_tabs.rs::stop_ends_a_frozen_tab,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_run_delete_ends_verified_frozen_tabs,
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_the_adopted_host_and_never_one_that_replaced_it,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_after_a_failed_readoption_ends_the_adopted_host_and_no_replacement,
-test:crates/farhelm/tests/e2e/host_terminals.rs::a_delete_showing_no_tabs_ends_a_hung_host_after_a_failed_reconnect
+test:crates/farhelm/tests/e2e/host_terminals.rs::a_delete_showing_no_tabs_ends_a_hung_host_after_a_failed_reconnect,
+review
 
 ### R-ZF624: Sampling and the reap pass
 
@@ -396,8 +404,9 @@ connecting, or unable to read it) and carries no earlier pin gives no root, and 
 before its child was read.
 
 For recorded agent hosts no runtime holds, pin the child over the connection whose tag reads as this session's. Delete
-pins right after its preflight verifies the connection. A failed Restart pins the new host's child over the connection
-it then ends the host over.
+pins right after its preflight verifies the connection. So does an in-place Replace of an agent Farhelm lost track of,
+for agents' hosts only (R-FWBYQ). A failed Restart pins the new host's child over the connection it then ends the host
+over.
 
 A directly integrated agent's Restart settles every recorded agent launch but its runtime's, including the current
 launch when there is no runtime. A terminal Restart settles the launches in R-RZ3CE. For each agent host they settle,
@@ -434,6 +443,7 @@ foreground tree (`CONTRACT/process-cleanup.md`, R-VWAAM, R-SB991).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_new_host_that_goes_silent_after_naming_a_running_child_leaves_it_unread,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::replace_after_a_chat_host_dies,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_an_unreadable_tab_sweeps_the_pinned_child_and_spares_a_replacement,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_placeholder_requires_a_pinned_child,
 test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::closing_a_placeholder_uses_the_child_and_scope_it_kept,

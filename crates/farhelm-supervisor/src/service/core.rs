@@ -46,6 +46,7 @@ pub(super) use host_tabs::{TerminalRequest, names_tab};
 /// Restarting a host agent into a new terminal host that keeps the old
 /// one's history (see its own docs).
 mod host_restart;
+pub(crate) use host_restart::retire_gone_launch_records;
 
 /// The startup reclaim of orphaned terminal hosts: ending the hosts whose
 /// tags name sessions and tabs nothing in the state directory knows, and
@@ -1862,12 +1863,60 @@ pub(crate) struct RequestError {
 }
 
 impl RequestError {
+    /// A batch cannot authorize giving up a conversation Farhelm
+    /// couldn't check, even when it can stop the agent.
+    fn bulk_unverified() -> Self {
+        Self::new(
+            ErrorKind::Conflict,
+            "Farhelm couldn't verify whether the original session can resume. Check the session list and try again.",
+        )
+    }
+
     pub(crate) fn new(kind: ErrorKind, message: impl Into<String>) -> RequestError {
         RequestError {
             kind,
             message: message.into(),
         }
     }
+}
+
+/// A bulk Replace that removes the session must account for tabs, even
+/// when Delete has already checked its guard. An in-place Replace leaves
+/// the tabs alone and checks consent separately against the agent.
+enum BulkReplaceTarget {
+    Session(Option<farhelm_proto::DeleteGuard>),
+    Agent,
+}
+
+/// Ending the host can lose the only copy of an ID the agent reported.
+/// Apply the same admission rule to a live runtime and a recovered run.
+fn check_bulk_conversation(
+    entry: &SessionEntry,
+    reported: Option<&str>,
+    saved: Option<&str>,
+) -> Result<(), RequestError> {
+    if reported.is_some_and(|conversation| {
+        saved != Some(conversation)
+            && crate::agent_kind::accepts_reported_conversation(entry.snapshot.kind, conversation)
+    }) {
+        return Err(RequestError::new(
+            ErrorKind::Conflict,
+            "The original session has a conversation Farhelm hasn't saved, so it wasn't replaced. Try again, or use the session's own Replace to start over without it.",
+        ));
+    }
+    Ok(())
+}
+
+/// A stored exit or launch error can hide a live chat that can still
+/// name its first conversation. A failure of the run itself settles
+/// that question even if the process hasn't exited yet (R-M429Y).
+fn check_bulk_chat_status(status: &crate::direct_agent::DirectStatus) -> Result<(), RequestError> {
+    if status.agent_running() == Some(true)
+        && status.core.as_ref().is_none_or(|core| core.error.is_none())
+    {
+        return Err(RequestError::bulk_unverified());
+    }
+    Ok(())
 }
 
 /// Only the ordinary route can ask again. The environment route's helm
@@ -5627,6 +5676,10 @@ impl RunCells {
 /// than contain them.
 #[derive(Clone)]
 pub(crate) struct SessionCells {
+    /// Startup saw two terminal hosts claiming the same launch. A chat
+    /// has no terminal handle to carry this evidence. Keep it through
+    /// renames and restarts, since neither accounts for the extra host.
+    pub(crate) duplicate_terminals: Arc<std::sync::atomic::AtomicBool>,
     /// A failed listing leaves the tab count unknown across agent restarts.
     /// Only a complete listing under the lifecycle claim clears this mark.
     pub(crate) unread_tabs: Arc<std::sync::atomic::AtomicBool>,
@@ -9054,6 +9107,7 @@ impl Supervisor {
                         activity: ActivitySample::reloaded(),
                     },
                     session: SessionCells {
+                        duplicate_terminals: Default::default(),
                         unread_tabs: Arc::new(std::sync::atomic::AtomicBool::new(!tabs_read)),
                         // The timestamp beside it IS restored, and the two are
                         // not in tension. What the sampler holds is a claim
@@ -12821,6 +12875,7 @@ impl Supervisor {
                     activity: ActivitySample::unsampled(),
                 },
                 session: SessionCells {
+                    duplicate_terminals: Default::default(),
                     unread_tabs: Default::default(),
                     last_activity_at: activity_stamp(info.last_activity_at),
                     last_work_started_at: activity_stamp(info.last_work_started_at),
@@ -14329,6 +14384,7 @@ impl Supervisor {
                 direct,
                 run,
                 session: SessionCells {
+                    duplicate_terminals: Default::default(),
                     unread_tabs: Default::default(),
                     // Agrees with the reply going out above and with the row
                     // just committed: all three say creation, because nothing
@@ -15592,12 +15648,19 @@ impl Supervisor {
         entry: &Arc<SessionEntry>,
         guard: Option<farhelm_proto::DeleteGuard>,
     ) -> Result<(), RequestError> {
-        let uncertain = || {
-            RequestError::new(
-                ErrorKind::Conflict,
-                "Farhelm couldn't verify whether the original session can resume. Check the session list and try again.",
-            )
-        };
+        self.check_bulk_source(entry, BulkReplaceTarget::Session(guard))
+            .await
+    }
+
+    /// Both forms of bulk Replace need a current answer about whether
+    /// the session can resume. Even an authoritative exit alone can't
+    /// establish that the agent never reported a conversation.
+    async fn check_bulk_source(
+        &self,
+        entry: &Arc<SessionEntry>,
+        target: BulkReplaceTarget,
+    ) -> Result<(), RequestError> {
+        let uncertain = RequestError::bulk_unverified;
         let id = &entry.info.id;
         let _drain = self.report_drain.lock().await;
         let dir = self.drain_before_bulk_replace(entry).await?;
@@ -15643,21 +15706,11 @@ impl Supervisor {
             if status.agent_running().is_none() {
                 return Err(uncertain());
             }
-            // Known, not uncertain: the agent named a conversation the row
-            // lacks. Once its host is gone we can't count on recording it,
-            // so the refusal names the way on (R-0GZCQ).
-            if reading.conversation.as_deref().is_some_and(|conversation| {
-                snapshot.captured_conversation.as_deref() != Some(conversation)
-                    && crate::agent_kind::accepts_reported_conversation(
-                        entry.snapshot.kind,
-                        conversation,
-                    )
-            }) {
-                return Err(RequestError::new(
-                    ErrorKind::Conflict,
-                    "The original session has a conversation Farhelm hasn't saved, so it wasn't replaced. Try again, or use the session's own Replace to start over without it.",
-                ));
-            }
+            check_bulk_conversation(
+                entry,
+                reading.conversation.as_deref(),
+                snapshot.captured_conversation.as_deref(),
+            )?;
         }
         // An unavailable Restart offer is not proof of an absent goal.
         // Never let bulk Replace discard an uninspected direct capture.
@@ -15667,7 +15720,16 @@ impl Supervisor {
                 "The original session has a saved conversation. Use Restart on that session alone to check its goal.",
             ));
         }
-        let mut info = super::status::entry_info_with_direct(entry, reading.as_ref());
+        let (mut info, guard) = match target {
+            BulkReplaceTarget::Session(guard) => (
+                super::status::entry_info_with_direct(entry, reading.as_ref()),
+                guard,
+            ),
+            BulkReplaceTarget::Agent => (
+                super::status::agent_info_with_direct(entry, reading.as_ref()),
+                None,
+            ),
+        };
         // A missing terminal usually means an ended session. An
         // unconfirmed launch can also have no terminal, and its agent
         // may still be running even though the listing has no handle.
@@ -15708,11 +15770,7 @@ impl Supervisor {
         let Some(reading) = reading else {
             return Ok(());
         };
-        if reading.status.agent_running() == Some(true)
-            && (reading.status.core.as_ref()).is_none_or(|core| core.error.is_none())
-        {
-            return Err(uncertain());
-        }
+        check_bulk_chat_status(&reading.status)?;
         // The agent may have named a conversation in output nobody read
         // (R-M429Y). While the host may still answer, trying again can help.
         // Once it is gone nothing will read that output, so the refusal
@@ -18072,6 +18130,7 @@ impl Supervisor {
                     activity: ActivitySample::unsampled(),
                 },
                 session: SessionCells {
+                    duplicate_terminals: Default::default(),
                     unread_tabs: Default::default(),
                     last_activity_at: activity_stamp(row.last_activity_at),
                     last_work_started_at: activity_stamp(row.last_work_started_at),
@@ -19539,7 +19598,13 @@ pub(crate) mod tests {
     mod replace_checks;
     #[cfg(target_os = "linux")]
     mod replace_failures;
+    #[cfg(target_os = "linux")]
+    mod replace_lost;
+    #[cfg(target_os = "linux")]
+    mod replace_mixed;
     mod replace_prompts;
+    #[cfg(target_os = "linux")]
+    mod replace_sources;
     mod report_retry;
     // As for `failed_creates`: real hosts, and `/proc`.
     #[cfg(target_os = "linux")]
@@ -23176,6 +23241,7 @@ pub(crate) mod tests {
                 activity: ActivitySample::unsampled(),
             },
             session: SessionCells {
+                duplicate_terminals: Default::default(),
                 unread_tabs: Default::default(),
                 last_activity_at: crate::service::core::activity_stamp(1_700_000_000),
                 last_work_started_at: crate::service::core::activity_stamp(1_700_000_000_000),

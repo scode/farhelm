@@ -144,7 +144,8 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
   contact or first-stage fence. It also blocks settling or looking up a terminal host no runtime holds by Delete, by a
   tab close, or in a directly integrated agent's session by Restart or startup. With a record of the other kind to
   settle, either Restart checks that kind's directory before fencing any start. The host stays unavailable (never gone)
-  until the directory passes again (detail).
+  until the directory passes again (detail). An in-place Replace follows the same checks as Restart and, for a lost
+  agent's hosts, unconditional Delete (R-FWBYQ).
 - R-VAAC7: Live hosts answered with a tag this build reads, and the scan's connection becomes their owning connection;
   live means attributable, not adoptable.
 - R-2BWZ4: Unavailable hosts (may run, but cannot be used or attributed) are left alone: never orphans, their sockets
@@ -424,11 +425,15 @@ directly integrated agent's session the same check applies when startup looks up
 when Restart settles one. With a record of the other kind to settle, either Restart checks that kind's directory before
 fencing any start (R-RZ3CE).
 
+The same checks apply to an in-place Replace, including when it settles a lost agent's hosts as an unconditional Delete
+would (R-FWBYQ).
+
 Why: a socket others could have placed there may not be the supervisor's own, and the agent host's client cannot tell
 who listens. Reading a refusal as a gone host would show a session as exited, or drop its cleanup, while its agent may
 still run.
 
 enforced_by: test:registry/tests.rs::a_state_directory_without_hosts_has_none,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::a_refused_socket_folder_protects_both_agents,
 test:registry/tests.rs::a_socket_directory_with_wrong_permissions_fails_the_scan,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_terminal_directory_blocks_every_delete_before_contact,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_terminal_directory_blocks_chat_restart_and_delete,
@@ -439,7 +444,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_session_behind_a_refused_socket_directory_is_kept_until_the_directory_passes,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_socket_directory_reason_tells_an_unreadable_directory_from_a_refused_one,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::reading_deferred_output_again_checks_the_socket_folder_first,
-test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_failed_direct_restarts_cleanup_waits_while_the_agents_directory_is_refused
+test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_failed_direct_restarts_cleanup_waits_while_the_agents_directory_is_refused,
+review
 
 ### R-VAAC7: Live hosts
 

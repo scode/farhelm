@@ -475,3 +475,35 @@ async fn an_undone_replacement_cannot_report_for_the_restored_agent() {
         assert!(matches!(row.outcome, LastOutcome::Exited { .. }), "{row:?}");
     }
 }
+
+/// Even if no host can confirm the new agent, the next Replace must
+/// accept its identity and move forward. Use the same launch again so
+/// only the generation and agent ID distinguish the two attempts.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_unconfirmed_replacement_can_itself_be_replaced() {
+    for (from, next) in PAIRS {
+        for fault in [Fault::NotRestored, Fault::Unclear] {
+            let state = StateDir::new();
+            let sup = supervisor(&state, fault.seams(&state)).await;
+            let id = create(&sup, from).await;
+            let old = sup.store.session(&id).await.unwrap().unwrap();
+            let original = socket(&record(&sup, &id, old.generation), state.path(), from);
+            assert!(original.exists());
+            fault.fail(&sup, request(&sup, &id, next).await).await;
+            let failed = check_replacement(&sup, &old, next).await;
+            no_history(&sup, &id).await;
+
+            sup.replace_agent(request(&sup, &id, next).await)
+                .await
+                .unwrap();
+            fresh(&sup, &id, next).await;
+            let row = sup.store.session(&id).await.unwrap().unwrap();
+            assert_eq!(row.generation, failed.generation + 1);
+            assert!(row.agent_instance.is_some());
+            assert_ne!(row.agent_instance, failed.agent_instance);
+            assert_ne!(row.agent_instance, old.agent_instance);
+            assert_eq!(row.launch, failed.launch);
+            delete(&sup, &id, &original).await;
+        }
+    }
+}

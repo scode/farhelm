@@ -5,6 +5,10 @@ removing a cited rule; nothing here is a current rule.
 
 ## Hosts that cannot be used
 
+- 2027-01-01 (R-PJ6RK, R-6EKEX) A chat record can hide a terminal with no record of its own. In-place Replace needs the
+  terminal's socket for the same reason Delete does. When two terminals claim the same launch, a single socket can't
+  establish that both ended. See plan `replace-agent-in-supervisor`.
+
 - 2027-01-01 (R-PJ6RK) In-place Replace can change a terminal to a chat. The agent ID changes with it, preserving the
   reason a chat record can't name a terminal row's agent.
 

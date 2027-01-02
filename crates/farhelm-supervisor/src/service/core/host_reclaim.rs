@@ -611,6 +611,18 @@ impl Supervisor {
     /// also race a terminal Restart. Include its tabs while off the map
     /// and its old main socket even after the new one appears on the map.
     pub(super) async fn held_terminals(&self) -> Held {
+        self.held_terminals_except(None).await
+    }
+
+    /// Replace can take over its own unavailable main terminal. Exclude
+    /// just that handle. A tab of the very same session is still in use.
+    pub(crate) async fn other_terminals(&self, id: &str) -> HashSet<OsString> {
+        self.held_terminals_except(Some(id)).await.sockets
+    }
+
+    /// Exclude a main terminal at its source. Removing its name from
+    /// the result would also hide any other handle to the same socket.
+    async fn held_terminals_except(&self, except: Option<&str>) -> Held {
         let sessions = self.sessions.lock().await;
         let mut held = Held {
             sockets: self
@@ -640,10 +652,11 @@ impl Supervisor {
             }
         }
         for (id, entry) in sessions.iter() {
-            if let Some(name) = entry
-                .terminal
-                .as_ref()
-                .and_then(|host| host.socket().file_name())
+            if Some(id.as_str()) != except
+                && let Some(name) = entry
+                    .terminal
+                    .as_ref()
+                    .and_then(|host| host.socket().file_name())
             {
                 held.sockets.insert(name.to_os_string());
             }
@@ -906,6 +919,27 @@ impl Supervisor {
             let mut gone = self.gone_hosts.lock().unwrap_or_else(|e| e.into_inner());
             for host in registry.gone() {
                 gone.insert(host.name.clone());
+            }
+        }
+        // With only chat rows, reload never scanned for terminals. This
+        // scan sees unheld terminals even when a known session's launch
+        // record names one of them. Retain conflicts for Replace before
+        // spending the rest of the startup budget on socket removal.
+        if !registry.live().is_empty() {
+            let sessions = self.sessions.lock().await;
+            let mut claims = HashSet::new();
+            for host in registry.live() {
+                let tag = &host.tag;
+                if let HostRole::Agent { generation, .. } = tag.role
+                    && let Some(entry) = sessions.get(&tag.session_id)
+                    && (!claims.insert((&tag.session_id, generation))
+                        || entry.held_terminal_generation() == Some(generation))
+                {
+                    entry
+                        .session
+                        .duplicate_terminals
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                }
             }
         }
         let mut removals = remove_together(

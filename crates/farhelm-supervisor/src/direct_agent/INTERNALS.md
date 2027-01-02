@@ -62,7 +62,7 @@ reclaim do with agent hosts.
   interrupted preferred load (R-A6JEC), conversation and (on plain Restart) any persisted model/effort overrides, and
   ends the old host while keeping shell tabs (Restart with clears the overrides, refusal and unwind matrix in detail).
   An in-place Replace between directly integrated agents carries only the undelivered list with its warnings (detail,
-  R-6T2HM).
+  R-6T2HM). With consent to stop the agent whatever its state, proceed without what can't be read (R-FWBYQ).
 - R-BYFGV: Stop blocks new input except queue-only stops (R-HCKBW) atomically with its liveness and work check. Release
   the block on refusal or failure before the reap completes. Once reaped, keep it until the exit is observed. Stop
   sweeps the pinned child tree and keeps the runtime and host open for the final transcript. Delete preflights all
@@ -433,7 +433,8 @@ send those prompts to the replacement. Delete and a Replace that creates another
 list with the session.
 
 An in-place Replace reads the newest host where Restart would. When the new agent too is directly integrated, carry only
-the undelivered list with its warnings. Start a new record. Never send those prompts automatically.
+the undelivered list with its warnings. Start a new record. Never send those prompts automatically. With consent to stop
+the agent whatever its state, proceed without what can't be read (R-FWBYQ).
 
 Before the old agent is stopped, settle the session's terminal launches too (R-RZ3CE). Fence each start, accept only a
 gone host or the recorded agent launch, and pin its running child over the verified connection. Sweep the launch's scope
@@ -570,6 +571,7 @@ A refusal before the old runtime closes leaves its viewers attached (R-J75PP). D
 adopting the working host (R-K6QFQ).
 
 enforced_by: test:runtime/tests.rs::a_host_read_keeps_an_interrupted_load_even_after_exit,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::an_unreadable_chat_must_end_before_replacement,
 test:runtime/tests.rs::a_replacement_keeps_only_undelivered_prompts,
 test:runtime/tests.rs::a_replacement_warns_when_settling_drops_older_prompts,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_prompts.rs::a_replacement_chat_keeps_only_undelivered_prompts,

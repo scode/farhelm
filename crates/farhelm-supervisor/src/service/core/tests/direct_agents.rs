@@ -5268,7 +5268,7 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
             Stopped::DamagedCheckpoint => "can't read this session's saved conversation",
             Stopped::Tab => "terminal tab",
             Stopped::LaterLaunch => "later run",
-            Stopped::OtherAgent => "another agent",
+            Stopped::OtherAgent { .. } => "another agent",
             Stopped::MissingCheckpoint => "no saved conversation for this session here",
             Stopped::SaveFailed => "couldn't save",
             Stopped::Unusable => "can't restore",
@@ -11200,7 +11200,7 @@ const TAKEOVER_GRACE: Duration = Duration::from_secs(1);
 /// drops the runtime's connection and the runtime reconnects. Comparing the
 /// handle alone cannot see that: the runtime is the same one throughout.
 #[cfg(target_os = "linux")]
-struct LinkWatch {
+pub(super) struct LinkWatch {
     left: Arc<std::sync::atomic::AtomicBool>,
     status: tokio::sync::watch::Receiver<crate::direct_agent::runtime::DirectStatus>,
     task: tokio::task::JoinHandle<()>,
@@ -11210,7 +11210,7 @@ struct LinkWatch {
 impl LinkWatch {
     /// Start watching `runtime`, which must be connected now (asserted, as
     /// the premise every later check rests on).
-    fn start(runtime: &DirectAgentHandle) -> Self {
+    pub(super) fn start(runtime: &DirectAgentHandle) -> Self {
         use crate::direct_agent::runtime::Link;
         use std::sync::atomic::Ordering;
         assert_eq!(
@@ -11240,7 +11240,7 @@ impl LinkWatch {
 
     /// Assert the link never left `Connected` since [`Self::start`], given
     /// [`TAKEOVER_GRACE`] for a takeover the runtime has yet to notice.
-    async fn assert_stayed_connected(mut self, what: &str) {
+    pub(super) async fn assert_stayed_connected(mut self, what: &str) {
         use crate::direct_agent::runtime::Link;
         use std::sync::atomic::Ordering;
         let left_now = tokio::time::timeout(
@@ -12470,17 +12470,17 @@ async fn kill_until_gone(host: libc::pid_t, child: libc::pid_t) {
 /// An agent or terminal host held stopped with SIGSTOP for as long as this
 /// lives: it keeps its socket bound but answers nothing, as a wedged or
 /// debugger-stopped host does. Dropping it sends SIGCONT, so a test that
-/// fails before Delete ends the host leaves an ordinary running host for
+/// fails before the host ends leaves an ordinary running host for
 /// its state directory's cleanup, never a stopped one.
 #[cfg(target_os = "linux")]
-struct HeldStopped(crate::hosts::HostProcess);
+pub(super) struct HeldStopped(crate::hosts::HostProcess);
 
 #[cfg(target_os = "linux")]
 impl HeldStopped {
-    /// Stop `pid` and wait until the kernel reports it stopped (state `T`
+    /// Stop `host` and wait until the kernel reports it stopped (state `T`
     /// in `/proc/<pid>/stat`), since SIGSTOP lands asynchronously and the
     /// tests' premise is a host that answers nothing.
-    async fn stop(host: u32) -> Self {
+    pub(super) async fn stop(host: u32) -> Self {
         let held = Self::stop_now(host);
         held.until_stopped().await;
         held
@@ -16662,13 +16662,13 @@ async fn a_chat_cannot_adopt_another_agent_at_its_own_generation() {
                 matches!(
                     status.link,
                     Link::Unavailable {
-                        stopped: Some(Stopped::OtherAgent),
+                        stopped: Some(Stopped::OtherAgent { generation: 1 }),
                         ..
                     }
                 )
             })
             .await;
-            assert!(Stopped::OtherAgent.delete_ends_host());
+            assert!(Stopped::OtherAgent { generation: 1 }.delete_ends_host());
             assert!(!runtime.followed_a_run());
             let shown = entry_info(&sup.sessions.lock().await[&id]);
             assert_eq!(shown.status, SessionStatus::Unknown);
@@ -18011,17 +18011,25 @@ async fn a_refused_replace_reconnects_the_idle_chat_it_read() {
     use super::replace::{Surface::Chat, request, supervisor};
     use crate::direct_agent::runtime::tests::{agent_host_in, agent_host_info, opened_checkpoint};
     use crate::hosts::HostProcess;
+    use crate::service::status::{TerminalEvidence, entry_evidence, entry_info};
 
     let state = StateDir::new();
     let id = uuid::Uuid::new_v4().to_string();
     let mut row = direct_row(&id, 0);
     row.launch_scoped = false;
+    // An exit in a restored database can still leave a host we can't
+    // account for. The reboot proves launch 0 has no host, so consent
+    // to stop an idle agent gets as far as checking the later launches.
+    row.launch_boot_ended = true;
     row.outcome = LastOutcome::Exited {
         exit_code: Some(0),
         annotation: None,
     };
     plant_row(&state, row, None).await;
     let sup = supervisor(&state, scopeless_seams()).await;
+    let entry = sup.sessions.lock().await[&id].clone();
+    assert!(entry_info(&entry).agent_known_ended());
+    assert!(matches!(entry_evidence(&entry), TerminalEvidence::Absent));
 
     // Make the hosts visible only after startup, so Replace discovers
     // the later launches while the row still describes the old exit.

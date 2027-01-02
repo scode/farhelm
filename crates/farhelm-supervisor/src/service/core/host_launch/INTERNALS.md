@@ -64,12 +64,12 @@ CONTRACT.
   waypoint removal tried (failures reported with the launch error), its tree swept; its host record stays until the
   sweep and scope are settled.
 - R-6T2HM: Only a definitive failure of an in-place Replace can restore the previous agent, in one transaction at a
-  launch number past the failed one (kept later hosts in detail). Otherwise the new agent stays and shows nothing of the
-  old one except undelivered messages (limits in detail).
+  launch number past the failed one (kept later hosts and unknown sessions in detail). Otherwise the new agent stays and
+  shows nothing of the old one except undelivered messages (limits in detail).
 - R-H47Y8: Beyond R-KZ016, a definitive unwind tries to restore the previous outcome, `terminal_address` and old host as
   the session's terminal. Once an orderly stop has gathered the terminals, a placeholder goes back instead. If Restart
   or an in-place Replace kept a host from a launch later than the row's, the row stays launching with no address
-  (R-6EKEX).
+  (R-6EKEX). Never restore a host already ended or belonging to another agent.
 - R-ZWW0Y: Beyond R-KZ016, if the replacement's end, scope or tree cleanup cannot be confirmed, the new generation keeps
   its launching row and record; the old host stays reachable by its record.
 - R-XKDVE: A retry that finds the current generation's recorded host gone keeps the launch record until sweep and scope
@@ -86,7 +86,7 @@ CONTRACT.
   host is superseded.
 - R-SC37A: Every reload, after committing, ends each unclaimed live agent terminal host whose terminal session has a
   confirmed launch at a later generation on another socket, and removes its launch record. Leave hosts of the other kind
-  to Restart or Delete (limits in detail).
+  to Restart, Delete or an in-place Replace (limits in detail).
 
 **Startup retry of a deleted session's Restart cleanup**
 
@@ -272,9 +272,9 @@ test:crates/farhelm-supervisor/src/store.rs::a_relaunch_generation_cannot_wrap_o
 
 Records of generations earlier than the held host's belong to hosts a confirmed later launch replaced, whose programs
 were already stopped. A wedged one must not hold up a terminal Restart. Its settle (R-RZ3CE) takes only records after
-the held host's generation. Earlier chat hosts are left to Delete alone, since startup never ends them (R-SC37A). The
-held host's own record is removed with that host once this Restart's replacement is published and its end confirmed
-(R-5S878).
+the held host's generation. Startup never ends earlier chat hosts. Delete can end them, as can an in-place Replace when
+recovering a lost agent (R-SC37A, R-FWBYQ). The held host's own record is removed with that host once this Restart's
+replacement is published and its end confirmed (R-5S878).
 
 A directly integrated agent's Restart is not bound by this: it settles every record but its runtime's host's, earlier
 ones included (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832; R-RZ3CE).
@@ -289,6 +289,8 @@ cells they share hold the tab runtimes (R-46B1R).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::replace_keeps_the_session_and_its_running_tab,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::replace_leaves_a_frozen_tab_and_a_damaged_tab_record_alone,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::replace_sweeps_a_missing_hosts_scope_and_leaves_tab_scopes_alone,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::restarting_the_agent_leaves_a_tab_attached_running_and_unswept
 
 ### R-E956A: Reading the old host's history
@@ -383,7 +385,8 @@ test:crates/farhelm/tests/e2e/host_relaunches.rs::an_unusable_replacement_host_i
 Only a definitive failure restores the previous agent. Restore its ID, launch, title, conversation, choices, outcome and
 address in one transaction. Clear what authorized only its last launch and what the failed agent wrote there (R-7YANS).
 Restore notifications displaced by the failed launch's own (R-2S0ZX). As after a Restart, leave the outcome launching
-and the address empty if a host of a launch later than the row's was kept (R-C0AHZ, R-6EKEX).
+and the address empty if a host of a launch later than the row's was kept (R-C0AHZ, R-6EKEX). Never contact a host
+already ended. A session whose agent was unknown is unknown again in memory, even when only settlement revealed it.
 
 Advance the launch number to one past the failed launch's so nothing it left (a late report, a failure file, its launch
 record) can count as the restored agent's. Use that number in the restored entry and any reopened runtime.
@@ -397,6 +400,10 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/replace_failures.rs::an_undone_replacement_cannot_report_for_the_restored_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_failures.rs::replacement_keeps_the_new_agent_when_recovery_cannot_restore_the_old_one,
 test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::undo_restores_a_restartable_agent_past_the_failed_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_mixed.rs::a_failed_replace_leaves_another_agents_session_unknown_and_retryable,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_mixed.rs::undo_keeps_an_unrecorded_terminal_unavailable,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_sources.rs::undo_keeps_the_terminal_of_an_unconfirmed_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::replace_ends_a_silent_chat_host,
 test:crates/farhelm-supervisor/src/store.rs::replacement_and_undo_account_for_every_session_column,
 test:crates/farhelm-supervisor/src/store.rs::replacement_undo_recovers_the_whole_notification_history, review
 
@@ -411,8 +418,12 @@ takes that newer host instead of ending it as superseded (R-SC37A). The restored
 back only before an orderly stop gathers the host terminals; otherwise a placeholder goes back, with its runtime
 stopped. A runtime the restored entry does not hold is stopped.
 
+An in-place Replace's undo does the same unless it ended the previous host before opening the launch or the host isn't
+the previous agent's. Then restore the record alone, with an unavailable handle for the terminal if its socket is known.
+
 enforced_by:
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_refused_replacement_keeps_the_previous_host_for_this_and_the_next_supervisor,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::replace_ends_a_silent_terminal,
 test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::undo_restores_a_restartable_agent_past_the_failed_launch,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::undo_after_restore_keeps_the_surviving_later_terminal,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_failed_host_restart_after_a_stop_began_restores_a_placeholder
@@ -512,11 +523,13 @@ was already stopped by the restart; a descendant that survives the host's hangup
 sweep. Reload runs it (`crates/farhelm-supervisor/src/service/core/host_handover.rs`).
 
 Never superseded: the current generation's host, a host the scan could not read, or a tab's host (its tag names a tab,
-not a launch generation). Leave a terminal host in a directly integrated agent's session for that session's next Restart
-or Delete. A directly integrated agent's own hosts are outside the scan. Its Restart ends the old one itself. If a crash
-left one running, the next Restart settles it (R-BQ832), as does Delete (R-BYFGV). In a terminal session Restart ends
-such a host only if its launch is newer than the held terminal's or no terminal is held (R-RZ3CE). Otherwise only Delete
-ends it.
+not a launch generation). Leave a terminal host in a directly integrated agent's session for that session's next
+Restart, Delete or in-place Replace. A directly integrated agent's own hosts are outside the scan. Its Restart ends the
+old one itself. If a crash left one running, the next Restart settles it (R-BQ832), as does Delete (R-BYFGV).
+
+In a terminal session Restart ends such a host only if its launch is newer than the held terminal's or no terminal is
+held (R-RZ3CE). Delete checks the record regardless. An in-place Replace also checks a competing record at the held
+launch (R-RZ3CE) and settles even earlier chat hosts when recovering a lost agent (R-FWBYQ).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/host_handover.rs::an_earlier_agent_host_is_superseded_only_by_a_confirmed_later_launch,

@@ -4,6 +4,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## An in-place Replace
 
+- 2027-01-01 (R-FWBYQ, R-RZ3CE, R-6T2HM) An unknown agent can have work in a host the session never adopted. With
+  consent to stop it regardless, the supervisor can end that host as Delete would. This includes earlier chat hosts that
+  a terminal Restart leaves to Delete (R-R68CG, R-SC37A). Undo can put back the record but can't make the old status
+  trustworthy. A request from another agent still can't displace a different agent found at or above the session's
+  launch number.
+
 - 2027-01-01 (R-FWBYQ, R-VYRDE, R-9QPBX, R-RZ3CE, R-9A5TQ) A terminal can replace a chat and vice versa. The old agent's
   kind decides which hosts to settle. The new agent gets a new host. Even if the row disappears, each host keeps its own
   cleanup rules. Tabs belong to the session throughout.

@@ -702,7 +702,7 @@ pub(super) fn entry_info_and_failed_run(
     entry: &SessionEntry,
 ) -> (SessionInfo, Option<farhelm_proto::FailedRun>) {
     let direct = entry.direct.as_ref().map(DirectAgentHandle::reading);
-    project_entry(entry, direct.as_ref())
+    project_entry(entry, direct.as_ref(), true)
 }
 
 /// The last observation from a gone host, if no newer report supersedes
@@ -764,7 +764,17 @@ pub(super) fn entry_info_with_direct(
     entry: &SessionEntry,
     reading: Option<&DirectReading>,
 ) -> SessionInfo {
-    project_entry(entry, reading).0
+    project_entry(entry, reading, true).0
+}
+
+/// For an in-place bulk Replace only. A failed tab listing can hide
+/// an agent's exit from the public row. That exit still counts when
+/// judging whether the agent alone can be replaced.
+pub(super) fn agent_info_with_direct(
+    entry: &SessionEntry,
+    reading: Option<&DirectReading>,
+) -> SessionInfo {
+    project_entry(entry, reading, false).0
 }
 
 /// Resolve failure precedence once for the listing and the run guard.
@@ -772,6 +782,7 @@ pub(super) fn entry_info_with_direct(
 fn project_entry(
     entry: &SessionEntry,
     reading: Option<&DirectReading>,
+    include_tabs: bool,
 ) -> (SessionInfo, Option<farhelm_proto::FailedRun>) {
     let continues_none = reading.is_some_and(|direct| direct.continues_none);
     let direct = reading.map(|direct| &direct.status);
@@ -845,16 +856,21 @@ fn project_entry(
     // so a listing racing recovery either hides the exit or sees the recovered
     // shells. Pairing an old empty list with a newly cleared flag could let
     // Uninstall treat a session with a running shell as finished.
-    let unread_tabs = entry
-        .session
-        .unread_tabs
-        .load(std::sync::atomic::Ordering::Acquire);
+    let unread_tabs = include_tabs
+        && entry
+            .session
+            .unread_tabs
+            .load(std::sync::atomic::Ordering::Acquire);
     // Tabs are not stored anywhere at all (`SessionInfo::tabs`): the list is
     // the session's own cell, in the order they were opened. An exited one
     // is hidden: R-X6VMT reaps a tab whose process exited, and the ticker's
     // reap may lag this reply by a tick — hiding the corpse here is what
     // keeps the listing honest in that window.
-    info.tabs = super::core::listed_host_tabs(&entry.session.host_tabs, false);
+    if include_tabs {
+        info.tabs = super::core::listed_host_tabs(&entry.session.host_tabs, false);
+    } else {
+        info.tabs.clear();
+    }
     let (mut status, mut annotation) = session_status(entry, direct);
     let launch_error = entry
         .run

@@ -2,6 +2,12 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Replacing a lost agent
+
+- 2027-01-01 (R-1P2ZG, R-JTD92, R-FYA95) The maintainer's decision to allow replacement of a lost agent (R-FWBYQ) needs
+  unconditional Delete's ability to end a silent host. That consent covers only agents. A connection can displace a tab
+  even without a shutdown request, so the supervisor has to exclude held sockets first.
+
 ## Stop consent
 
 - 2026-12-28 (R-JGQCF) The maintainer chose to reject new messages once Stop finds an idle chat agent. Otherwise a

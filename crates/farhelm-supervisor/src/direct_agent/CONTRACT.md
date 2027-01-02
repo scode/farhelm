@@ -700,7 +700,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   headers even if false or null. Keep all previous readers.
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
-  or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
+  or unfittable event in a readable checkpoint becomes one notice, never a silent gap. With a tag identifying this
+  session, an explicit Delete or an in-place Replace with consent to stop the agent whatever its state can still end the
+  host (R-FYA95).
 - R-PS4ZX: Checkpoints stay under the 16 MiB slot including the current compaction (shedding oldest transcript past 2
   MiB / 8192 events and fitting tool events before keeping; meta and plan updates are cut live and not kept, and
   optional context gives way first at size limits). The prompt record and undelivered list are bounded separately
@@ -1408,13 +1410,15 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_one_
 
 A newer supervisor may have written it, and the agent may still be working. The runtime reports authoritative Unknown
 unless an Error outcome applies (R-N0Z5E, R-BDDCN), sends the host no input, writes no checkpoint over it and never
-shuts it down. The host's tag can still identify the launch for an explicit Delete (R-KMFRF, R-JGQCF). Restored blobs
-are untrusted (R-N3SAM, R-VTYRT, R-4QTDA): a malformed, truncated or hostile blob is refused without a panic, and an
-event inside it that this build cannot read, or cannot fit to the event bound (R-PS4ZX), becomes one notice while the
-rest are kept, never a silent gap.
+shuts it down. Once the host's tag reads as this session's, an explicit Delete or an in-place Replace with consent to
+stop the agent whatever its state can still end it (R-FYA95, R-KMFRF, R-JGQCF). Restored blobs are untrusted (R-N3SAM,
+R-VTYRT, R-4QTDA): a malformed, truncated or hostile blob is refused without a panic, and an event inside it that this
+build cannot read, or cannot fit to the event bound (R-PS4ZX), becomes one notice while the rest are kept, never a
+silent gap.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unreadable_checkpoint_leaves_the_host_alone,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::a_refused_chat_overrides_an_earlier_exit,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::malformed_blobs_are_unreadable,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::corrupted_and_truncated_blobs_never_panic,
 test:claude/mod.rs::adoption_checks_allow_writes,
@@ -1426,7 +1430,8 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_ch
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_tool_body_is_fitted_valid,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_body_of_cut_diffs_is_fitted_valid,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_unbounded_counters_and_identifiers,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_a_state_whose_parts_contradict_each_other
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_a_state_whose_parts_contradict_each_other,
+review
 
 ### R-PS4ZX: Compact checkpoints
 

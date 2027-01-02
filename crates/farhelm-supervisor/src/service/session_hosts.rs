@@ -5,6 +5,8 @@
 //!
 //! A single tab's Close shares the check of one recorded host and its
 //! end. [`RecordFor`] limits that check to the tab (R-W9XEF).
+//! An in-place Replace of a lost agent uses [`ReplacementHosts`] to keep
+//! Delete's checks and shutdown connections while excluding every tab.
 //!
 //! A host outlives its program (it keeps the final screen until it is shut
 //! down, the plan's D-17) and carries no session marker, so neither the
@@ -206,8 +208,8 @@ use anyhow::Context as _;
 use tracing::{debug, warn};
 
 use super::core::{
-    AgentLaunchRecord, AtAgentRecord, AtRecordedSocket, HostTab, LaunchHostRecord, Supervisor,
-    agent_host_tag_refusal, fence_agent_record_start, look_up_agent_record,
+    AgentLaunchRecord, AtAgentRecord, AtRecordedSocket, HostTab, LaunchHostRecord, SessionEntry,
+    Supervisor, agent_host_tag_refusal, fence_agent_record_start, look_up_agent_record,
 };
 use crate::direct_agent::DirectAgentHandle;
 use crate::direct_agent::runtime::{agent_client_problem, request_cause};
@@ -414,6 +416,9 @@ enum RecordedAgentHost {
     Ours {
         socket: PathBuf,
         connection: Box<AgentConnection>,
+        /// Delete accepts every role in this session. Replace also needs
+        /// the role and agent ID from the answer that established ownership.
+        tag: Vec<u8>,
         child: Option<ProcessRoot>,
     },
 }
@@ -571,7 +576,7 @@ pub(super) struct DeleteRecords {
 
 /// One complete listing supplies both the hosts to settle and the numbers a
 /// replacement must avoid. A failed start can leave only a status or spec.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct LaunchFiles {
     pub(super) records: Vec<PathBuf>,
     pub(super) highest: Option<i64>,
@@ -579,7 +584,248 @@ pub(super) struct LaunchFiles {
     pub(super) has_profile_record: bool,
 }
 
+/// A launch has just one record. Even unconditional consent can't
+/// account for a second terminal at that number.
+pub(super) const DUPLICATE_TERMINALS: &str = "Farhelm found two terminals for the same launch. Check the session before trying Replace again.";
+
+/// Everything a lost agent left for the caller to sweep, and the checked
+/// connections to end afterwards. Include even a dead host's launch number
+/// because it may still have a live scope. The caller checks the chat
+/// runtime's pin at close and adds any pin left over from a failed Create.
+pub(super) struct ReplacementHosts {
+    pub(super) roots: Vec<ProcessRoot>,
+    pub(super) generations: Vec<i64>,
+    pub(super) highest: Option<i64>,
+    records: Vec<PathBuf>,
+    hosts: SessionHosts,
+    allow_other_agent: bool,
+}
+
+/// Only an agent may be stopped. An agent requesting the replacement
+/// also needs the current and later launches to agree with the row,
+/// even if the program already exited. The two host kinds can't belong
+/// to the same agent, even on old tags with no agent ID.
+#[derive(Clone, Copy)]
+struct ReplacementTarget<'a> {
+    entry: &'a SessionEntry,
+    allow_other_agent: bool,
+}
+
+impl ReplacementTarget<'_> {
+    /// A silent host gives us only the launch record. A change of
+    /// kind implies a change of agent. A later launch of the same
+    /// kind could also belong to a new agent. Losing the connection
+    /// to the confirmed launch itself is still allowed (R-FWBYQ).
+    fn check_unreadable(self, path: &std::path::Path, chat: bool) -> anyhow::Result<()> {
+        if self.allow_other_agent {
+            return Ok(());
+        }
+        let generation = recorded_generation(path)
+            .ok_or_else(|| anyhow::anyhow!(damaged_record_message(path, true)))?;
+        if generation > self.entry.generation
+            || (generation == self.entry.generation
+                && chat != super::core::runs_direct(self.entry.info.agent_kind))
+        {
+            anyhow::bail!(
+                "Only the app can replace this session because another agent may have used it."
+            );
+        }
+        Ok(())
+    }
+
+    /// Return the launch to sweep. A restored database can be older than
+    /// the launch the host reports, even if only the socket survived.
+    fn check(self, role: &HostRole, chat: bool) -> anyhow::Result<i64> {
+        let HostRole::Agent { generation, .. } = role else {
+            anyhow::bail!("The saved agent address belongs to a terminal tab.");
+        };
+        if !self.allow_other_agent
+            && *generation >= self.entry.generation
+            && (chat != super::core::runs_direct(self.entry.info.agent_kind)
+                || !role.is_agent_instance(self.entry.agent_instance.as_deref()))
+        {
+            anyhow::bail!(
+                "Only the app can replace this session because another agent has used it."
+            );
+        }
+        Ok(*generation)
+    }
+
+    /// A failed runtime shutdown without a known process needs a fresh
+    /// tag. Delete can end a tab at that socket. Replace must leave it
+    /// alone, so keep the checked connection until shutdown (R-1THJK).
+    async fn end_terminal(self, sup: &Supervisor, host: &HostTerminal) -> anyhow::Result<()> {
+        let result = sup.end_runtime_host(host, host.socket()).await;
+        if result.is_ok() || host.adopted_process().is_some() {
+            return result.map_err(anyhow::Error::msg);
+        }
+        let socket = sup.placeholder_socket(host)?;
+        crate::hosts::existing_hosts_dir(&std::path::absolute(&sup.state_dir)?)?;
+        let checked = settle_by_tag(
+            &self.entry.info.id,
+            socket,
+            Some("the main terminal cannot be read"),
+        )
+        .await?;
+        if let RecordedHost::Ours { tag, .. } = &checked {
+            self.check(&tag.role, false)?;
+        }
+        checked.end(sup).await.map_err(anyhow::Error::msg)
+    }
+}
+
+/// A launch number survives in the file name even when the host
+/// can't tell us which agent it ran. Tab records have no such number.
+fn recorded_generation(path: &std::path::Path) -> Option<i64> {
+    match crate::launch::parse_launch_file_name(path.file_name()?.to_str()?)?.1 {
+        crate::launch::LaunchFileOf::Launch(generation) => Some(generation),
+        crate::launch::LaunchFileOf::Tab(_) => None,
+    }
+}
+
+impl ReplacementHosts {
+    /// Preflight includes the runtime even when no launch record names
+    /// it. When settling only a chat's spare hosts, the runtime belongs
+    /// to the ordinary stop and stays available for undo.
+    pub(super) fn exclude_chat_runtime(&mut self) {
+        self.hosts
+            .agent_hosts
+            .retain(|host| !matches!(host, RecordedAgentHost::Held { .. }));
+    }
+
+    /// Call only after confirming the sweep and closing the chat runtime.
+    /// Keep all records on an unconfirmed end so a retry can find every
+    /// host again, even one that didn't answer at preflight.
+    pub(super) async fn end(
+        mut self,
+        sup: &Supervisor,
+        entry: &SessionEntry,
+    ) -> anyhow::Result<()> {
+        let chats = self.hosts.take_agent_hosts();
+        let target = ReplacementTarget {
+            entry,
+            allow_other_agent: self.allow_other_agent,
+        };
+        self.hosts
+            .end_checked(sup, entry.terminal.clone(), Some(target))
+            .await
+            .map_err(anyhow::Error::msg)?;
+        chats
+            .end_checked(sup, sup.timeouts.delete_host_end, true, Some(target))
+            .await
+            .map_err(anyhow::Error::msg)?;
+        super::core::retire_gone_launch_records(self.records).await;
+        Ok(())
+    }
+}
+
 impl Supervisor {
+    /// Apply unconditional Delete's checks to the agent alone. A terminal
+    /// discovered without a record still needs its own tag check. Use the
+    /// caller's listing so a retry through this path after a failed history
+    /// read covers exactly the launches we were trying to recover.
+    pub(super) async fn replacement_hosts(
+        &self,
+        entry: &SessionEntry,
+        mut files: LaunchFiles,
+        allow_other_agent: bool,
+    ) -> anyhow::Result<ReplacementHosts> {
+        use super::core::DeleteMode;
+        let mut generations = Vec::new();
+        files.records.retain(|path| {
+            if let Some(generation) = recorded_generation(path) {
+                generations.push(generation);
+                true
+            } else {
+                false
+            }
+        });
+        let mode = if allow_other_agent {
+            DeleteMode::Ordinary
+        } else {
+            DeleteMode::AgentReplace
+        };
+        let target = ReplacementTarget {
+            entry,
+            allow_other_agent,
+        };
+        let mut hosts = self
+            .check_selected_hosts(
+                &entry.info.id,
+                entry.terminal.as_ref(),
+                entry.direct.as_ref(),
+                Vec::new(),
+                self.timeouts.delete_host_end,
+                mode,
+                &mut None,
+                Some((files.records.clone(), target)),
+            )
+            .await?;
+
+        // The launch numbers used to select scopes below can repeat.
+        // Check terminal tags separately before deduplicating them. A
+        // placeholder can lead us to an otherwise unrecorded terminal.
+        let mut terminals = std::collections::HashMap::new();
+        if let Some(host) = &entry.terminal
+            && let Some(tag) = host.tag()
+        {
+            let generation = target.check(&tag.role, false)?;
+            terminals.insert(generation, host.socket().file_name());
+            generations.push(generation);
+        }
+        for host in &hosts.hosts {
+            if let RecordedHost::Ours { tag, socket, .. } = host {
+                let generation = target.check(&tag.role, false)?;
+                let name = socket.file_name();
+                anyhow::ensure!(
+                    terminals
+                        .insert(generation, name)
+                        .is_none_or(|other| other == name),
+                    DUPLICATE_TERMINALS
+                );
+                generations.push(generation);
+            }
+        }
+        for host in &hosts.agent_hosts {
+            if let RecordedAgentHost::Ours { tag, .. } = host {
+                let tag = HostTag::decode(tag).map_err(|why| anyhow::anyhow!("{why}"))?;
+                generations.push(target.check(&tag.role, true)?);
+            }
+        }
+        // No tab records or handles participated, and every readable tag
+        // passed the role check. Only agent roots can come back here.
+        let mut roots = hosts
+            .checked_roots(UnreadTabs::End, "replacing the agent")
+            .await?
+            .agents;
+        if let Some(host) = &entry.terminal {
+            // A runtime may have lost its host during settlement. A
+            // startup placeholder was already checked by record or tag.
+            let status = host.status();
+            if matches!(status.liveness, Liveness::Unavailable { peer: None, .. })
+                && !host.is_startup_placeholder()
+                && host.adopted_process().is_none()
+                && !hosts.checked_by_tag(host)
+            {
+                anyhow::bail!("The main terminal can't be read and its process is not known.");
+            }
+            roots.extend(status.pinned_child_root().map_err(anyhow::Error::msg)?);
+        }
+        if let Some(path) = hosts.damaged.first() {
+            anyhow::bail!(damaged_record_message(path, true));
+        }
+        generations.sort_unstable();
+        generations.dedup();
+        Ok(ReplacementHosts {
+            roots,
+            highest: files.highest.max(generations.last().copied()),
+            generations,
+            records: files.records,
+            hosts,
+            allow_other_agent,
+        })
+    }
+
     /// Read without fencing a first stage or contacting a host. When the
     /// launch is unconfirmed, even fencing it can stop the very program
     /// the user hasn't agreed to stop (R-MARCS, R-SBZ3E).
@@ -594,8 +840,14 @@ impl Supervisor {
     /// directory checks. The read-only preflight above cannot settle
     /// any of them and checks both directories (R-JTD92).
     async fn read_delete_records(&self, id: &str) -> anyhow::Result<DeleteRecords> {
+        Self::read_host_records(self.launch_records_of(id).await?).await
+    }
+
+    /// Require a regular file even when the caller has already read the
+    /// directory for another purpose. Replace passes only agent records.
+    async fn read_host_records(paths: Vec<PathBuf>) -> anyhow::Result<DeleteRecords> {
         let mut records = DeleteRecords::default();
-        for path in self.launch_records_of(id).await? {
+        for path in paths {
             // Never follow a symlink or wait on a FIFO. Force can
             // unlink either one, but removing a directory would require
             // a different operation, outside Delete's authority.
@@ -681,6 +933,28 @@ impl Supervisor {
         mode: super::core::DeleteMode,
         observed: &mut Option<PlaceholderAgent>,
     ) -> anyhow::Result<SessionHosts> {
+        self.check_selected_hosts(
+            session_id, agent, direct, tabs, budget, mode, observed, None,
+        )
+        .await
+    }
+
+    /// Delete passes the tab handles and reads every record. Replace
+    /// passes no handles for tabs and supplies only agent record paths.
+    /// Keep the lifecycle claim through the sweep and shutdown.
+    #[allow(clippy::too_many_arguments)]
+    async fn check_selected_hosts(
+        &self,
+        session_id: &str,
+        agent: Option<&HostTerminal>,
+        direct: Option<&DirectAgentHandle>,
+        tabs: Vec<HostTab>,
+        budget: Duration,
+        mode: super::core::DeleteMode,
+        observed: &mut Option<PlaceholderAgent>,
+        replacement: Option<(Vec<PathBuf>, ReplacementTarget<'_>)>,
+    ) -> anyhow::Result<SessionHosts> {
+        let (agent_paths, target) = replacement.unzip();
         *observed = None;
         let deadline = tokio::time::Instant::now() + budget;
         // A startup placeholder (`HostTerminal::is_startup_placeholder`)
@@ -709,7 +983,29 @@ impl Supervisor {
             terminals,
             agents: agent_records,
             damaged,
-        } = self.read_delete_records(session_id).await?;
+        } = match agent_paths {
+            None => self.read_delete_records(session_id).await?,
+            Some(paths) => {
+                let records = Self::read_host_records(paths).await?;
+                // Even a placeholder can name a socket another session
+                // holds. Connecting to check its tag would take it over.
+                let protected = self.other_terminals(session_id).await;
+                for socket in records
+                    .terminals
+                    .iter()
+                    .map(|(_, record)| self.recorded_socket(record))
+                    .chain(agent.map(|host| Ok(host.socket().to_owned())))
+                {
+                    if socket?
+                        .file_name()
+                        .is_some_and(|name| protected.contains(name))
+                    {
+                        anyhow::bail!("the recorded terminal is still in use");
+                    }
+                }
+                records
+            }
+        };
         if mode == super::core::DeleteMode::AgentReplace {
             // Delete can fence a first stage by signalling it. Check
             // every record before settling any of them, even one whose
@@ -865,7 +1161,15 @@ impl Supervisor {
         let mut agent_hosts = Vec::new();
         for ((path, _), settled) in agent_records.iter().zip(agent_settled) {
             match settled {
-                Some(host) => agent_hosts.push(host?),
+                Some(host) => {
+                    let host = host?;
+                    if let Some(target) = target
+                        && matches!(host, RecordedAgentHost::Unreadable { .. })
+                    {
+                        target.check_unreadable(path, true)?;
+                    }
+                    agent_hosts.push(host);
+                }
                 None => {
                     warn!(record = %path.display(), "agent check timed out");
                     anyhow::bail!(
@@ -892,7 +1196,15 @@ impl Supervisor {
         let mut hosts = Vec::new();
         for ((path, _, _), settled) in records.iter().zip(settled.by_ref()) {
             match settled {
-                Some(host) => hosts.push(host?),
+                Some(host) => {
+                    let host = host?;
+                    if let Some(target) = target
+                        && matches!(host, RecordedHost::Unreadable { .. })
+                    {
+                        target.check_unreadable(path, false)?;
+                    }
+                    hosts.push(host);
+                }
                 None => anyhow::bail!(
                     "the terminal host recorded in {} could not be settled within {budget:?}",
                     path.display()
@@ -986,6 +1298,7 @@ impl Supervisor {
                 info,
             } => match agent_host_tag_refusal(&info.tag, session_id) {
                 None => {
+                    let tag = info.tag;
                     // The connection started no stream and sent no input,
                     // so no record can come before a reply.
                     let (child, info) = pin_child(&mut *connection).await.map_err(|error| {
@@ -1008,6 +1321,7 @@ impl Supervisor {
                     Ok(RecordedAgentHost::Ours {
                         socket,
                         connection,
+                        tag,
                         child,
                     })
                 }
@@ -1466,6 +1780,16 @@ impl SessionHosts {
         &mut self,
         unread: UnreadTabs,
     ) -> anyhow::Result<HostSweepRoots> {
+        self.checked_roots(unread, "deleting").await
+    }
+
+    /// Pin the same children for both operations. Which records took
+    /// part in preflight determines which agents and tabs they can reach.
+    async fn checked_roots(
+        &mut self,
+        unread: UnreadTabs,
+        action: &str,
+    ) -> anyhow::Result<HostSweepRoots> {
         let mut roots = HostSweepRoots::default();
         let mut unverified = None;
         for tab in self.tabs.iter().chain(&self.placeholder_tabs) {
@@ -1528,7 +1852,7 @@ impl SessionHosts {
             };
             let (child, info) = pin_child(&mut **connection).await.with_context(|| {
                 format!(
-                    "reading the terminal host at {} before deleting",
+                    "reading the terminal host at {} before {action}",
                     socket.display()
                 )
             })?;
@@ -1571,7 +1895,7 @@ impl SessionHosts {
                 Err(why) => {
                     warn!(socket = %socket.display(), %why, "agent recheck failed");
                     anyhow::bail!(
-                        "could not check the agent (process {}) before deleting ({why}). \
+                        "could not check the agent (process {}) before {action} ({why}). \
                          Farhelm cannot confirm that its process tree was cleaned up",
                         child.pid
                     )
@@ -1893,6 +2217,23 @@ impl SessionHosts {
         sup: &Supervisor,
         agent: Option<HostTerminal>,
     ) -> Result<(), String> {
+        self.end_checked(sup, agent, None).await
+    }
+
+    /// A held terminal may lose its connection after preflight. Keep the
+    /// caller's authority over the fallback connection as narrow as it was
+    /// over the checked hosts.
+    async fn end_checked(
+        self,
+        sup: &Supervisor,
+        agent: Option<HostTerminal>,
+        replacement: Option<ReplacementTarget<'_>>,
+    ) -> Result<(), String> {
+        let action = if replacement.is_some() {
+            "Replace"
+        } else {
+            "Delete"
+        };
         let deadline = tokio::time::Instant::now() + self.budget;
         let session_id = self.session_id.as_str();
         // Held here by tests, standing in for an end that does not finish.
@@ -1919,7 +2260,7 @@ impl SessionHosts {
                     .any(|host| host.socket().file_name() == agent.socket().file_name());
                 if !settled && !unnamed_after_damage(&agent, &self.damaged) {
                     return Err(format!(
-                        "the terminal host at {} was never settled for this Delete, so it may \
+                        "the terminal host at {} was never settled for this {action}, so it may \
                          still run",
                         agent.socket().display()
                     ));
@@ -1936,7 +2277,13 @@ impl SessionHosts {
             sockets.push(socket.clone());
             endings.push(Box::pin(async move {
                 gate().await;
-                sup.end_launch_host(Some(&agent), &socket, session_id).await
+                match replacement {
+                    Some(target) => target
+                        .end_terminal(sup, &agent)
+                        .await
+                        .map_err(|error| format!("{error:#}")),
+                    None => sup.end_launch_host(Some(&agent), &socket, session_id).await,
+                }
             }));
         }
         for tab in &self.tabs {
@@ -1971,7 +2318,7 @@ impl SessionHosts {
                     socket.display()
                 )),
                 None => Some(format!(
-                    "the terminal host at {} was not confirmed ended within Delete's budget for \
+                    "the terminal host at {} was not confirmed ended within {action}'s budget for \
                      its terminal hosts",
                     socket.display()
                 )),
@@ -2017,6 +2364,18 @@ impl SessionAgentHosts {
         budget: Duration,
         unguarded: bool,
     ) -> Result<(), String> {
+        self.end_checked(sup, budget, unguarded, None).await
+    }
+
+    /// Only the runtime's own connection needs another ownership check.
+    /// All other answering hosts stay on their preflight connections.
+    async fn end_checked(
+        self,
+        sup: &Supervisor,
+        budget: Duration,
+        unguarded: bool,
+        replacement: Option<ReplacementTarget<'_>>,
+    ) -> Result<(), String> {
         let deadline = tokio::time::Instant::now() + budget;
         let session_id = self.session_id.as_str();
         type Ending<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
@@ -2027,8 +2386,24 @@ impl SessionAgentHosts {
                 RecordedAgentHost::Held { socket, adopted } => {
                     sockets.push(socket.clone());
                     endings.push(Box::pin(async move {
-                        sup.end_agent_host_adopted(&socket, session_id, adopted, unguarded)
-                            .await
+                        match replacement {
+                            Some(ReplacementTarget {
+                                entry,
+                                allow_other_agent,
+                            }) => {
+                                sup.end_agent_host_adopted_for_replace(
+                                    &socket,
+                                    entry,
+                                    adopted,
+                                    allow_other_agent,
+                                )
+                                .await
+                            }
+                            None => {
+                                sup.end_agent_host_adopted(&socket, session_id, adopted, unguarded)
+                                    .await
+                            }
+                        }
                     }));
                 }
                 RecordedAgentHost::Unreadable { socket, peer, why } => {

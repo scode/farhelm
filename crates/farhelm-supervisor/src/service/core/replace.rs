@@ -2,8 +2,9 @@
 //! launch of its own. Check the settings as for Create. Unlike Restart,
 //! we need neither a usable conversation nor a way to resume the old
 //! agent. Even identical settings start fresh unless the caller names a
-//! conversation. For now only the app's single-session form is accepted,
-//! and only for an agent the supervisor can account for.
+//! conversation. A bulk request has to leave a resumable session alone.
+//! An agent can deliberately replace one, but can't interrupt another
+//! command or an unfinished start to do it.
 //!
 //! The old agent decides how to stop. The new one decides how to start.
 //! Both go through the same relaunch and undo as Restart, with a different
@@ -24,7 +25,7 @@ use super::{
     validate_launch_start,
 };
 use crate::recipe_credentials::RecipeCredentials;
-use crate::service::status;
+use crate::service::{session_hosts, status};
 use crate::store::LastOutcome;
 
 /// Who requested the replacement determines which preconditions apply.
@@ -51,6 +52,33 @@ pub(crate) enum Consent {
     Ended,
     Idle,
     Always,
+}
+
+/// Only these two observations during ordinary settlement warrant
+/// trying the stronger cleanup. A failed pin, for instance, must refuse
+/// even if the caller is willing to stop a working agent.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum NeedsCleanup {
+    #[error(
+        "Another agent started in this session after the one shown. Farhelm couldn't replace it."
+    )]
+    OtherAgent,
+    #[error(
+        "Farhelm can't tell whether the agent is still running. Check the session and try again."
+    )]
+    Unreadable,
+}
+
+/// The tabs can make a session show as unknown on their own. Nothing
+/// about a tab grants permission to end an unreadable agent host.
+pub(super) fn unknown_agent(entry: &SessionEntry) -> bool {
+    matches!(
+        status::entry_evidence(entry),
+        status::TerminalEvidence::Unattributed
+    ) || matches!(
+        *entry.run.outcome.lock().expect("outcome mutex poisoned"),
+        LastOutcome::Launching
+    )
 }
 
 impl Consent {
@@ -101,7 +129,7 @@ pub(crate) struct ReplaceRequest {
     pub(crate) consent: Consent,
     pub(crate) failed_run: Option<FailedRun>,
     /// The real path the caller approved, even for a session that
-    /// predates recording the real path.
+    /// predates recording the real path. Required for an agent's request.
     pub(crate) approved_cwd: Option<String>,
     pub(crate) source: Source,
 }
@@ -122,8 +150,12 @@ impl ReplaceRequest {
     /// is safe only because `check_source` compares it under the lifecycle lock.
     fn validate(&self, sup: &Supervisor) -> anyhow::Result<Vec<String>> {
         ensure!(
-            self.source == Source::App,
-            "Only a single session's agent can be replaced from the app here."
+            self.source == Source::App || self.named_start.is_none(),
+            "Only Replace on a single session in the app can open a named conversation."
+        );
+        ensure!(
+            self.source != Source::Agent || self.approved_cwd.is_some(),
+            "An agent's Replace needs the folder approved for this session."
         );
         let launch = self.launch.as_ref().unwrap_or(&self.expected_launch);
         ensure!(
@@ -166,11 +198,87 @@ impl ReplaceRequest {
         self.consent.check(running, working)
     }
 
+    /// Take the one listing settlement will use under the lifecycle
+    /// lock. Check the file type before any reader can follow a symlink
+    /// or block on a pipe, as Delete does. Tab records don't participate.
+    ///
+    /// Settlement can signal an unfinished starter. For an agent's
+    /// request, first verify every starter is already gone, even for
+    /// a host the supervisor holds (R-0RPAD). The lifecycle lock keeps
+    /// another launch from replacing a record before settlement.
+    async fn checked_launch_files(
+        &self,
+        sup: &Supervisor,
+        entry: &SessionEntry,
+    ) -> anyhow::Result<session_hosts::LaunchFiles> {
+        let mut files = sup
+            .launch_files_of(&self.session_id)
+            .await
+            .context("Farhelm couldn't list the session's launches. Try again.")?;
+        // The held terminal can be older than the row after an undo.
+        // Check its own launch before either stop path can fence a
+        // starter. A chat at that number is settled independently.
+        let held = entry.held_terminal_generation();
+        for path in std::mem::take(&mut files.records) {
+            let Some((_, crate::launch::LaunchFileOf::Launch(generation))) = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(crate::launch::parse_launch_file_name)
+            else {
+                continue;
+            };
+            let damaged = || session_hosts::damaged_record_message(&path, true);
+            if !tokio::fs::symlink_metadata(&path)
+                .await
+                .is_ok_and(|meta| meta.is_file())
+            {
+                anyhow::bail!(damaged());
+            }
+            if self.source == Source::Agent || held == Some(generation) {
+                let starter = match session_hosts::read_session_record(&path).await {
+                    Ok(Some(session_hosts::SessionRecord::Terminal(record))) => {
+                        if held == Some(generation) {
+                            let name = entry
+                                .terminal
+                                .as_ref()
+                                .and_then(|host| host.socket().file_name());
+                            ensure!(
+                                sup.recorded_socket(&record)?.file_name() == name,
+                                session_hosts::DUPLICATE_TERMINALS
+                            );
+                        }
+                        record.starter
+                    }
+                    Ok(Some(session_hosts::SessionRecord::Agent(record))) => record.starter,
+                    Ok(None) | Err(_) => anyhow::bail!(damaged()),
+                };
+                if self.source == Source::Agent
+                    && starter
+                        .is_running()
+                        .map_err(anyhow::Error::msg)
+                        .context("Farhelm couldn't check the startup process. Try again.")?
+                {
+                    return Err(super::RequestError::new(
+                        farhelm_proto::ErrorKind::Conflict,
+                        "A startup process for the original session is still running.",
+                    )
+                    .into());
+                }
+            }
+            files.records.push(path);
+        }
+        Ok(files)
+    }
+
     /// Refuse stale requests before settling anything. Live input can
     /// change the answer about work while we prepare the new launch, so
     /// both stop paths repeat that part just before stopping.
     fn check_source(&self, entry: &SessionEntry) -> anyhow::Result<()> {
         require_active_launch(&entry.info.launch)?;
+        ensure!(
+            !entry.has_duplicate_terminals(),
+            session_hosts::DUPLICATE_TERMINALS
+        );
         ensure!(
             entry.generation == self.expected_generation
                 && entry.agent_instance == self.expected_agent_instance
@@ -188,18 +296,33 @@ impl ReplaceRequest {
         .check()
         .map_err(anyhow::Error::msg)?;
 
-        const UNKNOWN: &str = "Farhelm can't tell whether the agent is still running. Check the session and try again.";
+        // A confirmed launch can later lose its connection. An agent
+        // may replace that one with consent, but never a launch Farhelm
+        // hasn't confirmed, even if a terminal is present (R-0RPAD).
+        if self.source == Source::Agent
+            && *entry.run.outcome.lock().expect("outcome mutex poisoned") == LastOutcome::Launching
+        {
+            return Err(super::RequestError::new(
+                farhelm_proto::ErrorKind::Conflict,
+                "Farhelm never confirmed the original session's launch. It may still be starting.",
+            )
+            .into());
+        }
+
         ensure!(
-            !entry.run.recovery.unreadable()
-                && !matches!(
-                    *entry.run.outcome.lock().expect("outcome mutex poisoned"),
-                    LastOutcome::Launching
-                ),
-            UNKNOWN
+            entry.run.recovery != super::LaunchRecovery::FolderUnreadable,
+            "Farhelm couldn't list this session's launches. Try again."
         );
+        if unknown_agent(entry) {
+            ensure!(self.consent == Consent::Always, NeedsCleanup::Unreadable);
+            if let Some(old) = &entry.direct {
+                super::direct_agents::check_lost_chat(self, &old.status())?;
+            }
+            return self.check_consent(entry, false, false);
+        }
         if let Some(old) = &entry.direct {
             let reading = old.status();
-            let running = reading.agent_running().context(UNKNOWN)?;
+            let running = reading.agent_running().context(NeedsCleanup::Unreadable)?;
             self.check_consent(
                 entry,
                 running,
@@ -256,6 +379,8 @@ impl Supervisor {
     /// agent. This task owns admission. A future handler must take no
     /// second slot. Before dispatching a user request, arrange the approval
     /// exclusion in R-2K7GT and end any environment launch wait per R-XMMNT.
+    /// Leave both alone for an agent request. Two agents can ask to replace
+    /// each other, each already holding its own lock.
     #[cfg_attr(
         not(test),
         expect(
@@ -271,7 +396,15 @@ impl Supervisor {
         tokio::spawn(async move {
             let argv = request.validate(&sup)?;
             let id = &request.session_id;
-            let _fence = sup.agent_request_locks.claim(id).await;
+            let _fence = match request.source {
+                Source::App | Source::Bulk => sup.agent_request_locks.claim(id).await,
+                Source::Agent => sup.agent_request_locks.try_claim(id).ok_or_else(|| {
+                    anyhow::Error::new(super::RequestError::new(
+                        farhelm_proto::ErrorKind::Conflict,
+                        "No replacement was started. The target session has a Farhelm command in flight. Try again after it finishes.",
+                    ))
+                })?,
+            };
             let _permit = sup
                 .admission
                 .acquire()
@@ -293,6 +426,8 @@ impl Supervisor {
             }
             sup.capture_pass(true).await;
             request.check_source(&entry)?;
+            sup.recheck_bulk_replace(&entry, &request).await?;
+            let files = request.checked_launch_files(&sup, &entry).await?;
 
             // Undo restores the database's accepted choices. The host's
             // last observation alone can name a conversation for the
@@ -310,13 +445,28 @@ impl Supervisor {
             } else {
                 None
             };
-            sup.stop_and_replace(&entry, &request, prepared, &lifecycle)
+            sup.stop_and_replace(&entry, &request, prepared, &lifecycle, files)
                 .await
         })
         .await
         // A panic can precede even the first check. Keep the join
         // failure separate from an unclear start after a known stop.
         .map_err(ReplaceFailure::TaskFailed)?
+    }
+
+    /// Both stop paths call this again after settlement. The lifecycle
+    /// lock keeps the launch stable, but a first conversation report can
+    /// make it resumable after the check at admission (R-M429Y).
+    pub(super) async fn recheck_bulk_replace(
+        &self,
+        entry: &Arc<SessionEntry>,
+        request: &ReplaceRequest,
+    ) -> anyhow::Result<()> {
+        if request.source == Source::Bulk {
+            self.check_bulk_source(entry, super::BulkReplaceTarget::Agent)
+                .await?;
+        }
+        Ok(())
     }
 
     /// Check the launch while the old agent can still be left alone.

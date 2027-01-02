@@ -1,6 +1,6 @@
 +++
 summary = "Ending sessions: Delete's ordered teardown (every recorded host via records only, never a scan; 60 s budgets per step; viewer verdict ordering; residuals; DeleteSessionOrSeal admission) and process-tree cleanup (marker-union sweep with start-time validation, Stop guards, systemd scopes and their limits, Podman reaping, legacy container removal)."
-depends = ["crates/agent-host","crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/checkouts/trash","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/store","crates/terminal-host"]
+depends = ["crates/agent-host","crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/checkouts/trash","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/store","crates/terminal-host"]
 implements = ["process-cleanup","sessions-delete","sessions-lifecycle","destructive-consent","terminal-tabs","environments-containers","environments-sandbox-sessions","attachments","harness-claude","sessions-restart","checkouts-trash","host-operation-waits","session-creation","direct-agents"]
 implements_rules = ["R-RSKP3","R-ZKTPS","R-A2A3P","R-FNKWQ","R-1E79V","R-0NRH2","R-6GBV1","R-M2A6W","R-6BT3F","R-TA5D5","R-4MQ7F","R-T7RS3"]
 
@@ -100,10 +100,12 @@ behind these promises are in this module's INTERNALS.
   hidden tab whose host may still run. For a tab record, check the process's full socket argument before sealing or
   sweeping and again at signal time. An unknown process, an unreadable agent-host tag or a refused socket directory
   (R-9K9QQ) refuses every Delete. A known reason to refuse even after confirmation rules out both override kinds (order
-  and read-only check for an unconfirmed launch in detail).
+  and read-only check for an unconfirmed launch in detail). An in-place Replace with consent to stop the agent whatever
+  its state follows unconditional Delete's rules for agents' hosts only (R-FWBYQ).
 - R-FYA95: After sweep, Delete ends terminal and agent hosts by `Shutdown`, counted only once the process or socket is
   gone, else by the verified signal to the adopted process (or the known process under R-JTD92), never targeting a
-  replacement. Verified unheld recorded hosts are shut down over their checked connections (detail).
+  replacement. Verified unheld recorded hosts are shut down over their checked connections (detail). The same limits
+  apply to an in-place Replace of a lost agent, for agents' hosts only (R-FWBYQ).
 - R-1THJK: A terminal host with no adopted process is shut down over a new connection only when its tag names the
   session; then the socket file a signal leaves is removed. Direct-agent hosts use R-FYA95.
 - R-DMQQK: For a startup-placeholder terminal Delete settles its launch record; a placeholder no record names is ended
@@ -121,7 +123,8 @@ behind these promises are in this module's INTERNALS.
 - R-1P2ZG: Some host states keep a session undeletable until a person deals with them (known gap, list in detail).
   Suggest retrying when a fresh warning can cover a listed tab or pending cleanup may finish. Give no retry advice for
   damaged records, unknown processes or unreadable recorded agent hosts. A single session's Delete in the app can
-  recover with a warning in the cases in R-9BG71.
+  recover with a warning in the cases in R-9BG71. An in-place Replace with consent to stop the agent whatever its state
+  can end a silent agent's host through its known process under R-JTD92.
 
 **Process markers across versions**
 
@@ -342,6 +345,9 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_uncon
 
 ### R-JTD92: A recorded socket that does not answer usefully
 
+For an in-place Replace with consent to stop the agent whatever its state, apply the same checks and limits as
+unconditional Delete to agents' hosts only. Never apply either Delete override (R-FWBYQ).
+
 A recorded host may be stopped, wedged, busy or speaking another protocol. For a terminal host even a valid `Info` with
 a tag this build cannot read counts as no useful answer. If the process is known (the connection's peer credentials or
 the process naming the socket), an unconditional Delete ends it by the verified signal (R-BY6RJ) after the sweep,
@@ -377,6 +383,8 @@ refuse the confirmed Delete.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unconfirmed_launch_with_a_live_tab_refuses_a_tabless_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::a_silent_host_without_a_known_process_refuses_replace,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::replace_ends_a_terminal_with_an_unreadable_tag,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unconfirmed_launch_offers_no_delete_override_during_a_manager_timeout,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_recorded_host_that_cannot_be_read_is_guarded_and_signalled,
 test:crates/farhelm/tests/e2e/host_creates.rs::stop_refuses_an_unconfirmed_start_and_leaves_it_for_delete,
@@ -394,6 +402,10 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_stoppe
 review
 
 ### R-FYA95: How hosts are ended
+
+When an in-place Replace has consent to stop the agent whatever its state and Farhelm lost track of that agent, it ends
+agents' hosts only, as an unconditional Delete would. Never end a tab. Refuse if an agent's record names a socket held
+by a tab or another session (R-FWBYQ).
 
 After the sweep, and before the attachment lock, every host is ended at once: the agent's through its runtime's
 `Shutdown`, then, whenever that does not confirm the end (its 15-second bound ran out, the runtime had ended, or an
@@ -432,6 +444,8 @@ connection, the session is kept for a retry.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/teardown.rs::delete_rechecks_a_loaded_scope_after_ending_the_host,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::a_changed_chat_tag_at_shutdown_keeps_the_new_peer_alive,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::replace_ends_a_silent_chat_host,
 test:crates/farhelm-supervisor/src/service/teardown.rs::delete_reports_the_surviving_process_and_container,
 test:crates/farhelm-supervisor/src/service/teardown.rs::delete_requires_the_blocked_scope_to_retire,
 test:crates/farhelm-supervisor/src/service/teardown.rs::delete_preserves_the_host_on_a_manager_or_inspection_fault,
@@ -446,7 +460,8 @@ test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_a_stopped_host_agen
 test:crates/farhelm/tests/e2e/host_creates.rs::delete_ends_an_encoding_runtimes_host_by_its_process_after_a_rename,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_down,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unconditional_delete_refuses_a_host_its_runtime_found_foreign_before_teardown,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_delete_counts_an_earlier_host_that_died_after_its_check_as_ended
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_delete_counts_an_earlier_host_that_died_after_its_check_as_ended,
+review
 
 ### R-1THJK: Hosts with no adopted process
 
@@ -554,10 +569,11 @@ since whether a run still runs there cannot be told (R-9BG71, R-JTD92); a Replac
 the same way. No Restart reaches it: a terminal host's Restart leaves an earlier generation's record to Delete
 (`crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md`, R-R68CG) and refuses over a later one it cannot
 settle, as a direct agent's Restart refuses that host
-(`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-RZ3CE). Only an unconditional Delete ends it
-(R-JTD92). A session in a sandbox or container is deleted with consent to stop its agent unless its row shows a directly
-integrated agent's Error whose agent is not shown as ended, when that consent is limited as R-9BG71 says (R-KDK57), and
-one showing Error can still be removed with its environment (R-9953G, R-0RC7R).
+(`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-RZ3CE). Only an unconditional Delete or an
+in-place Replace with consent to stop the agent whatever its state ends it (R-JTD92). A session in a sandbox or
+container is deleted with consent to stop its agent unless its row shows a directly integrated agent's Error whose agent
+is not shown as ended, when that consent is limited as R-9BG71 says (R-KDK57), and one showing Error can still be
+removed with its environment (R-9953G, R-0RC7R).
 
 In the cases in the last two paragraphs, a single session's Delete in the app, except an environment session's, offers
 recovery with a warning (R-9BG71). A force-delete skips unreadable records (R-M9NRD). An unconditional Delete can end a
@@ -565,6 +581,7 @@ host with a known process or a failed run the supervisor cannot identify (R-JTD9
 whose names carry an earlier boot (R-CKFZJ).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/teardown.rs::delete_reports_the_surviving_process_and_container,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::a_silent_host_without_a_known_process_refuses_replace,
 test:crates/farhelm-supervisor/src/service/teardown.rs::delete_requires_the_blocked_scope_to_retire,
 test:crates/farhelm-supervisor/src/service/teardown.rs::delete_keeps_the_session_when_a_foreign_survivor_outlives_its_hosts,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_record_naming_another_sessions_host_refuses_and_touches_nothing,

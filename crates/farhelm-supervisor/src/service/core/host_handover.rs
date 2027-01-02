@@ -188,11 +188,12 @@
 //!
 //! A record of the other kind always belongs to another agent. Ask only
 //! whether its starter and host are gone. If a chat could still be running,
-//! its record is what leads Delete back to it. Leave the session without
-//! a terminal unless the scan also found a terminal claiming that launch.
-//! Then keep the socket in an unavailable handle for Delete and mark the
-//! conflict (`LaunchRecovery::Mixed`). Even an exit at that socket cannot
-//! prove the chat ended.
+//! its record leads Delete and in-place Replace back to it. Leave the
+//! session without a terminal unless the scan also found a terminal
+//! claiming that launch. Then keep the socket in an unavailable handle and
+//! mark the conflict (`LaunchRecovery::Mixed`). An exit at that socket can't
+//! prove the chat ended. If two terminals claim one launch, the handle
+//! records that separately so Replace can refuse before settling either.
 //!
 //! An incomplete launch listing leaves that same uncertainty, except
 //! where the old agent still runs (R-6EKEX). Directory recovery retries
@@ -972,11 +973,7 @@ pub(super) async fn attribute_host_rows(
                     .names
                     .first()
                     .map_or_else(|| hosts_dir.clone(), |name| hosts_dir.join(name));
-                RowHost::Unavailable(HostTerminal::unavailable(
-                    &socket,
-                    Unavailability::Unidentified(duplicate.to_string()),
-                    None,
-                ))
+                RowHost::Unavailable(HostTerminal::duplicate_agents(&socket, &duplicate))
             }
             Ok(None) => by_named_socket(&registry, &hosts_dir, &named[&row.id], &gone),
         };
@@ -1162,10 +1159,34 @@ pub(super) fn other_agent_placeholder(
     )
 }
 
+impl super::SessionEntry {
+    /// The held terminal's launch can precede the row after an undo.
+    /// A placeholder without a tag makes no claim until it answers.
+    pub(super) fn held_terminal_generation(&self) -> Option<i64> {
+        match self.terminal.as_ref()?.tag()?.role {
+            HostRole::Agent { generation, .. } => Some(generation),
+            HostRole::Tab { .. } => None,
+        }
+    }
+
+    /// Two terminals can claim one launch after a restore. A launch record
+    /// can account for only one of them, so even permission to stop a lost
+    /// agent can't make it safe to start a replacement (R-PJ6RK).
+    pub(super) fn has_duplicate_terminals(&self) -> bool {
+        self.session
+            .duplicate_terminals
+            .load(std::sync::atomic::Ordering::Relaxed)
+            || self
+                .terminal
+                .as_ref()
+                .is_some_and(HostTerminal::has_duplicate_agent_launch)
+    }
+}
+
 /// A chat record cannot name a terminal's socket. If a restore left
 /// both hosts claiming one launch, keep the terminal's only address for
-/// Delete without letting it stand in for the chat. A duplicate terminal
-/// claim still leaves no single socket we can use.
+/// cleanup without letting it stand in for the chat. A duplicate terminal
+/// claim leaves no single socket we can use.
 fn chat_may_run(
     scan: &Scan<'_>,
     hosts_dir: &Path,
@@ -1184,11 +1205,7 @@ fn chat_may_run(
             ),
             host.peer(),
         ),
-        Err(duplicate) => HostTerminal::unavailable(
-            hosts_dir,
-            Unavailability::Unidentified(duplicate.to_string()),
-            None,
-        ),
+        Err(duplicate) => HostTerminal::duplicate_agents(hosts_dir, &duplicate),
     };
     (RowHost::Unavailable(terminal), LaunchRecovery::Mixed)
 }
@@ -1311,7 +1328,11 @@ async fn later_launch(
                     return unavailable_terminal(other_agent_host(host));
                 }
                 Ok(host) => host.map(|host| host.name.clone()),
-                Err(duplicate) => return unidentified(duplicate.to_string()),
+                Err(duplicate) => {
+                    return unavailable_terminal(HostTerminal::duplicate_agents(
+                        hosts_dir, &duplicate,
+                    ));
+                }
             };
             if let Some(name) = live {
                 let host = registry
@@ -2459,11 +2480,9 @@ impl Supervisor {
                 }
             }
             // One socket cannot hold two hosts.
-            Err(duplicate) => RowHost::Unavailable(HostTerminal::unavailable(
-                socket,
-                Unavailability::Unidentified(duplicate.to_string()),
-                None,
-            )),
+            Err(duplicate) => {
+                RowHost::Unavailable(HostTerminal::duplicate_agents(socket, &duplicate))
+            }
             Ok(false) => by_named_socket(
                 &registry,
                 &hosts_dir,

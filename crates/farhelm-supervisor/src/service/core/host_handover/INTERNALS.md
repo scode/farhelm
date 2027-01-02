@@ -39,8 +39,8 @@ contract; how Restart replaces a host is `crates/farhelm-supervisor/src/service/
   older host (R-6EKEX). With none left, match by tag, else by the row's address or its own generation's record. Every
   adoption requires the same agent. Keep a placeholder at another terminal agent's socket even at the row's generation.
   A chat record there never names the row's host. Without an address judge it like a later chat. If the chat may remain,
-  adopt nothing. Keep a unique terminal claiming the same launch only for confirmed Delete. Refuse ended-agent Delete
-  before settling (detail).
+  adopt nothing. Keep a unique terminal claiming the same launch only for confirmed Delete and for an in-place Replace
+  with consent to stop the agent whatever its state. Refuse ended-agent Delete before settling (detail).
 - R-X4F82: An earlier host at the row's `terminal_address` is the row's own only when tagged for that session and its
   current agent (R-6F34G).
 - R-PQ01D: A host found at reload is adopted as recovered (snapshot restored, tail replayed under the replay policy); an
@@ -194,7 +194,7 @@ review
 Reload scans the socket directory (discovery). Look up a launch by session and generation alone (R-SS40A). Adopting the
 host, including on retry, also requires the same agent ID in the tag and row, or none in either (R-6F34G). If the only
 host claiming the row's generation names another agent, keep a placeholder at its socket and take no earlier host.
-Without a launch record this can be the only way Delete will find it.
+Without a launch record this can be the only way Delete or an in-place Replace will find it.
 
 A row moved to a later launch is left as a Restart leaves it before its confirmation, so the reload confirms it like any
 unconfirmed launch. Its terminal host is adopted before the row is moved, because a moved row hides from later starts
@@ -217,7 +217,14 @@ Duplicate terminals remain an error (R-SS40A). The terminal's exit says nothing 
 Delete requiring an ended agent before settling any start (R-JTD92). A Delete allowed to stop the agent still checks for
 tabs when required (R-NNGTQ).
 
+An in-place Replace with consent to stop the agent whatever its state must check and end both the chat and the unique
+terminal claiming the same launch (R-FWBYQ). Two terminals claiming one launch refuse an in-place Replace before
+settlement at every level of consent.
+
 enforced_by: test:crates/farhelm/tests/e2e/host_restarts.rs::an_unconfirmed_host_launch_is_found_by_its_tag,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_mixed.rs::replace_ends_both_hosts_claiming_one_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_mixed.rs::replace_refuses_two_terminals_claiming_one_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_mixed.rs::replace_ends_another_agents_unrecorded_terminal,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::an_agent_restarted_after_the_restored_backup_is_found,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restored_backups_own_live_host_gives_way_to_the_newer_one,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::the_newest_later_terminal_launch_that_is_not_gone_decides,

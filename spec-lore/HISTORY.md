@@ -41,6 +41,9 @@ where a later entry describes one of those decisions at more length, it repeats 
 - 2027-01-01 (R-6T2HM) The maintainer accepted that replacing one chat with another can lose undelivered messages if the
   supervisor stops after recording the launch and before a new host holds them, even if the old host saved them. See the
   effort `replace-agent-in-place`, "While planning milestone 5".
+- 2027-01-01 (R-FWBYQ, R-RZ3CE, R-BQ832) In the same effort the maintainer chose to allow replacement even when the old
+  chat's history can't be read. When Farhelm can't tell whether the agent runs, replacement needs explicit consent even
+  with confirmations skipped. It still has to establish that the old agent stopped before starting another.
 
 ## Restoring a session whose agent changed
 

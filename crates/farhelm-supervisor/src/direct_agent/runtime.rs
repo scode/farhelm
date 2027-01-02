@@ -4279,7 +4279,11 @@ pub(crate) enum Stopped {
     LaterLaunch,
     /// This can be the requested generation itself after restoring a
     /// backup. The generation tells us nothing about which agent it ran.
-    OtherAgent,
+    /// Keep the tag's generation so Replace can distinguish a leftover
+    /// from a competing launch even if the host stops answering.
+    OtherAgent {
+        generation: i64,
+    },
     /// This session's agent could not restore or save the conversation.
     /// Delete can still end the process in each case.
     MissingCheckpoint,
@@ -4331,7 +4335,7 @@ impl Stopped {
             Self::OtherSession => "This agent belongs to another session.",
             Self::Tab => "Farhelm found a terminal tab for this session instead of the agent.",
             Self::LaterLaunch => "Farhelm found a later run of this agent.",
-            Self::OtherAgent => "Farhelm found another agent in this session.",
+            Self::OtherAgent { .. } => "Farhelm found another agent in this session.",
             Self::MissingCheckpoint => "Farhelm found no saved conversation for this session here.",
             Self::SaveFailed => "Farhelm couldn't save this session's conversation.",
             Self::Unusable => "Farhelm can't restore this session's conversation.",
@@ -4348,7 +4352,7 @@ impl Stopped {
             | Self::DamagedCheckpoint
             | Self::Tab
             | Self::LaterLaunch
-            | Self::OtherAgent
+            | Self::OtherAgent { .. }
             | Self::MissingCheckpoint
             | Self::SaveFailed
             | Self::Unusable => true,
@@ -6992,12 +6996,14 @@ pub(crate) fn tag_refusal(tag: &[u8], wanted: &HostTag) -> Option<(String, Stopp
                 "it belongs to one of this session's tabs".into(),
                 Stopped::Tab,
             ),
-            (role, HostRole::Agent { agent_instance, .. })
+            (role @ HostRole::Agent { generation, .. }, HostRole::Agent { agent_instance, .. })
                 if !role.is_agent_instance(agent_instance.as_deref()) =>
             {
                 (
                     "it belongs to another agent in this session".into(),
-                    Stopped::OtherAgent,
+                    Stopped::OtherAgent {
+                        generation: *generation,
+                    },
                 )
             }
             (HostRole::Agent { .. }, _) => (

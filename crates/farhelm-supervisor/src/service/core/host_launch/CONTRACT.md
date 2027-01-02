@@ -163,7 +163,8 @@ retried create is unwound, and how the next start converges after a crash are in
   agent ID. It carries over only undelivered messages between directly integrated agents. The session and its tabs stay.
   Recording a missing real path also joins any containing checkouts. Keep directory admission through launch or undo in
   that case (detail). A running agent found in another launch needs unconditional stop consent if its work can't be
-  checked.
+  checked. With consent to stop the agent whatever its state it can replace one Farhelm lost track of, ending agents'
+  hosts as an unconditional Delete would (limits in detail).
 - R-VYRDE: A Restart or in-place Replace of an agent in a host, or of a host row whose session holds no terminal, never
   reuses the host: it starts a new one.
 - R-RZ3CE: After checking consent and before stopping anything, Restart or an in-place Replace settles agent records of
@@ -171,7 +172,9 @@ retried create is unwound, and how the next start converges after a crash are in
   even the current launch. For a terminal, an in-place Replace also checks records at and below the held launch, sweeps
   every settled terminal scope and keeps the records through the sweep (detail). Sweep settled chat scopes before ending
   those hosts and retiring their records (limits in detail). A start that cannot be settled, or another agent's host
-  that answers at the row's generation or later, refuses either operation with nothing stopped (how in detail).
+  that answers at the row's generation or later, refuses either operation with nothing stopped. An in-place Replace with
+  consent to stop the agent whatever its state can proceed over another agent's host or an unreadable one only after
+  confirming its end (limits in detail).
 - R-BB0YW: Beyond R-2AHS7, Restart repeats the consent check right before the stop, after that settle (recovered chats
   without a live runtime check once before conversation verification, detail). Work found at the check without consent
   prevents Restart. For Codex (Farhelm), also recheck the target and goal before closing input and again after stopping
@@ -559,9 +562,8 @@ the steps and which failure restores the previous launch (R-6T2HM). Settle earli
 to Restart's consent check, check any running agent found in another launch. If its work can't be checked, require
 consent to stop it whatever its state.
 
-The old conversation needn't be resumable. It needn't be readable either, except when the supervisor has to read a chat
-from a recorded host (R-BQ832). The new agent can be of another kind and type. Require the launch and agent the user
-saw, and the failed run if one was shown (R-9BG71).
+The old conversation needn't be readable or resumable. The new agent can be of another kind and type. Require the launch
+and agent the user saw, and the failed run if one was shown (R-9BG71).
 
 For a session without a recorded real path, keep directory admission until the launch or its undo is settled. Record the
 folder's real path and join every managed checkout containing it (R-QQ90R) in the launch transaction. Undo removes the
@@ -570,26 +572,47 @@ path and only the memberships added then.
 Refuse where two terminals claim one launch or an agent's record names a socket held by a tab or another session.
 Neither contact nor end a tab. A tab's own problems don't block replacement.
 
+An in-place Replace can require an ended agent. Keep the refusals of a bulk Replace and of an agent's Replace (R-M429Y,
+R-0RPAD) except those about tabs and Delete's guard. Check consent and the failed run instead. An agent can't replace
+over another agent's launch at the row's number or later (R-PJ6RK).
+
 The new agent gets its own ID and nothing of the previous agent except undelivered messages when both are directly
 integrated (R-BQ832). The transaction that records the launch also stores a notification naming the previous
 conversation if its ID is known. Restoring the previous launch withdraws it and every other notification of the failed
 launch before any client sees them (R-2Q321).
 
-No product request uses this operation yet (R-FHFW5).
+With consent to stop the agent whatever its state, an in-place Replace can replace an agent Farhelm lost track of. For
+agents' hosts only, end what an unconditional Delete would end and refuse where it would refuse (R-FYA95, R-JTD92). End
+what the settled launches left in their scopes too. No product request uses this operation yet (R-FHFW5).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::replace_keeps_the_session_and_its_running_tab,
 test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::replace_refuses_a_second_terminal_at_the_held_launch,
 test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::replacement_matches_create_in_every_session_column,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_waits_for_a_late_report_before_naming_the_old_conversation,
-test:crates/farhelm-supervisor/src/service/core/tests/replace_prompts.rs::a_failed_named_open_keeps_the_replacement_and_the_old_conversation_notice,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_joins_the_checkout_behind_an_old_alias,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_requires_consent_for_other_launches,
 test:crates/farhelm-supervisor/src/service/core/tests/replace.rs::replacing_twice_then_restarting_resumes_only_the_last_agent,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_sources.rs::bulk_rechecks_the_first_conversation_during_settlement,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_sources.rs::bulk_refuses_an_unsaved_or_unverifiable_conversation,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_sources.rs::only_the_app_can_replace_an_unconfirmed_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_sources.rs::agent_replace_checks_only_agent_starters,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_sources.rs::agent_replace_refuses_a_silent_competing_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_sources.rs::replace_checks_the_tag_the_chat_runtime_already_refused_before_sweeping,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_prompts.rs::bulk_replace_checks_the_detached_chats_conversation,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_prompts.rs::a_spare_host_does_not_cost_the_chat_its_history,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_mixed.rs::replace_refuses_a_duplicate_after_an_unconfirmed_start,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_mixed.rs::replace_compares_the_placeholder_and_recorded_terminal_tags,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_sources.rs::crossing_agent_requests_refuse_while_both_commands_are_held,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_mixed.rs::replace_checks_whose_agent_it_finds_during_settlement,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::a_record_naming_a_held_terminal_refuses_before_contact,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::replace_refuses_a_held_chat_before_contact,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::replace_sweeps_a_missing_hosts_scope_and_leaves_tab_scopes_alone,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_checks_the_checkout_before_stopping,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_checks_the_failed_run_at_every_consent_level,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_refuses_an_old_request_after_restart_undo,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_prompts.rs::a_clear_names_the_last_conversation_but_undo_restores_the_saved_one,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_prompts.rs::a_failed_named_open_keeps_the_replacement_and_the_old_conversation_notice,
 test:crates/farhelm-supervisor/src/service/notifications.rs::replacement_names_the_old_agents_conversation_without_promising_resume,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_keeps_only_undelivered_prompts, review
 
@@ -608,6 +631,10 @@ An in-place Replace follows the old agent's Restart with these differences. For 
 before the held launch. Refuse a damaged record or one naming a socket another session or a tab holds (R-FWBYQ). Check a
 competing record at the held launch too. Sweep the scopes of settled terminal launches as well as chat launches. Keep
 every settled launch's record until its sweep is confirmed, even when its host is gone.
+
+With consent to stop the agent whatever its state, it can proceed over another agent's host or one it can't read, within
+R-FWBYQ's limits. Sweep their agents and end those hosts before opening the launch. Refuse if an end can't be confirmed.
+Keep the current agent's host whose history was read until publication (R-5S878).
 
 Under the session's lifecycle claim, once the consent a working agent needs has been checked (so a refusal touches
 nothing) and before anything is stopped, a terminal Restart settles the session's agent launch records after the
@@ -647,6 +674,9 @@ nothing would end it until Delete.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_mixed.rs::replace_ends_both_hosts_claiming_one_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::an_unreadable_chat_must_end_before_replacement,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::replace_sweeps_a_missing_hosts_scope_and_leaves_tab_scopes_alone,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_chat_of_another_agent_blocks_restart_but_not_confirmed_delete,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_refuses_another_agent_found_during_settlement,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_sweeps_a_gone_chats_scope_before_retiring_its_record,
@@ -659,7 +689,8 @@ test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_fences_an_earlier_re
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_without_consent_touches_no_program_of_a_working_host_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_with_no_runtime_settles_the_rows_own_launch_first,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_with_no_runtime_refused_by_its_own_launchs_record_says_so,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_an_earlier_launch_record_this_build_cannot_read
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_an_earlier_launch_record_this_build_cannot_read,
+review
 
 ### R-BB0YW: Consent is checked again after the settle
 
@@ -687,10 +718,10 @@ Accepted gap: Restart stops the host without checking it again after verificatio
 accept client input during verification, Farhelm accepts this risk and skips a second journal read before sweeping.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_rechecks_the_inspected_goal_after_settlement,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_working_chat_requires_consent_before_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_asks_again_for_consent_after_settling_earlier_starts,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_rechecks_background_work_at_close,
+test:crates/farhelm-supervisor/src/service/core/tests/replace_checks.rs::replace_rechecks_the_inspected_goal_after_settlement,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agent_working
 
