@@ -128,7 +128,7 @@ pub(super) struct Query {
 /// A surviving v1 adapter keeps exactly its original vocabulary. Each
 /// later version needs the format of the first build that could run it.
 pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
-    use super::checkpoint::{FORMAT_V15, FORMAT_V17, FORMAT_V18};
+    use super::checkpoint::{FORMAT_V15, FORMAT_V17, FORMAT_V18, FORMAT_V19};
     if format < FORMAT_V15 {
         return Err("Claude requires format 15".into());
     }
@@ -137,6 +137,9 @@ pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
     }
     if format < FORMAT_V18 && saved["adapter_version"].as_u64() > Some(2) {
         return Err("Claude adapter v3 requires format 18".into());
+    }
+    if format < FORMAT_V19 && saved["adapter_version"].as_u64() > Some(3) {
+        return Err("Claude adapter v4 requires format 19".into());
     }
     Ok(())
 }
@@ -355,6 +358,12 @@ impl Query {
                 }
             }
             _ if self.failure.is_some() => Ok(()),
+            // No request is waiting for this. It can come between any two
+            // setup replies and says nothing about them.
+            Frame::Effort { model, level } => {
+                self.context.effort(model, level);
+                Ok(())
+            }
             // An explicit conflict calls for containment before the first
             // turn too. A refusal without a report remains a setup error.
             Frame::Mode {
@@ -728,7 +737,7 @@ pub(crate) mod tests {
         next.mark_sent(start);
         checkpoint::tests::stdout(
             &mut next,
-            b"{\"v\":3,\"type\":\"loaded\",\"version\":\"0.3.354\"}\n",
+            b"{\"v\":4,\"type\":\"loaded\",\"version\":\"0.3.354\"}\n",
             20,
         );
         assert!(next.assign(bytes.len() as u64));
@@ -834,10 +843,11 @@ pub(crate) mod tests {
     }
 
     /// Adapters from v2 on report context and take Compact, so the frozen
-    /// v1 states above can't hold either. Pin for each a ready session with
-    /// its reading, then a command whose result the supervisor missed. The
-    /// command's UUID is random. Substitute a fixed one everywhere the
-    /// driver kept it, or the comparison could never pass.
+    /// v1 states above can't hold either. From v4 on they report the effort
+    /// too. Pin for each a ready session with its reading, then a command
+    /// whose result the supervisor missed. The command's UUID is random.
+    /// Substitute a fixed one everywhere the driver kept it, or the
+    /// comparison could never pass.
     pub(in crate::direct_agent) fn compact_fixtures(version: u8) -> [Vec<u8>; 2] {
         use checkpoint::tests::stdout;
         let session = "019435b7-ae5c-7be2-b081-dc2e37731aa7";
@@ -876,6 +886,13 @@ pub(crate) mod tests {
         offered["totalTokens"] = json!(40877);
         offered["rawMaxTokens"] = json!(400000);
         reply(&mut core, offered, 20);
+        if version >= 4 {
+            reply(
+                &mut core,
+                json!({"type":"effort","model":"m","level":"high"}),
+                20,
+            );
+        }
         written(&mut core, "auto");
         reply(
             &mut core,
@@ -1284,8 +1301,8 @@ pub(crate) mod tests {
             core.mark_sent(start);
             core.acknowledged(written, agent_host::protocol::InputOutcome::Written);
             let sent: Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!((&sent["v"], &sent["op"]), (&json!(3), &json!("send")));
-            let result = json!({"v":3,"type":"event","event":{"type":"result",
+            assert_eq!((&sent["v"], &sent["op"]), (&json!(4), &json!("send")));
+            let result = json!({"v":4,"type":"event","event":{"type":"result",
                 "session_id":sent["session"],"uuid":"r","subtype":"success","is_error":false,
                 "result_index":0,"queued_turn_count":0,"user_message_uuid":sent["id"],
                 "hook_message":"Operation stopped by hook: Stopped by policy."}});
@@ -1631,7 +1648,7 @@ pub(crate) mod tests {
         let (mut core, _, _) = assigned_launch();
         let mut blob = checkpoint::encode(core.checkpoint_body());
         let saved = checkpoint::decode(&blob).unwrap();
-        assert_eq!(saved.format, checkpoint::FORMAT_V18);
+        assert_eq!(saved.format, checkpoint::FORMAT_V19);
         for old in 1..checkpoint::FORMAT_V15 {
             blob[4..6].copy_from_slice(&old.to_be_bytes());
             assert!(checkpoint::decode(&blob).is_err());

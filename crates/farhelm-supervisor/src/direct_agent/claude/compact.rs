@@ -22,8 +22,9 @@ const INTERRUPT_MS: u64 = 60_000;
 const SUMMARY_MS: u64 = 5_000;
 const UNCERTAIN: &str = "Claude didn't confirm whether compaction finished. It may still be running. Use Stop to end the session or Replace to start a new one.";
 
-/// The Query is the run boundary. A reset retires the model, sample
-/// and operation together, but leaves the Query's command catalog intact.
+/// The Query is the run boundary. A reset retires the model, effort,
+/// sample and operation together, but leaves the Query's command catalog
+/// intact.
 #[derive(Default, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Context {
@@ -33,6 +34,11 @@ pub(super) struct Context {
     summary: bool,
     command: bool,
     model: Option<String>,
+    /// Claude's own last word on the level it uses, on [`Self::model`].
+    /// Only adapters from v4 on report one. None covers a model without
+    /// levels as well as an answer we don't have. Viewers see neither.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     usage: Option<ContextUsage>,
     operation: Option<CompactOperation>,
@@ -126,6 +132,7 @@ impl Context {
             && !self.summary
             && !self.command
             && self.model.is_none()
+            && self.effort.is_none()
             && self.operation.is_none()
             && self.pending.is_none()
             && self.read.is_none()
@@ -231,6 +238,7 @@ impl Context {
     pub(super) fn validate(&mut self, ready: bool) -> Result<(), &'static str> {
         if self.reply_sequence >= 1 << 53
             || self.model.as_deref().is_some_and(|id| !valid(id))
+            || self.effort.as_deref().is_some_and(|level| !valid(level))
             || self.dispatch.as_ref().is_some_and(|(_, id)| {
                 !valid_uuid(id) || self.command_id().is_some_and(|pending| pending != id)
             })
@@ -280,6 +288,26 @@ impl Context {
         }
     }
 
+    /// Follow every report at once, including one that takes the level
+    /// away. Keeping the old one would show an effort Claude may no longer
+    /// use. The adapter already left out subagents and superseded answers.
+    ///
+    /// The level belongs to the model beside it. Take both, so that the
+    /// strip can't pair it with another one. Unlike a switch announced in
+    /// the stream, this leaves a context reading under way alone. The one
+    /// after a turn is asked for at the same time and names its own model.
+    pub(super) fn effort(&mut self, model: Option<String>, level: Option<String>) {
+        let model = model.filter(|m| valid(m));
+        self.effort = level.filter(|level| model.is_some() && valid(level));
+        if model.is_some() && model != self.model {
+            self.model = model;
+            self.usage = None;
+            if let Some(p) = &mut self.pending {
+                p.skip_read = true;
+            }
+        }
+    }
+
     /// A summary answer has no conversation identifier. Its single-use
     /// UUID must still be current when we receive it, even after replay.
     /// Any model change we hear of retires the question, so a current answer
@@ -290,8 +318,9 @@ impl Context {
         if self.read.as_ref().is_some_and(|r| r.id == id) {
             let model = model.filter(|m| valid(m));
             self.usage = counts.estimate().filter(|_| model.is_some());
-            if let Some(model) = model {
-                self.model = Some(model.to_owned());
+            if model.is_some() && model != self.model.as_deref() {
+                self.model = model.map(str::to_owned);
+                self.effort = None;
             }
             self.drop_read();
         }
@@ -339,6 +368,7 @@ impl Context {
         self.read = None;
         self.usage = None;
         self.model = None;
+        self.effort = None;
     }
 
     /// A lost Query can't supply a current count even when Claude
@@ -394,6 +424,8 @@ impl Context {
         if model != self.model.as_deref() {
             self.drop_read();
             self.model = model.map(str::to_owned);
+            // The other model can lack the level or have a cap of its own.
+            self.effort = None;
             self.usage = None;
             if let Some(p) = &mut self.pending {
                 p.skip_read = true;
@@ -425,28 +457,35 @@ impl Query {
         }
     }
 
-    /// The model Claude last reported, for display only. Without choices the
-    /// viewer offers no live change and points to Restart with… instead.
+    /// The model and effort Claude last reported, for display only. Without
+    /// choices the viewer offers no live change and points to Restart with…
+    /// instead.
     ///
-    /// The user has to be able to trust it, so name only a report and never
-    /// what the launch asked for. A new transcript has none until its first
-    /// init. Adapter v1 state keeps none, since it couldn't record a fallback.
-    /// After a failure the last one may be out of date: lost output can hide
-    /// a fallback, and Claude may have just named a model we refused.
+    /// The user has to be able to trust both, so name only a report and never
+    /// what the launch asked for. In particular the effort can differ from
+    /// the launch's (see `observeEffort` in claude-v4.mjs). A new transcript
+    /// has neither until its first init. Adapter v1 state keeps no model,
+    /// since it couldn't record a fallback, and the effort starts with v4.
+    /// After a failure the last report may be out of date: lost output can
+    /// hide a fallback, and Claude may have just named a model we refused.
     fn settings(&self) -> Vec<ConfigOption> {
         let (Setup::Ready { .. }, None, Some(model)) =
             (&self.setup, &self.failure, &self.context.model)
         else {
             return vec![];
         };
-        vec![ConfigOption {
-            id: "model".into(),
-            name: "Model".into(),
-            category: ConfigCategory::Model,
-            current: model.clone(),
+        let option = |id: &str, name: &str, category, current: &String| ConfigOption {
+            id: id.into(),
+            name: name.into(),
+            category,
+            current: current.clone(),
             pending: None,
             choices: vec![],
-        }]
+        };
+        let effort = self.context.effort.as_ref();
+        std::iter::once(option("model", "Model", ConfigCategory::Model, model))
+            .chain(effort.map(|level| option("effort", "Effort", ConfigCategory::Effort, level)))
+            .collect()
     }
 
     /// Compare the entire projection. The counts can stay the same
@@ -808,7 +847,7 @@ pub(super) mod tests {
     #[farhelm_testtrace::test]
     fn compact_checkpoint_rejects_version_and_identity_skew() {
         use crate::direct_agent::{
-            checkpoint::{FORMAT_V16, FORMAT_V17, FORMAT_V18},
+            checkpoint::{FORMAT_V16, FORMAT_V17, FORMAT_V18, FORMAT_V19},
             claude::{omit_context, state_fits_format},
         };
         let (plan, q) = ready(2);
@@ -818,6 +857,9 @@ pub(super) mod tests {
         let current = ready(3).1.save();
         assert!(state_fits_format(FORMAT_V17, &current).is_err());
         assert!(state_fits_format(FORMAT_V18, &current).is_ok());
+        let current = ready(4).1.save();
+        assert!(state_fits_format(FORMAT_V18, &current).is_err());
+        assert!(state_fits_format(FORMAT_V19, &current).is_ok());
         assert!(omit_context(&mut saved));
         let restored = Query::restore(saved.clone()).unwrap();
         assert!(restored.meta().compact_supported && restored.meta().context.is_none());
@@ -1162,15 +1204,135 @@ pub(super) mod tests {
         assert!(!q.meta().compact_supported && q.awaiting_root());
     }
 
-    /// The model the strip would name. It must never look like a live choice,
-    /// and nothing may claim an effort that Claude didn't report.
+    /// What the strip would name, in its order. Neither part may look like
+    /// a live choice.
+    fn strip(q: &Query) -> Vec<(ConfigCategory, String)> {
+        let options = q.meta().config_options;
+        for option in &options {
+            assert!(option.choices.is_empty() && option.pending.is_none());
+        }
+        options
+            .into_iter()
+            .map(|option| (option.category, option.current))
+            .collect()
+    }
+
+    /// The model alone, for a session that has no report of an effort.
     fn shown(q: &Query) -> Option<String> {
-        let mut options = q.meta().config_options;
+        let mut options = strip(q);
         assert!(options.len() < 2, "{options:?}");
-        let option = options.pop()?;
-        assert!(option.category == ConfigCategory::Model);
-        assert!(option.choices.is_empty() && option.pending.is_none());
-        Some(option.current)
+        let (category, current) = options.pop()?;
+        assert!(category == ConfigCategory::Model);
+        Some(current)
+    }
+
+    /// The user must be able to trust the effort at any moment. Show it as
+    /// soon as Claude names one, follow every later report at once, and show
+    /// nothing when the last one no longer has to hold: on another model, in
+    /// a new conversation, or after losing output. Adoption changes nothing.
+    #[farhelm_testtrace::test]
+    fn the_strip_follows_every_effort_report() {
+        let (plan, mut q) = ready(crate::direct_agent::claude::wire::VERSION);
+        let both = |effort: &str| {
+            vec![
+                (ConfigCategory::Model, "m".to_owned()),
+                (ConfigCategory::Effort, effort.to_owned()),
+            ]
+        };
+        let on =
+            |model: &str, level: Option<&str>| json!({"type":"effort","model":model,"level":level});
+        let report = |level: Option<&str>| on("m", level);
+        assert_eq!(shown(&q).as_deref(), Some("m"), "nothing reported yet");
+        for level in ["high", "low"] {
+            let out = step(&mut q, &plan, report(Some(level)));
+            assert_eq!(strip(&q), both(level));
+            assert_eq!(
+                out.events,
+                vec![DirectAgentOutput::SessionMetaUpdated(q.meta())]
+            );
+            assert!(out.outbound.is_empty());
+            q = adopt(&plan, &q);
+            assert!(step(&mut q, &plan, report(Some(level))).is_empty());
+        }
+        for unusable in [None, Some(""), Some("lo\nw")] {
+            step(&mut q, &plan, report(Some("low")));
+            step(&mut q, &plan, report(unusable));
+            assert_eq!(shown(&q).as_deref(), Some("m"), "{unusable:?}");
+        }
+        step(&mut q, &plan, report(Some("low")));
+        step(&mut q, &plan, json!({"type":"effort","level":"high"}));
+        assert_eq!(shown(&q).as_deref(), Some("m"), "a level without its model");
+        step(&mut q, &plan, report(Some("low")));
+        let fallback = json!({"type":"event","event":{"type":"system","session_id":q.session,
+            "subtype":"model_refusal_fallback","fallback_model":"alternate"}});
+        step(&mut q, &plan, fallback);
+        assert_eq!(shown(&q).as_deref(), Some("alternate"));
+        step(&mut q, &plan, on("alternate", Some("medium")));
+        assert_eq!(
+            strip(&q)[0],
+            (ConfigCategory::Model, "alternate".to_owned())
+        );
+        assert_eq!(strip(&q)[1], (ConfigCategory::Effort, "medium".to_owned()));
+
+        let mut lost = adopt(&plan, &q);
+        lost.lose_output("lost", &mut Effects::default());
+        assert!(strip(&lost).is_empty());
+        step(&mut lost, &plan, report(Some("high")));
+        assert!(strip(&lost).is_empty());
+
+        // The report can be the first to name another model. Both change at
+        // once, and the reading taken on the old one goes with it.
+        let (plan, mut moved) = ready(crate::direct_agent::claude::wire::VERSION);
+        assert!(moved.meta().context.is_some());
+        let out = step(&mut moved, &plan, on("spare", Some("low")));
+        assert_eq!(
+            strip(&moved)[0],
+            (ConfigCategory::Model, "spare".to_owned())
+        );
+        assert_eq!(strip(&moved)[1], (ConfigCategory::Effort, "low".to_owned()));
+        assert!(moved.meta().context.is_none());
+        assert_eq!(out.events.len(), 1, "never one without the other");
+
+        let reset = json!({"type":"event","event":{"type":"conversation_reset","session_id":q.session,
+            "new_conversation_id":Uuid::new_v4().to_string()}});
+        step(&mut q, &plan, reset);
+        assert!(strip(&q).is_empty());
+    }
+
+    /// The adapter can answer while auto mode still has to be confirmed. The
+    /// report must neither count as that confirmation nor get lost, because
+    /// the user is about to see the strip for the first time.
+    #[farhelm_testtrace::test]
+    fn an_effort_reported_during_setup_shows_once_ready() {
+        let (plan, mut q) = before_catalog_on(None, crate::direct_agent::claude::wire::VERSION);
+        step(&mut q, &plan, catalog());
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"effort","model":"m","level":"high"}),
+        );
+        assert!(!q.available() && strip(&q).is_empty());
+        let mut q = adopt(&plan, &q);
+        step(
+            &mut q,
+            &plan,
+            json!({"type":"mode","mode":"auto","refused":false}),
+        );
+        assert!(q.available());
+        assert_eq!(strip(&q)[1], (ConfigCategory::Effort, "high".to_owned()));
+    }
+
+    /// An older adapter never reports an effort, so saved state that has one
+    /// didn't come from it. Show nothing made up, even after an upgrade.
+    #[farhelm_testtrace::test]
+    fn saved_effort_requires_the_adapter_that_reports_it() {
+        for version in [2, 3, 4] {
+            let mut saved = ready(version).1.save();
+            assert!(saved["context"].get("effort").is_none());
+            saved["context"]["effort"] = "high".into();
+            let restored = Query::restore(saved);
+            assert_eq!(restored.is_ok(), version == 4);
+        }
     }
 
     /// The strip was blank for Claude although every turn names its model.
@@ -1254,8 +1416,21 @@ pub(super) mod tests {
             assert_eq!(read["op"], "summary");
             let mut q = adopt(&plan, &q);
             let answer = json!({"type":"summary","id":read["id"],"model":"m","totalTokens":9900,"rawMaxTokens":400000});
+            let effort = json!({"type":"effort","model":"m","level":"high"});
+            // The adapter asks Claude for both, so either can come first.
+            if version >= 4 {
+                let mut q = adopt(&plan, &q);
+                step(&mut q, &plan, answer.clone());
+                step(&mut q, &plan, effort.clone());
+                assert_eq!(strip(&q)[1], (ConfigCategory::Effort, "high".to_owned()));
+                assert_eq!(q.meta().context, estimate(9900, 400000));
+            }
+            if version >= 4 {
+                step(&mut q, &plan, effort);
+            }
             step(&mut q, &plan, answer);
-            assert_eq!(shown(&q).as_deref(), Some("m"));
+            assert_eq!(strip(&q)[0], (ConfigCategory::Model, "m".to_owned()));
+            assert_eq!(strip(&q).len(), if version >= 4 { 2 } else { 1 });
             assert_eq!(q.meta().context, estimate(9900, 400000));
         }
     }
@@ -1275,7 +1450,7 @@ pub(super) mod tests {
     /// after acceptance and must resolve only its own SDK command.
     #[farhelm_testtrace::test]
     fn compact_checks_live_support_and_refusal() {
-        for version in [1, 2, 3] {
+        for version in [1, 2, 3, 4] {
             let (plan, mut q) = ready(version);
             let event = json!({"type":"event","event":{"type":"system","subtype":"commands_changed",
                 "session_id":q.session,"compact":version==1,"clear":true}});

@@ -619,6 +619,11 @@ path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v18/"
 tag = "permanent"
 reason = "checkpoint format 18 goldens and their expected views (permanent surface, never regenerated)"
 
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v19/"
+tag = "permanent"
+reason = "checkpoint format 19 goldens and their expected views (permanent surface, never regenerated)"
+
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
@@ -688,10 +693,11 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   Format 14 adds optional run-scoped permission history. Format 15 adds Claude and a prompt's source on launch, in the
   Claude queue or in the undelivered list. Preserve the adapter version, setup, session, mode evidence, queue, SDK input
   UUIDs, reply and tool identities across adoption. Check writes before replay (detail). Format 17 adds manual
-  compaction (R-650Q4). Write format 18. It adds steers Codex accepted but hasn't added to the conversation, when the
-  host took each prompt, and whether an ACP prompt was sent into an open turn. Refuse these under earlier headers.
-  Format 16 adds the ACP choice to load first, the attempted load and bounded error on fallback, and the ID of an
-  interrupted preferred load. Refuse these under earlier headers even if false or null. Keep all previous readers.
+  compaction (R-650Q4). Format 18 adds steers Codex accepted but hasn't added to the conversation, when the host took
+  each prompt, and whether an ACP prompt was sent into an open turn. Write format 19. It adds Claude adapter version 4
+  and the effort it last reported. Refuse these under earlier headers. Format 16 adds the ACP choice to load first, the
+  attempted load and bounded error on fallback, and the ID of an interrupted preferred load. Refuse these under earlier
+  headers even if false or null. Keep all previous readers.
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
@@ -1077,11 +1083,12 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-This build writes format 18. It keeps each steer that Codex accepted but hasn't added to the conversation, with its
-text, files, recordings, client ID and target turn, when the host took each prompt in the record, and whether each
-unread ACP prompt was sent into an open turn. Refuse these fields under earlier headers. Read and ignore the pickup
-deadline that formats 15 through 17 saved for Claude. A prompt from an older checkpoint has no time unless its turn has
-one. A steer an older supervisor recorded as read stays read.
+This build writes format 19. It admits Claude adapter version 4 and the effort that adapter last reported (R-A6JEC).
+Refuse that version under earlier headers, and a saved effort from an older adapter. Format 18 keeps each steer that
+Codex accepted but hasn't added to the conversation, with its text, files, recordings, client ID and target turn, when
+the host took each prompt in the record, and whether each unread ACP prompt was sent into an open turn. Refuse these
+fields under earlier headers. Read and ignore the pickup deadline that formats 15 through 17 saved for Claude. A prompt
+from an older checkpoint has no time unless its turn has one. A steer an older supervisor recorded as read stays read.
 
 Only formats 17 and later admit manual compaction state, a compaction write and estimate sources. Reject a compaction
 write under earlier headers. Never restore an operation or estimate from a format or driver that cannot support it.
@@ -1325,18 +1332,22 @@ test:runtime/tests/codex.rs::format_fourteen_codex_golden_checkpoints_are_adopte
 test:checkpoint/tests.rs::format_fifteen_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_sixteen_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_seventeen_blobs_match_the_golden_fixtures,
-test:checkpoint/tests.rs::format_18_writes_and_adopts_its_goldens,
+test:checkpoint/tests.rs::format_eighteen_blobs_match_the_golden_fixtures,
+test:checkpoint/tests.rs::format_19_writes_and_adopts_its_goldens,
 test:checkpoint/tests.rs::compact_intents_require_format_seventeen_and_a_supporting_driver,
 test:checkpoint/tests.rs::restart_history_fields_require_format_16,
 test:runtime/tests.rs::format_sixteen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_seventeen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_eighteen_acp_golden_checkpoints_are_adopted,
+test:runtime/tests.rs::format_nineteen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_sixteen_claude_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_seventeen_claude_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_eighteen_claude_golden_checkpoints_are_adopted,
+test:runtime/tests.rs::format_nineteen_claude_golden_checkpoints_are_adopted,
 test:runtime/tests/codex.rs::format_sixteen_codex_golden_checkpoints_are_adopted,
 test:runtime/tests/codex.rs::format_seventeen_codex_golden_checkpoints_are_adopted,
 test:runtime/tests/codex.rs::format_eighteen_codex_golden_checkpoints_are_adopted,
+test:runtime/tests/codex.rs::format_nineteen_codex_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_fifteen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_fifteen_claude_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_fifteen_claude_active_turn_is_adopted,
@@ -2169,10 +2180,23 @@ return held prompts for recall and warn that work may continue.
 
 Once setup is ready, tell viewers the model the root last reported, without choices, since this Query takes no live
 change. Withdraw it at a reset until the new root reports one. Follow `model_refusal_fallback` and the undocumented
-`model_fallback`, which Claude sends when it leaves an overloaded model for the rest of a turn. Only the context reading
-after that turn says that the first model is back. Ignore a fallback whose scope is `local`, which covers a single
-subagent or side question. Withdraw it after a failure too, and never give one from adapter version 1 state, which
-records no report. Never pass on the launch's effort as the one in use (R-QHC43).
+`model_fallback`, which Claude sends when it leaves an overloaded model for the rest of a turn. After that turn only the
+context reading and the effort report say that the first model is back. Ignore a fallback whose scope is `local`, which
+covers a single subagent or side question. Withdraw it after a failure too, and never give one from adapter version 1
+state, which records no report.
+
+Beside that model tell viewers the effort Claude says it uses, without choices, and never the launch's (R-QHC43). Only
+adapter version 4 reports it, always with the model it belongs to. Take both from the report. An environment variable, a
+cap in the settings, the model or a skill can each overrule the launch. Take the level from the root's tool and Stop
+hooks, which carry what the model request used, and between turns from the SDK's `getSettings`, which gives the level of
+the next message. Read it after startup and at the start and end of every root turn. Between turns also read it once
+Claude has applied an edited settings file. A running request keeps its level, so during a turn leave an edit to the
+hooks. Until the turn's result a hook's report outranks every read. An answer older than a hook's report, a fallback or
+a reset counts for nothing. Ignore a subagent's hooks. These hooks never change, delay or refuse the tool call or the
+end of the turn, and nothing here delays the adapter's exit. `getSettings` is not in the SDK's public types, so treat a
+missing method, an error, two seconds without an answer and an unusable level as no level. Do the same if
+`CLAUDE_CODE_EXTRA_BODY`, from the environment or the settings, has an `output_config`. Claude adds that to the request
+without seeing it in its own reports. Withdraw the effort on no level, on another model, at a reset and after a failure.
 
 **Codex (Farhelm).** Begin with `initialize` on the stable API, opting into explicit gateway handling (R-04E0J). Require
 an absolute Codex home. Send `initialized`, then `account/gatewayOAuth/read`. Require a provider ID and no error. When
@@ -2397,13 +2421,24 @@ run an earlier build saved with an empty or control-character ID is handled the 
 
 enforced_by: test:claude-v1.test.mjs::readiness refuses an undecodable tool directory,
 test:claude-v1.test.mjs::readiness with ${target} installation or lookup, test:claude-v2.test.mjs::in ${place} only
-installed tools run, test:claude-v3.test.mjs::in ${place} only installed tools run,
-test:claude/compact.rs::the_strip_names_the_model_claude_reports,
-test:claude/compact.rs::the_strip_follows_an_overload_fallback_both_ways,
+installed tools run, test:claude-v3.test.mjs::in ${place} only installed tools run, test:claude-v4.test.mjs::in ${place}
+only installed tools run, test:claude/compact.rs::the_strip_names_the_model_claude_reports,
 test:claude/compact.rs::an_unreliable_model_stays_off_the_strip,
-test:claude/probe.rs::readiness_checks_the_bound_conversation, test:claude-v1.test.mjs::open rechecks the home alias,
-test:claude-v1.test.mjs::open refuses a replacement at the same path, test:claude-v1.test.mjs::open stays in the
-verified folder,
+test:claude/compact.rs::the_strip_follows_an_overload_fallback_both_ways,
+test:claude/compact.rs::the_strip_follows_every_effort_report,
+test:claude/compact.rs::an_effort_reported_during_setup_shows_once_ready,
+test:claude/compact.rs::saved_effort_requires_the_adapter_that_reports_it,
+test:claude/wire.rs::effort_reports_need_version_four, test:claude-v4.test.mjs::effort follows Claude and not the
+launch, test:claude-v4.test.mjs::an edited settings file updates the effort between turns, test:claude-v4.test.mjs::only
+the current root reports an effort, test:claude-v4.test.mjs::an effort always names the model it belongs to,
+test:claude-v4.test.mjs::the start of a turn never overrules its first hook, test:claude-v4.test.mjs::an extra request
+body hides the effort it replaces, test:claude-v4.test.mjs::an edited settings file leaves a running turn alone,
+test:claude-v4.test.mjs::a pending effort question never delays the exit, test:claude-v4.test.mjs::a local fallback
+leaves the turn's effort alone, test:claude-v4.test.mjs::a new chat starts without the old one's effort,
+test:claude-v4.test.mjs::a late answer never replaces a newer effort, test:claude-v4.test.mjs::an effort Claude doesn't
+name is reported as unknown, test:claude/probe.rs::readiness_checks_the_bound_conversation,
+test:claude-v1.test.mjs::open rechecks the home alias, test:claude-v1.test.mjs::open refuses a replacement at the same
+path, test:claude-v1.test.mjs::open stays in the verified folder,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::claude_readiness_binds_the_wrapped_command,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::direct_agents_start_in_the_directory_their_probes_check,
 test:claude/mod.rs::adoption_checks_installation_before_load, test:claude/mod.rs::adoption_accepts_tools_below_home,
@@ -3668,9 +3703,9 @@ test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_
 ### R-KJKNC: Manual compaction and context on Claude
 
 Keep driving version 1 with its original protocol and no manual action. Use the running adapter's version throughout
-adoption (R-A2BX8). Require format 17 or later for version 2 and its context state, and format 18 or later for
-version 3. Preserve the input UUID, operation, position, absolute deadlines and evidence across adoption. Never start a
-second Query or repeat a command or read to recover the result.
+adoption (R-A2BX8). Require format 17 or later for version 2 and its context state, format 18 or later for version 3,
+and format 19 or later for version 4. Preserve the input UUID, operation, position, absolute deadlines and evidence
+across adoption. Never start a second Query or repeat a command or read to recover the result.
 
 From version 2 on require a confirmed or resumed conversation, live summary support and a unique built-in compact at
 initialization and after command updates. Recheck before dispatch. Only the explicit action (R-ACCKR) supplies the fixed
