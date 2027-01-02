@@ -91,6 +91,22 @@ Settled with the maintainer on 2026-12-31, except where another date is given:
 - **Replace goes ahead when the old chat's history can't be read** (2027-01-01). Restart refuses then (R-BQ832), because
   it carries the history on. Replace clears it, so it doesn't need it. The old agent still has to be confirmed stopped.
   Do it in milestone 5.
+- **When a terminal replaces a chat, the chat's draft and undelivered messages also go when nobody can tell whether the
+  terminal started** (2027-01-01). The old chat can't come back then.
+- **The marked bar's Restart/Replace includes sessions whose agent may still be running** (2027-01-01), and names them
+  in the one question that it already asks. It leaves them out today (R-HEN3Y), because a failed removal could leave two
+  sessions. That can't happen any more. Do it in milestone 6.
+- **A chat that failed in a way Farhelm can't identify can be replaced, after asking** (2027-01-01). The app refuses
+  that today (R-9BG71), which can leave Delete as the only way on. Do it in milestone 6.
+- **Agents aren't stopped from deleting a session they just replaced the agent of** (2027-01-01). The manual in
+  `v0.49.0-rc.8` tells them to delete the old ID if it's still listed, and after milestone 6 it always is. The manual is
+  corrected instead, before milestone 6. Agents that still go by the old text are an accepted risk.
+- **An approval card holds only for the agent it was made about** (2027-01-02). Say an agent asks to stop, restart,
+  delete or replace another session, and the user replaces that session's agent while the card waits. Allow then does
+  nothing to the new agent, and the asking agent is told to look at the session again. Today nothing happens either,
+  because the session is gone. A Restart keeps the card valid, as confirmed before (R-1K60C). One exception: a Stop card
+  that couldn't show what was running, because the host was too slow, goes ahead as today, also after a Replace. Do it
+  in milestone 6.
 - **One milestone is planned at a time,** and the effort is reassessed after each. See "Planning and order".
 
 Two more came out of the design review. The maintainer saw the first in the design but was asked about neither:
@@ -437,6 +453,53 @@ Milestone 6 gets this to do from it: refuse a request of the old agent that was 
 credential stays the same, so the check after the wait has to compare the agent ID), deny the old agent's approvals
 before sending the request, refuse its waiting cards, tell viewers the right thing, turn the function's separate
 outcomes into replies, and mark the old conversation's notification as the place to find its ID.
+
+### After milestone 5
+
+[#7610](https://github.com/scode/farhelm/pull/7610/changes),
+[#7612](https://github.com/scode/farhelm/pull/7612/changes), [#7613](https://github.com/scode/farhelm/pull/7613/changes)
+and [#7620](https://github.com/scode/farhelm/pull/7620/changes) landed on 2027-01-02. The supervisor can now replace an
+agent in place, in all four combinations of terminal and chat. Only tests call it. They ran on Linux with stand-in
+agents, not on a Mac or with real ones, so milestone 6 is the first time that anybody uses it. Reading the result for
+milestone 6 brought up:
+
+- **Consent to end an agent that Farhelm can't judge** isn't separate from consent to stop a working one. Milestone 6
+  separates them in the request.
+- **The report recommends refusing a failed chat that Farhelm can't identify,** as today. The maintainer had already
+  decided the opposite ("What was decided"), and that stands. What bounds it is that the launch number and the agent ID
+  still have to match.
+- **A marked Replace can't end every agent that may still be running.** The host refuses a chat that it can't read,
+  because a batch must never cost a conversation that could be resumed. Its own Replace can go ahead.
+- **Restart asking about an unknown session isn't easy.** What milestone 5 built for that throws a chat's history away
+  and works only for a Replace. Milestone 6 looks at it last and may leave it out.
+- **Two more outcomes came up** than the design lists: the new agent runs but a later step failed, and nothing is known
+  at all because the task itself died.
+
+### While planning milestone 6
+
+Planned on 2027-01-01, before milestone 5 was built, and checked against it on 2027-01-02. These are the planner's
+choices:
+
+- **Every request names the launch number and agent ID it was made for,** and the supervisor refuses if the session has
+  moved on. The route's retry key goes away, since the app never sends one and the numbers refuse a repeat.
+- **The app's own open questions follow the rule for cards.** One about an agent that was replaced meanwhile does
+  nothing to the new one.
+- **The open session stays open and keeps the focus,** also when an agent replaced its agent.
+- **For `farhelm agent replace`, only the agent counts as running.** Open tabs don't need `--stop-if-running` any more.
+- **An agent's keys for retries name the agent too,** except for a session's first agent, whose keys stay as they are.
+- **Restart asks about an unknown session only if that is easy,** in a PR of its own at the end.
+- **After a lost reply an agent always stops.** A changed agent ID doesn't prove that the new agent started.
+- **Agreeing to stop a working agent doesn't cover one that Farhelm can't judge.** The request keeps the two apart.
+- **The helm takes the launch number from the host,** not from its list, where it can be a guess.
+- **Leftovers of other launches are ended without a question,** as Delete and Replace do today (R-9BG71, confirmed on
+  2026-12-13). Milestone 5 wants consent there, and nothing on the row would let the user give it. The question for an
+  agent that Farhelm can't judge is about the session's own agent.
+- **If the host refuses only because that question wasn't asked,** the next Replace of the session asks it, whatever the
+  row shows.
+- **The launcher keeps learning from Replace with.** Its history takes each session once, so a kept session needs an
+  entry for each agent. That and the blocked mark's agent are the two changes to what the helm stores.
+
+The maintainer has answered the five questions that came up. The answers are under "What was decided".
 
 ### Why this order
 
@@ -879,8 +942,6 @@ milestone 2 can't manage that, the earlier conclusion was right, and this effort
 ## Open questions
 
 - Is it easy to make Restart ask, instead of refuse, when it can't tell whether the agent is still running? (6.)
-- With session confirmations on, bulk Replace leaves out sessions whose agent may still be running (R-HEN3Y), because a
-  failed removal would leave two sessions. It no longer could. Should it include them? (6.)
 - Can the switch be made in fewer, larger steps, or does one of the callers need its own PR? (6.)
 
 ## How the design was reached
