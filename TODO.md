@@ -261,6 +261,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Mid term
 
+- **Say so when `GROK_HOME` is too long for Restart to work.** When `GROK_HOME` is longer than about 67 characters, Grok
+  Build puts its private backend's socket under `/run/user/<uid>/grok-<uid>/`, with another name, instead of in
+  `GROK_HOME/agent-host/` (measured with 2.0.31: 66 characters stayed, 68 moved). Farhelm doesn't recognize a backend
+  there, so it refuses every conversation report and Restart can't reopen the conversation, and nothing tells the user
+  why. The maintainer most likely wants Farhelm to refuse or be explicit about it rather than support it (2027-01-01).
+  The check is `private_grok_build_backend` in `crates/farhelm-supervisor/src/procs/grok.rs`.
+
 - **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated
   on Antigravity advertising standard `sessionCapabilities.systemPrompt` append support. Keep sending
   `_meta.antigravity.systemPrompt.append` until then so instruction delivery never breaks; once Antigravity supports the
