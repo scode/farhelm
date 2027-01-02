@@ -1,6 +1,6 @@
 # Redesign how direct agents queue, send, stop and clear messages to end edge-case whack-a-mole
 
-Status: open
+Status: finished
 
 ## Direction settled on 2026-12-24
 
@@ -407,3 +407,27 @@ old slash-menu guessing machinery and cut `R-51AQN` from roughly 4,000 words to 
 reassessment check. Approved, adopting the confident council follow-up so pressing Enter on bare `/model` or `/effort`
 reopens the choice list after an earlier Escape and explains why when no choices can open. Shared effort decision:
 **Continue** as recorded under `stop-first-then-clear`.
+
+## Review of antigravity-background-clear
+
+[#7631](https://github.com/scode/farhelm/pull/7631/changes), [#7634](https://github.com/scode/farhelm/pull/7634/changes)
+
+`/clear` in Antigravity (Farhelm) sets up the new conversation beside the old one and switches once it is ready. If that
+fails, or the user presses Escape, the old conversation stays. Before, a Guarded session could fail for good when the
+agent didn't confirm that it would ask for permission.
+
+Approved 2027-01-02, leaving both leftovers as landed on the council's confident advice. Restart looks at only the first
+64 models that an agent offers. A chat whose saved copy stays over the size limit stops, and Restart then refuses too.
+No agent is known to come near either limit.
+
+The maintainer finished the effort the same day. All five steps have landed. This is how the two questions for
+reassessment came out:
+
+- The failures found while building the last step were ordinary setup bugs, not wrong guesses about messages, commands
+  or stops.
+- `R-51AQN` is at about 1,800 words again, counting its test references, mostly because of features added since. It was
+  under 1,000 after `slash-menu-keeps-the-pick`. I don't know whether that count included the references.
+
+Open reports on `/clear`, the slash menu and Escape stay in `review_feedback_queue/` and are triaged one by one. The
+council found no single cause behind the ones it read. Reopen the effort if the chat view starts misjudging messages,
+commands or stops as a pattern again.
