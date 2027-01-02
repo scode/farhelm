@@ -16,7 +16,7 @@ part.
 
 - R-75ND8: Restart relaunches the agent in the same working directory and resumes the session's own conversation; it
   always preserves the conversation, except R-KFY26's missing Claude transcript and R-X7AK4 (accepted tracking gaps:
-  R-BPTZ2, R-J0AV3, R-GC9N8, R-AZTQ6, R-6HGQG, R-WB6GW, R-T7RS3, R-6BT3F, R-ESR6G's visible or hidden Claude
+  R-BPTZ2, R-J0AV3, R-GC9N8, R-AZTQ6, R-YA6QK, R-6HGQG, R-WB6GW, R-T7RS3, R-6BT3F, R-ESR6G's visible or hidden Claude
   `--settings` and R-Q6EV7's older launches with a bare `--` in Custom flags; evidence loss: R-XH7Z4).
 - R-3XDE5: Restart is offered only when Farhelm knows the agent type, has captured the conversation and can resume it;
   otherwise Restart is unavailable, never a fresh start or another command (only R-KFY26 runs a fresh command, see also
@@ -99,8 +99,8 @@ part.
   as undelivered. Stopping a working agent still needs consent (R-2AHS7).
 - R-Q6EV7: A new conversation Farhelm never learns of, leaving it undiscoverable long term, is a defect, except where an
   accepted gap names it (R-WB6GW, R-T7RS3, R-6HGQG's reports that can't be tied to their launch, R-6BT3F's OMP agents,
-  R-AZTQ6's clock set back, R-ESR6G's visible or hidden Claude `--settings` and older launches with a bare `--` in
-  Custom flags, in detail).
+  R-AZTQ6's clock set back, R-YA6QK's unreported Grok `/new`, R-ESR6G's visible or hidden Claude `--settings` and older
+  launches with a bare `--` in Custom flags, in detail).
 - R-J0AV3: When tracking silently stops updating under a recorded conversation, resuming that conversation is an
   accepted consequence of the underlying bug, not a separate defect.
 - R-GC9N8: A conversation learned just before an OS crash or power loss may be forgotten; Restart may then have nothing
@@ -195,9 +195,9 @@ part.
 R-3VMY2 says exactly which conversation that is. Restart always means the conversation is preserved. A Claude session
 without a recorded finished turn whose reported transcript does not exist starts fresh and says so (R-KFY26). Grok Build
 2.x itself can open a new conversation after a visible failure (R-X7AK4). The accepted tracking gaps under which Restart
-may resume an earlier conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8, R-AZTQ6, R-6HGQG, R-WB6GW, R-T7RS3, R-6BT3F,
-R-ESR6G's Claude launches with hooks skipped or overridden by `--settings` and R-Q6EV7's older launches with a bare `--`
-in Custom flags. R-XH7Z4 only lets capture evidence go once the session cannot resume, bounded by R-0ASFV.
+may resume an earlier conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8, R-AZTQ6, R-YA6QK, R-6HGQG, R-WB6GW, R-T7RS3,
+R-6BT3F, R-ESR6G's Claude launches with hooks skipped or overridden by `--settings` and R-Q6EV7's older launches with a
+bare `--` in Custom flags. R-XH7Z4 only lets capture evidence go once the session cannot resume, bounded by R-0ASFV.
 
 Restart of Codex (Farhelm) can fail even after confirmation of the root. It never substitutes another conversation for
 the one the supervisor checked (R-93YG7).
@@ -211,8 +211,8 @@ Restart is offered for an agent launch of an agent type with conversation report
 such an agent type and opted into Resume. When Farhelm knows it cannot resume, Restart is unavailable rather than
 starting fresh or running some other command; Replace or Replace with is how such a session starts over. A Restart that
 silently loses the conversation is a bug, not a fallback, apart from the accepted cases R-BPTZ2, R-J0AV3, R-GC9N8,
-R-AZTQ6, R-6HGQG, R-WB6GW, R-T7RS3 and R-6BT3F name, R-ESR6G's Claude launches with hooks skipped or overridden by
-`--settings` and R-Q6EV7's older launches with a bare `--` in Custom flags. Only R-KFY26 runs a fresh command. Grok
+R-AZTQ6, R-YA6QK, R-6HGQG, R-WB6GW, R-T7RS3 and R-6BT3F name, R-ESR6G's Claude launches with hooks skipped or overridden
+by `--settings` and R-Q6EV7's older launches with a bare `--` in Custom flags. Only R-KFY26 runs a fresh command. Grok
 Build 2.x may itself open a new conversation after a visible failure (R-X7AK4).
 
 For Codex (Farhelm), knowing the root thread ID alone does not establish that Codex can reopen it (R-S249S). A later
@@ -621,7 +621,8 @@ Farhelm still put its conversation selector after the `--` is an accepted except
 can be learned, but Restart doesn't resume it.
 
 A report discarded because it can't be tied to its launch once the terminal is gone (R-6HGQG) is an accepted exception
-as well.
+as well. So is a conversation opened with `/new` in Grok Build 2.x that the user leaves or quits without a prompt in it
+(R-YA6QK). Grok may never report it, and has nothing saved for it.
 
 enforced_by: review
 

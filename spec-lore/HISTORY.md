@@ -3634,6 +3634,10 @@ retired: R-M5WZD
   after the clock was set back is ignored. The old root spec said that competing selections fail closed without "a
   general event log or clock-recovery protocol" (until commit `b14f3355c`), and the rule had lost it; source: triage
   outcome `grok-clock-step-back-keeps-old-conversation.md`.
+- 2027-01-01 (R-YA6QK, R-75ND8, R-3XDE5, R-Q6EV7): Grok Build 2.0.31 stopped reporting `/new` when it happens, so
+  Restart keeps offering the conversation the user left until Grok reports another. The maintainer accepted that
+  ("Accept it for now", "this is fine"). Asked separately, they also accepted that an empty conversation Grok reports as
+  it quits makes Restart unavailable ("Yes, that's fine too").
 
 - 2026-12-26 (R-BPTZ2, R-C34JG, R-1DHJ0): the TODO entry "Refuse plain chat Restart and ended-launch mismatches with
   both conversation IDs for \"Restart with…\"" changes two decisions. Naming only the saved conversation (2026-12-24,

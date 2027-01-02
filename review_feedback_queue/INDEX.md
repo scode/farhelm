@@ -939,10 +939,6 @@ consequences.
   (`CONTRACT/session-list.md:200`) says that an incomplete group count carries the warning, but in a cut list the app
   shows no group count (`session_list/groups.rs:794`) and warns above the list.
 
-- [`grok-new-race-missing-from-accepted-gaps.md`](grok-new-race-missing-from-accepted-gaps.md) — R-75ND8 and R-3XDE5
-  (`CONTRACT/sessions-restart.md:160`, `:171`) list Restart's accepted gaps by ID without R-YA6QK, the Grok `/new` that
-  Grok never got to report, so they still call it a bug.
-
 - [`stop-restart-failures-not-announced.md`](stop-restart-failures-not-announced.md) — Someone using a screen reader who
   stops or restarts a session is not told when the host refuses. A red line appears on the row and in the header,
   silently, so a failure sounds the same as success.
