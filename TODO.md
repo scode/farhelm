@@ -146,6 +146,10 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   needs the same thing. First check on a real agent that one process keeps two conversations apart, permission mode
   included. Effort: `efforts/direct-agent-slash-and-clear.md`.
 
+- **Change the model and effort while Claude (Farhelm) runs.** `/model`, `/effort` and the strip above the prompt should
+  switch a running session, as they do in Codex (Farhelm). Today they point to Restart with…. Effort:
+  `efforts/direct-agent-experience.md`.
+
 - **Make the main agent tab closeable like any other terminal tab.** Allow closing the main agent tab on its own while
   keeping the session and any open shell tabs alive, with Restart/Replace recreating the agent tab and its only special
   status being that it always sits left-most when present. Deferred from `terminal-tab-shortcuts` because it spans the

@@ -3396,6 +3396,22 @@ under [What Enter and Escape do](#what-enter-and-escape-do). To settle when plan
 - Whether an ordinary message should also stop waiting for the whole turn. Claude Code hands it over once the running
   tool calls finish.
 
+**Later milestone — change the model and effort while Claude (Farhelm) runs.** Asked for 2027-01-01. In Codex (Farhelm)
+you can switch with `/model`, `/effort` or the strip above the prompt. Claude only takes them at launch, and everything
+else points to Restart with…. Make them work the same way in a running Claude session. The SDK has
+[`setModel()` and `applyFlagSettings()`](https://code.claude.com/docs/en/agent-sdk/typescript#query-object) for it, the
+second with an `effortLevel`. To settle when planning:
+
+- What a switch during a turn does to the reply being written. Between turns, an `effortLevel` set this way applied from
+  the next request in a test against a stand-in for the model (Claude Code 2.1.354).
+- When the strip may call a switch done. It only shows what Claude reports, never what was asked for, and the two can
+  differ. An environment variable, a cap in the settings, the model or a skill can each overrule the effort.
+- What to offer in a Guarded session. It needs Claude's auto mode, which not every model supports.
+- How the choice survives Restart, `/clear` and a supervisor replacement, without changing the user's own Claude
+  settings.
+- What happens to the effort when the new model doesn't support it, or when Claude falls back to another model.
+- Sessions that were already running keep their old helper. They need an honest answer too.
+
 **After the first delivery.** Start shared conversation history once direct Claude works. Leave optional media, usage
 reports, additional commands and richer child presentation for separate work. No prerequisite to prove how every user's
 Claude configuration behaves.
