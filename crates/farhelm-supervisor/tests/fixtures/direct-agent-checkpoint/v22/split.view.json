@@ -1,0 +1,71 @@
+{
+  "snapshot": {
+    "conversation": 0,
+    "meta": {
+      "mid_turn_behavior": "split",
+      "permissions": {
+        "binding": null,
+        "choices": [],
+        "clear_unavailable": null,
+        "current": null,
+        "pending": null,
+        "restore_on_clear": null,
+        "scope": "immediately",
+        "summary": {
+          "accepted_unrestricted": false,
+          "launch_bypass": true,
+          "observed_unrestricted": false,
+          "pending_elevation": false,
+          "possible_bypass": true,
+          "risk": "unknown",
+          "source": "unknown"
+        },
+        "unavailable": "The agent hasn't supplied a usable list of modes."
+      }
+    },
+    "phase": "ready",
+    "run": "unknown",
+    "t": "snapshot",
+    "transcript": [
+      {
+        "prompt_id": "prompt-1",
+        "t": "user_prompt",
+        "text": "go"
+      },
+      {
+        "started_at_ms": 4,
+        "t": "turn_started",
+        "turn": 1
+      },
+      {
+        "stop_reason": "superseded",
+        "t": "turn_finished",
+        "turn": 1
+      },
+      {
+        "prompt_id": "id of also this",
+        "t": "user_prompt",
+        "text": "also this"
+      },
+      {
+        "started_at_ms": 5,
+        "t": "turn_started",
+        "turn": 2
+      }
+    ],
+    "turn": {
+      "started_at_ms": 5,
+      "turn": 2,
+      "uncertain": false
+    },
+    "unexpected_reset": false,
+    "unread_prompts": [
+      {
+        "prompt_id": "id of also this",
+        "reports_reads": false,
+        "since_ms": 5
+      }
+    ]
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 2, started_at_ms: 5, uncertain: false }), waiting: false, exit: None, error: None, last_activity_ms: 5, conversation: None, yolo_latched: false, permission_summary: Some(PermissionSummary { listed_generation: None, risk: Unknown, source: Unknown, observed_unrestricted: false, accepted_unrestricted: false, possible_bypass: true, pending_elevation: false, launch_bypass: true }), ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false, compacting: false }"
+}

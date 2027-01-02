@@ -64,10 +64,10 @@ async fn claude_create_refuses_before_recording_a_session() {
         r#"
         IFS= read -r line || exit 1
         printf '%s\n' "$line" > "$0.load" || exit 1
-        echo '{"v":4,"type":"loaded","version":"0.3.354"}'
+        echo '{"v":5,"type":"loaded","version":"0.3.354"}'
         IFS= read -r line || exit 1
         printf '%s\n' "$line" > "$0.open" || exit 1
-        echo '{"v":4,"type":"open_failed"}'
+        echo '{"v":5,"type":"open_failed"}'
         /bin/cat > /dev/null
     "#,
     );
@@ -123,7 +123,7 @@ async fn claude_create_refuses_before_recording_a_session() {
         r#"
         test "$1" = -- && test -f "$2" || exit 1
         /bin/cat > request
-        echo '{"v":4,"type":"unavailable","reason":"sdk"}'
+        echo '{"v":5,"type":"unavailable","reason":"sdk"}'
     "#,
     );
     for _ in 0..2 {
@@ -157,7 +157,7 @@ async fn claude_create_refuses_before_recording_a_session() {
         serde_json::from_slice(&std::fs::read(approved.join("request")).unwrap()).unwrap();
     assert_eq!(
         probe,
-        serde_json::json!({"v":4,"op":"probe","cwd":approved,"home":home.path()})
+        serde_json::json!({"v":5,"op":"probe","cwd":approved,"home":home.path()})
     );
 
     executable(
@@ -166,7 +166,7 @@ async fn claude_create_refuses_before_recording_a_session() {
         r#"
         test "$1" = -- && test -f "$2" || exit 1
         /bin/cat > /dev/null
-        echo '{"v":4,"type":"ready","node":"20.0.0","root":"/checked-sdk","cli":"/cli","cliVersion":"2.1.354","version":"0.3.354"}'
+        echo '{"v":5,"type":"ready","node":"20.0.0","root":"/checked-sdk","cli":"/cli","cliVersion":"2.1.354","version":"0.3.354"}'
     "#,
     );
     let created = sup
@@ -192,12 +192,12 @@ async fn claude_create_refuses_before_recording_a_session() {
             .unwrap();
     assert_eq!(
         load,
-        serde_json::json!({"v":4,"op":"load","cwd":approved,"root":"/checked-sdk"})
+        serde_json::json!({"v":5,"op":"load","cwd":approved,"root":"/checked-sdk"})
     );
     let open: serde_json::Value =
         serde_json::from_slice(&std::fs::read(state.path().join("fake-farhelm.open")).unwrap())
             .unwrap();
-    assert_eq!(open["v"], 4);
+    assert_eq!(open["v"], 5);
     assert_eq!(open["op"], "open");
     assert_eq!(
         open["append"],
@@ -207,7 +207,7 @@ async fn claude_create_refuses_before_recording_a_session() {
         )
     );
     let spec: crate::launch::LaunchSpec = serde_json::from_slice(&spec.unwrap()).unwrap();
-    let asset = cwd.join("integrations/claude/claude-v4.mjs");
+    let asset = cwd.join("integrations/claude/claude-v5.mjs");
     assert_eq!(spec.argv, ["node", "--", asset.to_str().unwrap()]);
 
     // Check the literal stored JSON. The host-specific path must never
@@ -270,9 +270,9 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
             test "$FLAG" = checked && test "$1" = -- && test -f "$2" || exit 1
             /bin/cat > "${0%/*}/request"
             if test -f "${0%/*}/installed"; then
-                echo '{"v":4,"type":"ready","node":"20.0.0","root":"/global","cli":"/cli","cliVersion":"2.1.354","version":"0.3.354"}'
+                echo '{"v":5,"type":"ready","node":"20.0.0","root":"/global","cli":"/cli","cliVersion":"2.1.354","version":"0.3.354"}'
             else
-                echo '{"v":4,"type":"unavailable","reason":"sdk"}'
+                echo '{"v":5,"type":"unavailable","reason":"sdk"}'
             fi
         "#,
         );
@@ -284,9 +284,9 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
             r#"
             IFS= read -r line || exit 1
             printf '%s\n' "$line" > "$0.load"
-            echo '{"v":4,"type":"loaded","version":"0.3.354"}'
+            echo '{"v":5,"type":"loaded","version":"0.3.354"}'
             IFS= read -r line || exit 1
-            echo '{"v":4,"type":"open_failed"}'
+            echo '{"v":5,"type":"open_failed"}'
             /bin/cat > /dev/null
         "#,
         );
@@ -416,7 +416,7 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
                 .path()
                 .canonicalize()
                 .unwrap()
-                .join("integrations/claude/claude-v4.mjs");
+                .join("integrations/claude/claude-v5.mjs");
             assert_eq!(
                 spec.argv,
                 [
@@ -434,7 +434,7 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
             .unwrap();
             assert_eq!(
                 load,
-                serde_json::json!({"v":4,"op":"load","cwd":folder,"root":"/global"})
+                serde_json::json!({"v":5,"op":"load","cwd":folder,"root":"/global"})
             );
         } else {
             let error = result.unwrap_err();
@@ -479,7 +479,7 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
             serde_json::from_slice(&std::fs::read(state.path().join("request")).unwrap()).unwrap();
         assert_eq!(
             probe,
-            serde_json::json!({"v":4,"op":"probe","cwd":folder,"home":state.path()})
+            serde_json::json!({"v":5,"op":"probe","cwd":folder,"home":state.path()})
         );
     }
 }
@@ -530,7 +530,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
         test "$#" = 2 && test "$1" = -- && test -f "$2" || exit 1
         printf '%s\n%s\n' "$FLAG" "$2" > seen
         /bin/cat > request
-        echo '{"v":4,"type":"ready","node":"20.0.0","root":"/global","cli":"/cli","cliVersion":"2.1.354","version":"0.3.354"}'
+        echo '{"v":5,"type":"ready","node":"20.0.0","root":"/global","cli":"/cli","cliVersion":"2.1.354","version":"0.3.354"}'
     "#,
     );
     let sup = Supervisor::new_with_seams(
@@ -568,7 +568,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
     let reserved = ["{claude_adapter}".to_string()];
     let ambiguous = [reserved.to_vec(), plain.clone()].concat();
     // The supervisor resolves its state folder, and /tmp is a link on macOS.
-    let asset = cwd.join("integrations/claude/claude-v4.mjs");
+    let asset = cwd.join("integrations/claude/claude-v5.mjs");
 
     // Use a valid command throughout. Even an alias still pointing at
     // the project would give the shell a path that could be redirected.
@@ -631,7 +631,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
         assert_eq!(filled.last().unwrap(), asset.to_str().unwrap());
         assert_eq!(
             std::fs::read(&asset).unwrap(),
-            crate::pi_extension::CLAUDE_ADAPTER_V4.source
+            crate::pi_extension::CLAUDE_ADAPTER_V5.source
         );
         assert_eq!(
             std::fs::read_to_string(cwd.join("seen")).unwrap(),
@@ -641,7 +641,7 @@ async fn claude_readiness_binds_the_wrapped_command() {
             serde_json::from_slice(&std::fs::read(cwd.join("request")).unwrap()).unwrap();
         assert_eq!(
             request,
-            serde_json::json!({"v":4,"op":"probe","cwd":plan.cwd,"home":state.path()})
+            serde_json::json!({"v":5,"op":"probe","cwd":plan.cwd,"home":state.path()})
         );
     }
     // Unlike a missing optional reporter, an unusable adapter must
@@ -4143,7 +4143,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
             owner,
             generation,
             "exit 127",
-            (cause != Stopped::MissingCheckpoint).then(|| b"FHDA\x00\x16from the future".to_vec()),
+            (cause != Stopped::MissingCheckpoint).then(|| b"FHDA\x00\x17from the future".to_vec()),
         )
         .await;
         let row = failed_direct_row(&socket);
@@ -4383,7 +4383,7 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
 
     let state = StateDir::new();
     let stored =
-        stored_direct_session(&state, b"FHDA\x00\x16from the future".to_vec(), Some("s1")).await;
+        stored_direct_session(&state, b"FHDA\x00\x17from the future".to_vec(), Some("s1")).await;
     let runtime = published_runtime(&stored.sup, &stored.id).await;
     until(&runtime, "the runtime to stop retrying", |status| {
         matches!(
@@ -5068,7 +5068,7 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
         )
     };
     let newer = refusal(
-        "the checkpoint is in format 22, which this build cannot read",
+        "the checkpoint is in format 23, which this build cannot read",
         Stopped::NewerCheckpoint,
     );
     assert!(
@@ -5217,11 +5217,11 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
     // The checkpoint decides these; the host carries this session's tag. The
     // first must stay a newer format than this build writes.
     assert!(matches!(
-        checkpoint_refusal(&Unreadable::Format(22)),
+        checkpoint_refusal(&Unreadable::Format(23)),
         Stopped::NewerCheckpoint
     ));
     for unreadable in [
-        Unreadable::Format(22),
+        Unreadable::Format(23),
         Unreadable::Format(12),
         Unreadable::Format(0),
         Unreadable::Format(9),
@@ -5322,7 +5322,7 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
                 "not json",
                 "too many modes",
                 "panic",
-                "format 22",
+                "format 23",
             ] {
                 assert!(!refusal.contains(diagnostic), "{what}: {refusal}");
             }
@@ -13191,7 +13191,7 @@ async fn check_delete_after_a_permanent_refusal(follow_up: bool) {
     use crate::service::status::entry_info;
     use farhelm_proto::DeleteGuard;
 
-    let newer = b"FHDA\x00\x16from the future".to_vec();
+    let newer = b"FHDA\x00\x17from the future".to_vec();
     for (generation, checkpoint, cause, reason) in [
         (
             1,
@@ -15861,7 +15861,7 @@ async fn an_unreadable_old_host_refuses_the_restart_and_delete_ends_it() {
     let left = FailedRestart::leaving(
         &state,
         &last_words_agent("last words"),
-        b"FHDA\x00\x16from the future".to_vec(),
+        b"FHDA\x00\x17from the future".to_vec(),
         "s1",
     )
     .await;

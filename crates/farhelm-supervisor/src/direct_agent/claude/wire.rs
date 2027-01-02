@@ -8,7 +8,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub(super) const VERSION: u8 = 4;
+pub(super) const VERSION: u8 = 5;
+
+/// The first version that takes a prompt while Claude works. It repeats each
+/// one when Claude reads it and can move a running tool out of the way.
+pub(super) const STEERS: u8 = 5;
 const LIMIT: usize = 1024 * 1024;
 const _: () = assert!(LIMIT <= agent_host::protocol::MAX_INPUT);
 
@@ -91,6 +95,12 @@ pub(super) enum Command<'a> {
     CompactInterrupt {
         id: &'a str,
     },
+    /// Let these running root tools go on in the background, so that Claude
+    /// gets to a prompt sent after they started. There is no reply. A tool
+    /// that can't move holds the prompt up until it ends.
+    Background {
+        ids: &'a [&'a str],
+    },
 }
 
 impl Command<'_> {
@@ -103,6 +113,9 @@ impl Command<'_> {
                 Self::Compact { .. } | Self::Summary { .. } | Self::CompactInterrupt { .. }
             )
         {
+            return Err(());
+        }
+        if version < STEERS && matches!(self, Self::Background { .. }) {
             return Err(());
         }
         let mut value = serde_json::to_value(self).map_err(|_| ())?;

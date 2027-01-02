@@ -132,7 +132,7 @@ pub(super) struct Query {
 /// A surviving v1 adapter keeps exactly its original vocabulary. Each
 /// later version needs the format of the first build that could run it.
 pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
-    use super::checkpoint::{FORMAT_V15, FORMAT_V17, FORMAT_V18, FORMAT_V19};
+    use super::checkpoint::{FORMAT_V15, FORMAT_V17, FORMAT_V18, FORMAT_V19, FORMAT_V22};
     if format < FORMAT_V15 {
         return Err("Claude requires format 15".into());
     }
@@ -144,6 +144,9 @@ pub(super) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
     }
     if format < FORMAT_V19 && saved["adapter_version"].as_u64() > Some(3) {
         return Err("Claude adapter v4 requires format 19".into());
+    }
+    if format < FORMAT_V22 && saved["adapter_version"].as_u64() > Some(4) {
+        return Err("Claude adapter v5 requires format 22".into());
     }
     Ok(())
 }
@@ -195,13 +198,17 @@ impl Query {
         }
     }
 
-    /// Only the root can release the shared Wait queue. A failed query
+    /// Whether the conversation can take a new turn. A failed query
     /// stays closed to input even if a late reply completes setup.
     fn available(&self) -> bool {
+        self.can_send() && !self.turns.busy()
+    }
+
+    /// Whether Claude can have a prompt at all, whatever it is working on.
+    fn can_send(&self) -> bool {
         !self.gathering
             && self.failure.is_none()
             && matches!(self.setup, Setup::Ready { .. })
-            && !self.turns.busy()
             && !self.context.running()
             && self.clearing.is_none()
             && !self.awaiting_root()
@@ -234,7 +241,7 @@ impl Query {
             Setup::Loading { deadline_ms }
             | Setup::Opening { deadline_ms }
             | Setup::CheckingAuto { deadline_ms, .. } => Some(deadline_ms),
-            Setup::Ready { .. } if self.available() && !self.queue.is_empty() => Some(0),
+            Setup::Ready { .. } if self.releasable() => Some(0),
             Setup::Ready { .. } => self
                 .clearing
                 .as_ref()
@@ -658,6 +665,9 @@ impl Query {
         if root && kind == "result" {
             self.replies.finish(out);
         }
+        if root {
+            self.note_reads(&event, out)?;
+        }
         let was_idle = self.turns.active().is_none();
         let interrupted = self.turns.interrupted();
         let matched = self.turns.observe(&event, &self.session, out)?;
@@ -665,6 +675,7 @@ impl Query {
         if was_idle && self.turns.active().is_some() {
             self.context.new_turn();
         }
+        self.carry_on(out);
         // Claude can start a root turn itself. Only a result that
         // actually closed the root can refresh or retire its reading.
         if root && kind == "result" && !was_idle && self.turns.active().is_none() {
@@ -674,6 +685,7 @@ impl Query {
             if system {
                 self.tasks
                     .observe_with_tools(&event, &self.tools, &self.requests, out)?;
+                self.tool_can_move(&event, out);
             }
             self.replies.observe(self.run_tag, &event, out)?;
             self.tools.observe(self.run_tag, &event, out)?;
@@ -743,7 +755,7 @@ pub(crate) mod tests {
         next.mark_sent(start);
         checkpoint::tests::stdout(
             &mut next,
-            b"{\"v\":4,\"type\":\"loaded\",\"version\":\"0.3.354\"}\n",
+            b"{\"v\":5,\"type\":\"loaded\",\"version\":\"0.3.354\"}\n",
             20,
         );
         assert!(next.assign(bytes.len() as u64));
@@ -954,6 +966,82 @@ pub(crate) mod tests {
         let bytes = String::from_utf8(bytes).unwrap().replace(&id, fixed);
         intent.bytes = checkpoint::base64(bytes.as_bytes());
         let saved = body.driver.to_string().replace(&id, fixed);
+        body.driver = serde_json::from_str(&saved).unwrap();
+        checkpoint::encode(body)
+    }
+
+    /// A turn with a command running that Claude started for "one" and went
+    /// on past to read "two". It hasn't read "three", and "four" waits for
+    /// the next turn. Everything is written. The random UUIDs get fixed
+    /// stand-ins as in [`compact_fixtures`].
+    pub(in crate::direct_agent) fn steered_fixture() -> Vec<u8> {
+        use checkpoint::tests::stdout;
+        let [ready, _] = compact_fixtures(wire::STEERS);
+        let saved = checkpoint::decode(&ready).unwrap();
+        let (driver, protocol) = crate::direct_agent::restore_driver(
+            farhelm_proto::AgentKind::ClaudeDirect,
+            &saved.protocol,
+            saved.driver.clone(),
+        )
+        .unwrap();
+        let mut core = Core::restore(saved, 0, driver, protocol).unwrap();
+        let mut offset = 4096;
+        let mut messages = Vec::new();
+        let mut write = |core: &mut Core| {
+            core.assign(offset);
+            while let Some((start, bytes)) = core.next_unsent() {
+                core.mark_sent(start);
+                offset = start + bytes.len() as u64;
+                core.acknowledged(offset, agent_host::protocol::InputOutcome::Written);
+                let sent: Value = serde_json::from_slice(&bytes).unwrap();
+                if sent["op"] == "send" {
+                    messages.push(sent["id"].as_str().unwrap().to_owned());
+                }
+            }
+            messages.last().cloned()
+        };
+        let event = |core: &mut Core, mut event: Value| {
+            event["session_id"] = "019435b7-ae5c-7be2-b081-dc2e37731aa7".into();
+            let frame = json!({"v":wire::STEERS,"type":"event","event":event});
+            stdout(core, format!("{frame}\n").as_bytes(), 1300);
+        };
+        core.on_input(send("one"), 1200).unwrap();
+        let one = write(&mut core).unwrap();
+        event(
+            &mut core,
+            json!({"type":"assistant","uuid":"a","message_id":"m","user_message_uuid":one,
+                "blocks":[{"type":"tool_use","name":"Bash","id":"tool","input":{"command":"make"}}]}),
+        );
+        core.on_input(send("two"), 1310).unwrap();
+        let two = write(&mut core).unwrap();
+        event(
+            &mut core,
+            json!({"type":"user","uuid":two,"isReplay":true,"blocks":[]}),
+        );
+        core.on_input(send("three"), 1320).unwrap();
+        write(&mut core);
+        let mut four = send("four");
+        let Input::SendPrompt { intent, .. } = &mut four else {
+            unreachable!()
+        };
+        *intent = farhelm_proto::direct_agent::PromptIntent::Queue;
+        core.on_input(four, 1330).unwrap();
+
+        let mut body = core.checkpoint_body();
+        assert!(body.runtime.intents.is_empty());
+        let open = &body.driver["turns"]["open"];
+        assert_eq!(open["steered"], json!(["two"]));
+        assert_eq!(
+            body.driver["turns"]["inputs"]["unread"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let mut saved = body.driver.to_string();
+        for (n, id) in messages.iter().enumerate() {
+            saved = saved.replace(id, &format!("5f0c1c5e-6a51-4a0e-9d0b-2f6f0a4b7c3{n}"));
+        }
         body.driver = serde_json::from_str(&saved).unwrap();
         checkpoint::encode(body)
     }
@@ -1340,8 +1428,11 @@ pub(crate) mod tests {
             core.mark_sent(start);
             core.acknowledged(written, agent_host::protocol::InputOutcome::Written);
             let sent: Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!((&sent["v"], &sent["op"]), (&json!(4), &json!("send")));
-            let result = json!({"v":4,"type":"event","event":{"type":"result",
+            assert_eq!(
+                (&sent["v"], &sent["op"]),
+                (&json!(wire::VERSION), &json!("send"))
+            );
+            let result = json!({"v":wire::VERSION,"type":"event","event":{"type":"result",
                 "session_id":sent["session"],"uuid":"r","subtype":"success","is_error":false,
                 "result_index":0,"queued_turn_count":0,"user_message_uuid":sent["id"],
                 "hook_message":"Operation stopped by hook: Stopped by policy."}});
@@ -1687,7 +1778,7 @@ pub(crate) mod tests {
         let (mut core, _, _) = assigned_launch();
         let mut blob = checkpoint::encode(core.checkpoint_body());
         let saved = checkpoint::decode(&blob).unwrap();
-        assert_eq!(saved.format, checkpoint::FORMAT_V21);
+        assert_eq!(saved.format, checkpoint::FORMAT_V22);
         for old in 1..checkpoint::FORMAT_V15 {
             blob[4..6].copy_from_slice(&old.to_be_bytes());
             assert!(checkpoint::decode(&blob).is_err());
@@ -2040,7 +2131,7 @@ pub(crate) mod tests {
 
     /// Keep the same SDK tool ID as the child fixture to exercise
     /// collisions across scopes.
-    fn root_write(n: u64) -> Value {
+    pub(super) fn root_write(n: u64) -> Value {
         let mut ask = child_write(n);
         ask.as_object_mut().unwrap().remove("agentID");
         ask
@@ -2445,7 +2536,7 @@ pub(crate) mod tests {
     }
 
     /// Use a real viewer handle, including after adoption.
-    fn approve(id: &str) -> Input {
+    pub(super) fn approve(id: &str) -> Input {
         Input::RespondPermission {
             request_id: id.into(),
             option_id: "allow".into(),

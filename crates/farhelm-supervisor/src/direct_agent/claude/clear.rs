@@ -207,10 +207,10 @@ impl Query {
         self.current_mode = Default::default();
         out.fresh_transcript = true;
         out.withdraw_unsent = true;
-        self.turns.reset();
         // These messages were written against the old transcript. Let the
         // viewer recall them and decide which still make sense.
         self.drop_waiting(out);
+        self.turns.reset();
         // Resolving a question copies its text into history. The viewer
         // will attach to a fresh snapshot, so carry only the warnings.
         let mut retired = Effects::default();

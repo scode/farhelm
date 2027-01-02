@@ -7,6 +7,16 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Claude (Farhelm) reads a message while it works
+
+- 2027-01-02 (R-ATSYP, R-S4ME6) The maintainer wants a message to reach a working agent at once wherever the agent can
+  take it, as in Claude Code and Codex (Farhelm), without a special key. It replaces holding every message until
+  Claude's turn ends, and the planned separate "send now" key. Offline runs of Claude Code 2.1.354 ruled out
+  `priority: "now"`. In every state it interrupts the turn instead of joining it: it aborted tools and subagents, cut
+  the reply, discarded thinking and withdrew a waiting permission request or form. An ordinary message plus moving what
+  runs to the background was read about 0.2 seconds later and lost none of that. Claude Code refused to move a command
+  in its first three seconds or so and accepted once it had announced it as a task.
+
 ## Everything that waited goes in one turn
 
 - 2027-01-02 (R-ATSYP, R-ACCKR, R-7SXR6) The maintainer had several messages queued in Claude (Farhelm), and it took one

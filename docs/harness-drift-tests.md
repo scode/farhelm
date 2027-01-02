@@ -61,14 +61,16 @@ prompt, so Farhelm's folder trust setting is what keeps a project's code from ru
 Restart through a private helm, where that setting is checked. The workspace has a project hook that writes a file when
 it runs. With trust off, Start and Restart must be refused without running the hook, and the refused Restart must leave
 the session running. With trust on, both must run it. Claude must repeat a random label, then recall it after Restart
-into the same conversation. This spends two turns on Sonnet at low effort with your existing sign-in and Guarded
-permissions. It needs Linux x86-64, Node.js 20 or later and the Claude Agent SDK installed globally with npm
-(`npm install -g @anthropic-ai/claude-agent-sdk`). The case reports COULD NOT RUN when Node.js, the SDK or the CLI is
-missing or too old, or when Claude Code is signed out. It looks for them in the environment you start the runner from.
-An installed SDK or CLI that Farhelm can't use is a failure. Farhelm withholds Claude's own error text, so an expired
-sign-in can still read as a failed turn. The hook can't run if your Claude Code settings or an organization policy turn
-project hooks off, and the case then fails and says to check them. The runner's harness name is `claude_direct`, and it
-shares the `claude` upgrade with terminal Claude. The upgrade step doesn't touch the SDK package.
+into the same conversation. In between, the case sends a message while a shell command waits for the test to release it.
+Claude must read and answer it in the same turn before the release. This spends at least three turns on Sonnet at low
+effort with your existing sign-in and Guarded permissions. It needs Linux x86-64, Node.js 20 or later and the Claude
+Agent SDK installed globally with npm (`npm install -g @anthropic-ai/claude-agent-sdk`). The case reports COULD NOT RUN
+when Node.js, the SDK or the CLI is missing or too old, or when Claude Code is signed out. It looks for them in the
+environment you start the runner from. An installed SDK or CLI that Farhelm can't use is a failure. Farhelm withholds
+Claude's own error text, so an expired sign-in can still read as a failed turn. The hook can't run if your Claude Code
+settings or an organization policy turn project hooks off, and the case then fails and says to check them. The runner's
+harness name is `claude_direct`, and it shares the `claude` upgrade with terminal Claude. The upgrade step doesn't touch
+the SDK package.
 
 Use `--harness grok` for Grok Build 2.x. This is the drift runner's name. Farhelm's launch choice is
 `--agent grok-build`. To check all Grok cases on the installed version, run

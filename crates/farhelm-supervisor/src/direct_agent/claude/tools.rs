@@ -15,6 +15,10 @@ use std::collections::{HashSet, VecDeque};
 
 const LIMIT: usize = 256;
 
+/// How many tools one request can move to the background. Claude rarely
+/// runs more at once. The limit keeps the request small.
+pub(super) const MAX_MOVED: usize = 16;
+
 /// A structured result can describe an edit that differs from the
 /// input. Never reconstruct the file or fall back to the request.
 /// Only the adapter saw the whole patch if it cut the result to fit.
@@ -79,6 +83,13 @@ impl Call {
     /// match if that tool can actually return a task ID.
     fn accepts_receipt(&self) -> bool {
         self.owner.is_some() && matches!(self.name.as_str(), "Bash" | "Monitor" | "Agent" | "Task")
+    }
+
+    /// A receipt means that the work is in the background already.
+    fn can_move(&self) -> bool {
+        self.owner.is_some()
+            && self.task.is_none()
+            && matches!(self.name.as_str(), "Bash" | "Agent" | "Task")
     }
 
     /// A saved row can outlive this process and several later
@@ -161,6 +172,24 @@ impl Tools {
         self.open
             .iter()
             .any(|c| c.name == "AskUserQuestion" && c.id(run) == id)
+    }
+
+    /// The calls Claude may be waiting for that can go on in the background:
+    /// commands and subagents it hasn't already moved there. The newest come
+    /// first, since an old one that never got a result is no longer running.
+    pub(super) fn movable(&self) -> Vec<&str> {
+        self.open
+            .iter()
+            .rev()
+            .filter(|call| call.can_move())
+            .take(MAX_MOVED)
+            .map(|call| call.sdk.as_str())
+            .collect()
+    }
+
+    /// Whether this is a call that [`Self::movable`] could name.
+    pub(super) fn can_move(&self, sdk: &str) -> bool {
+        self.open.iter().any(|c| c.sdk == sdk && c.can_move())
     }
 
     /// Only started work can outlive the root turn. A withdrawal

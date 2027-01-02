@@ -5,8 +5,8 @@
 use super::super::driver::{Effects, OutboundKind};
 use super::super::prompts::{MAX_JOINED, PromptRecord, PromptState, QueuedPrompt, joined};
 use super::super::transcript::fits_stream_id;
-use super::input::Inputs;
-use super::wire::Command;
+use super::input::{Inputs, MAX_TURN_PROMPTS};
+use super::wire::{Command, STEERS};
 use farhelm_proto::direct_agent::{ActiveTurn, DirectAgentOutput as Event, NoticeKind, StopReason};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -54,6 +54,20 @@ struct Turn {
     active: ActiveTurn,
     submission: Option<Submission>,
     interrupted: bool,
+    /// Format 22. The prompts Claude read during this turn, by ID. A stop
+    /// naming one of them stops the turn it joined.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    steered: Vec<String>,
+}
+
+impl Turn {
+    /// Every prompt whose row is in this turn.
+    fn prompts(&self) -> impl Iterator<Item = &String> {
+        self.submission
+            .iter()
+            .flat_map(Submission::prompts)
+            .chain(&self.steered)
+    }
 }
 
 /// Root work can still hold the queue after its visible clock stops.
@@ -73,11 +87,25 @@ pub(super) struct Turns {
 impl Turns {
     /// The record can trim a read prompt while its turn is still
     /// running. An unread one must retain both halves of its identity.
-    pub(super) fn validate(&self, record: &PromptRecord) -> Result<(), &'static str> {
+    pub(super) fn validate(&self, version: u8, record: &PromptRecord) -> Result<(), &'static str> {
         self.inputs.validate(record)?;
+        let handed = self.inputs.handed().next().is_some();
         let Some(turn) = &self.open else {
-            return Ok(());
+            // A turn that ends with prompts still unread hands over to one
+            // that reads them, so they never outlive the last turn.
+            return if handed { Err(INVALID) } else { Ok(()) };
         };
+        if version < STEERS && (handed || !turn.steered.is_empty())
+            || turn.steered.len() > MAX_TURN_PROMPTS
+            || turn.steered.iter().any(|prompt| {
+                !fits_stream_id(prompt)
+                    || record
+                        .get(prompt)
+                        .is_some_and(|e| e.state != PromptState::Sent || !e.read)
+            })
+        {
+            return Err(INVALID);
+        }
         if self.last == 0 || self.last != turn.active.turn {
             return Err(INVALID);
         }
@@ -110,9 +138,16 @@ impl Turns {
     }
 
     /// Output can continue after stdin closes. Retire only the
-    /// discarded submission and keep the process-wide result index.
+    /// discarded submission and keep the process-wide result index. If the
+    /// host wrote that one, the loss is of a prompt sent during its turn,
+    /// which goes on.
     pub(super) fn discarded(&mut self, out: &mut Effects) {
-        if self.open.as_ref().is_some_and(|t| t.submission.is_some()) {
+        if self
+            .open
+            .as_ref()
+            .and_then(|t| t.submission.as_ref())
+            .is_some_and(|s| !s.written)
+        {
             self.finish(StopReason::Error, None, out);
         }
     }
@@ -175,6 +210,7 @@ impl Turns {
 
     /// A late receipt mustn't authorize a different provisional turn.
     pub(super) fn written(&mut self, id: &str) {
+        self.inputs.written(id);
         if let Some(s) = self.open.as_mut().and_then(|t| t.submission.as_mut())
             && s.prompts().any(|p| p == id)
         {
@@ -195,13 +231,66 @@ impl Turns {
         self.open.is_some() || self.sdk_queued || self.interrupt_pending
     }
 
+    /// Whether the open turn can take another prompt. Claude reads nothing
+    /// more in an interrupted one. Until the receipt for an interrupt comes,
+    /// a new prompt could also end up in its way.
+    pub(super) fn takes_prompts(&self) -> bool {
+        !self.interrupt_pending
+            && self.open.as_ref().is_some_and(|turn| {
+                !turn.interrupted
+                    && turn.prompts().count() + self.inputs.handed().count() < MAX_TURN_PROMPTS
+            })
+    }
+
+    /// Claude read these during the open turn.
+    pub(super) fn joined(&mut self, prompts: &[QueuedPrompt]) {
+        if let Some(turn) = &mut self.open {
+            turn.steered
+                .extend(prompts.iter().filter_map(|p| p.prompt_id.clone()));
+        }
+    }
+
+    /// Claude ended the turn without reading every prompt it was given, and
+    /// starts on them by itself. Open that turn now with the first message.
+    /// The rest join when Claude shows that it read them. Waiting for its
+    /// first output instead would leave nothing to stop and no clock, while
+    /// other prompts could pass these. Returns the prompts that opened it.
+    pub(super) fn carry_on(&mut self, started_at_ms: u64) -> Option<Vec<QueuedPrompt>> {
+        if self.open.is_some() {
+            return None;
+        }
+        let turn = self.last.checked_add(1)?;
+        let next = self.inputs.succeed()?;
+        let mut ids = next
+            .prompts
+            .iter()
+            .map(|p| p.prompt_id.clone().expect("checked at handover"));
+        self.last = turn;
+        self.open = Some(Turn {
+            active: ActiveTurn {
+                turn,
+                started_at_ms,
+                uncertain: false,
+            },
+            submission: Some(Submission {
+                written: next.written,
+                prompt: ids.next().expect("checked at handover"),
+                joined: ids.collect(),
+                sdk: next.sdk,
+                _pickup_deadline: None,
+            }),
+            interrupted: false,
+            steered: vec![],
+        });
+        Some(next.prompts)
+    }
+
     /// A stop addressed to an old prompt must never interrupt its successor.
+    /// A prompt that Claude holds belongs to the open turn, even if Claude
+    /// may end up reading it in the next.
     pub(super) fn prompt_turn(&self, prompt: &str) -> Option<u64> {
         let turn = self.open.as_ref()?;
-        turn.submission
-            .as_ref()?
-            .prompts()
-            .any(|p| p == prompt)
+        (turn.prompts().any(|p| p == prompt) || self.inputs.handed_prompt(prompt).is_some())
             .then_some(turn.active.turn)
     }
 
@@ -241,6 +330,7 @@ impl Turns {
                 _pickup_deadline: None,
             }),
             interrupted: false,
+            steered: vec![],
         });
         Ok(())
     }
@@ -258,6 +348,7 @@ impl Turns {
             },
             submission: None,
             interrupted: false,
+            steered: vec![],
         });
         out.event(Event::TurnStarted {
             turn: self.last,
@@ -268,10 +359,15 @@ impl Turns {
 
     /// When the wait for this prompt's pickup began. Farhelm never gives
     /// up on it, resends it or warns. A viewer only says how long it has
-    /// been (R-S4ME6).
+    /// been (R-S4ME6). A prompt sent during a turn is listed as waiting until
+    /// Claude reads it, so it has no such wait.
     pub(super) fn handed_over(&self, prompt: &str) -> Option<u64> {
-        self.prompt_turn(prompt)?;
-        Some(self.active()?.started_at_ms)
+        let turn = self.open.as_ref()?;
+        turn.submission
+            .as_ref()?
+            .prompts()
+            .any(|p| p == prompt)
+            .then_some(turn.active.started_at_ms)
     }
 
     /// Escape and a policy failure can race. Send at most one interrupt
@@ -318,14 +414,17 @@ impl Turns {
         self.inputs.forget(id);
         // Losing one prompt of a write loses them all. The first one named
         // ends the turn, so the rest find nothing to end.
-        if self.prompt_turn(id).is_some() {
+        if self.handed_over(id).is_some() {
             out.notice(NoticeKind::Error, "The prompt didn't reach Claude.".into());
             self.finish(StopReason::Error, None, out);
         }
     }
 
     /// Even a successful receipt doesn't say whether the turn stopped.
-    /// The SDK can explicitly report that inputs remain queued.
+    /// The SDK can explicitly report that inputs remain queued. That is no
+    /// surprise for prompts sent during the turn. Claude goes on with them
+    /// next, which viewers can see. It may have started already if the
+    /// receipt comes after the interrupted turn's result.
     pub(super) fn receipt(
         &mut self,
         failed: bool,
@@ -342,22 +441,26 @@ impl Turns {
                 NoticeKind::Warning,
                 "Claude didn't confirm the interrupt. Work may continue.".into(),
             );
-        } else if let Some(ids) = queued.filter(|ids| !ids.is_empty()) {
+        } else if let Some(ids) = queued {
+            let open = self.open.as_ref();
+            let submitted = |id: &String| {
+                open.and_then(|turn| turn.submission.as_ref())
+                    .is_some_and(|s| *id == s.sdk)
+            };
             // Even a listed prompt can be subject to the SDK's
             // first-command abort latch. Don't retry the interrupt.
-            let ours = self
-                .open
-                .as_ref()
-                .and_then(|turn| turn.submission.as_ref())
-                .is_some_and(|s| ids.contains(&s.sdk));
-            out.notice(
-                NoticeKind::Warning,
-                if ours {
-                    "Claude still had this prompt queued at the interrupt. It may run. Use Stop to end the session."
-                } else {
-                    "Claude still has queued input. Work may continue."
-                }.into(),
-            );
+            let stopped = open.is_some_and(|turn| turn.interrupted);
+            let text = if stopped && ids.iter().any(submitted) {
+                "Claude still had this prompt queued at the interrupt. It may run. Use Stop to end the session."
+            } else if ids
+                .iter()
+                .any(|id| !submitted(id) && !self.inputs.holds(id))
+            {
+                "Claude still has queued input. Work may continue."
+            } else {
+                return Ok(());
+            };
+            out.notice(NoticeKind::Warning, text.into());
         }
         Ok(())
     }

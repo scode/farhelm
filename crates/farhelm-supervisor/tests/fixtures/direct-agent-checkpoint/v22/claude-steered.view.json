@@ -1,0 +1,84 @@
+{
+  "snapshot": {
+    "conversation": 0,
+    "meta": {
+      "compact_supported": true,
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [],
+          "current": "m",
+          "id": "model",
+          "name": "Model"
+        },
+        {
+          "category": "effort",
+          "choices": [],
+          "current": "high",
+          "id": "effort",
+          "name": "Effort"
+        }
+      ],
+      "context": {
+        "size": 400000,
+        "source": "claude_estimate",
+        "used": 40877
+      },
+      "mid_turn_behavior": "steer"
+    },
+    "phase": "ready",
+    "queued_prompts": [
+      {
+        "checkpoint_bytes": 52,
+        "prompt_id": "three",
+        "text": "same",
+        "wait": {
+          "on": "current_step",
+          "since_ms": 1320
+        }
+      },
+      {
+        "checkpoint_bytes": 68,
+        "prompt_id": "four",
+        "text": "same",
+        "wait": {
+          "on": "turn_end",
+          "since_ms": 1330
+        }
+      }
+    ],
+    "run": "unknown",
+    "t": "snapshot",
+    "transcript": [
+      {
+        "prompt_id": "one",
+        "t": "user_prompt",
+        "text": "same"
+      },
+      {
+        "started_at_ms": 1200,
+        "t": "turn_started",
+        "turn": 1
+      },
+      {
+        "id": "c0000000000000001-1",
+        "kind": "execute",
+        "started_at_ms": 1300,
+        "t": "tool_call_started",
+        "title": "make"
+      },
+      {
+        "prompt_id": "two",
+        "t": "user_prompt",
+        "text": "same"
+      }
+    ],
+    "turn": {
+      "started_at_ms": 1200,
+      "turn": 1,
+      "uncertain": false
+    },
+    "unexpected_reset": false
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 1200, uncertain: false }), waiting: false, exit: None, error: None, last_activity_ms: 1300, conversation: Some(\"019435b7-ae5c-7be2-b081-dc2e37731aa7\"), yolo_latched: false, permission_summary: None, ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false, compacting: false }"
+}

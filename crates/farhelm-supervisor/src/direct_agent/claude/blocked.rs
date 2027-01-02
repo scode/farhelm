@@ -6,6 +6,9 @@
 //! The SDK documents the shape of that result. It doesn't document the
 //! headings Claude puts before the hook's words, so a message without one
 //! is shown as it came.
+//!
+//! A hook can also block a prompt sent while Claude worked. That turn goes
+//! on and its result says nothing, so a separate event reports it.
 
 use serde_json::Value;
 
@@ -40,10 +43,22 @@ pub(super) fn warning(result: &Value) -> Option<String> {
         && result["is_error"] == false
         && result["terminal_reason"].is_null()
         && result["local_command"].is_null();
-    blocked.then(|| match reason(message) {
+    blocked.then(|| line(message))
+}
+
+/// The same warning for a prompt sent during a turn, or None for any other
+/// event. The adapter adds the prompt's ID (`blockedFields` in claude-v5.mjs)
+/// and the caller has matched it.
+pub(super) fn steered_warning(event: &Value) -> Option<String> {
+    let message = event["hook_message"].as_str()?;
+    (event["type"] == "system" && event["subtype"] == "informational").then(|| line(message))
+}
+
+fn line(message: &str) -> String {
+    match reason(message) {
         Some(reason) => format!("Blocked by a Claude hook: {reason}"),
         None => "Blocked by a Claude hook.".into(),
-    })
+    }
 }
 
 /// The hook's own words on one line, if it gave any. They are untrusted

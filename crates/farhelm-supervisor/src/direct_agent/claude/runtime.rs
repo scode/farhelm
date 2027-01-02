@@ -163,6 +163,7 @@ impl DirectAgentDriver for Query {
     fn on_undelivered(&mut self, kind: OutboundKind, _plan: &LaunchPlan, out: &mut Effects) {
         if kind == OutboundKind::Prompt {
             self.turns.discarded(out);
+            self.carry_on(out);
         } else if kind == OutboundKind::Cancel {
             self.context.interrupt_settled(true, None);
             self.turns.interrupt_discarded();
@@ -197,6 +198,15 @@ impl DirectAgentDriver for Query {
     }
     fn on_prompt_lost(&mut self, id: &str, _now: u64, out: &mut Effects) {
         self.turns.lost(id, out);
+        self.carry_on(out);
+    }
+    /// A prompt sent during a turn has no row until Claude reads it, so this
+    /// has the only copy of its text and files.
+    fn pending_prompt(&self, id: &str) -> Option<QueuedPrompt> {
+        self.turns
+            .inputs
+            .handed_prompt(id)
+            .map(|prompt| prompt.listing(id))
     }
 
     /// Match the saved FIFO and outstanding SDK IDs against the
@@ -223,10 +233,13 @@ impl DirectAgentDriver for Query {
     /// One result can retire all eight requests and release a prompt
     /// or ask for a summary. A queued prompt supersedes the read.
     /// Each denial names just a canonical UUID and fits in 128 bytes.
+    /// A prompt for the open turn can also move tools to the background.
+    /// Their IDs are bounded in number and length, and can at most double
+    /// when encoded.
     fn step_bound(&self) -> StepBound {
         StepBound {
-            messages: 1 + super::super::acp::MAX_PENDING_PERMISSIONS,
-            bytes: agent_host::protocol::MAX_INPUT + 1024,
+            messages: 2 + super::super::acp::MAX_PENDING_PERMISSIONS,
+            bytes: agent_host::protocol::MAX_INPUT + 1024 + super::tools::MAX_MOVED * 1024,
         }
     }
     fn on_restored(&mut self, _format: u16, _loss: bool, _ended: bool, _out: &mut Effects) {}
@@ -282,15 +295,24 @@ impl DirectAgentDriver for Query {
         self.pending_clear()
     }
     fn queued_prompts(&self) -> Vec<QueuedPrompt> {
-        self.queue.listing()
+        self.listing()
     }
     fn queued(&self, id: &str) -> bool {
         self.queue.contains(id)
     }
-    // Claude takes nothing mid-turn. Without an open turn the queue waits
-    // for something else, such as setup or an interrupt's receipt.
+    // A prompt in the queue for the open turn waits for the user's answer
+    // to a request, which neither of the two words covers. Without an open
+    // turn the queue waits for something else, such as setup or an
+    // interrupt's receipt.
     fn prompt_wait(&self, id: &str) -> Option<WaitsOn> {
-        (self.turns.active().is_some() && self.queue.contains(id)).then_some(WaitsOn::TurnEnd)
+        if self.turns.inputs.handed_prompt(id).is_some() {
+            return Some(WaitsOn::CurrentStep);
+        }
+        let queued = self
+            .queue
+            .iter()
+            .find(|p| p.prompt_id.as_deref() == Some(id))?;
+        (self.turns.active().is_some() && !self.joins_turn(queued)).then_some(WaitsOn::TurnEnd)
     }
     fn unread_wait(&self, id: &str) -> Option<UnreadWait> {
         // Zero marks a start nobody saw.
@@ -368,7 +390,7 @@ impl Query {
     /// Keep malformed checkpoint data out of diagnostics. Core::restore
     /// binds the decoded driver to its independent record before replay.
     pub(in crate::direct_agent) fn restore(mut saved: Value) -> Result<Self, String> {
-        if !saved.is_object() || !matches!(saved["adapter_version"].as_u64(), Some(1..=4)) {
+        if !saved.is_object() || !matches!(saved["adapter_version"].as_u64(), Some(1..=5)) {
             return Err("Unsupported Claude adapter checkpoint".into());
         }
         if saved["adapter_version"] == 1 && saved.get("context").is_some() {
@@ -415,6 +437,7 @@ impl Query {
             })
         };
         let answers;
+        let tools;
         let expected = match (intent.kind, line["op"].as_str()) {
             (OutboundKind::Prompt, Some("send")) => {
                 let sdk = id()?;
@@ -518,6 +541,19 @@ impl Query {
                     None => &self.session,
                 };
                 super::setup::open(&r.plan, &self.cli, opened)?
+            }
+            // A tool can have ended since. Claude then has nothing to move.
+            (OutboundKind::Protocol, Some("background")) => {
+                tools = line["ids"]
+                    .as_array()
+                    .ok_or(INVALID)?
+                    .iter()
+                    .map(|id| id.as_str().filter(|id| super::valid(id)).ok_or(INVALID))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if tools.is_empty() || tools.len() > super::tools::MAX_MOVED {
+                    return Err(INVALID);
+                }
+                Command::Background { ids: &tools }
             }
             (OutboundKind::Protocol, Some("auto")) if r.plan.guarded => Command::Auto,
             (OutboundKind::QuestionResponse, Some("reply")) => {
@@ -645,7 +681,7 @@ impl Query {
         if self.context.running() && (!self.queue.is_empty() || self.turns.active().is_some()) {
             return Err(INVALID.into());
         }
-        self.turns.validate(record)?;
+        self.turns.validate(self.adapter_version, record)?;
         self.replies.validate()?;
         self.tools.validate()?;
         if !self.requests.is_empty() && self.phase() != DriverPhase::Ready {

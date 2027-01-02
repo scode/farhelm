@@ -3111,14 +3111,20 @@ For the first delivery, Enter sends at idle and queues in Farhelm while Claude w
 Escape interrupts active work. Do not send a queued prompt on a child completion or an unrelated result. Match the
 user's prompt UUID and leave ambiguous delivery visible.
 
-The options below describe possible later work. Mid-turn sending is outside the first delivery.
+Mid-turn sending was outside the first delivery and came with the v5 adapter. Enter now sends at once and the message
+joins the running turn. Queue and Ctrl+Enter keep one for the next turn. Claude Code's own "send now" stayed out.
+Offline runs of Claude Code 2.1.354 showed that `priority: "now"` interrupts the turn instead of joining it. Running
+tools and subagents are aborted, the reply is cut, thinking is thrown away, and a waiting permission request or form is
+withdrawn. An ordinary message plus `backgroundTasks()` gets Claude to read it within about 0.2 seconds and loses none
+of that. What can't move to the background (a file edit, an MCP tool, a permission request, a form) delays the message
+until it ends. Claude Code also refuses to move a command in its first three seconds or so, and stops a moved one after
+30 minutes.
 
-| Action               | Send                                                                                             | What the user can rely on                                                                                                                                                                                  |
-| -------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Send                 | A regular top-level `SDKUserMessage` with a new UUID and `priority: "next"`.                     | May join the current turn after tools, or start another if it ends first. Show pending until there is evidence. A long command can delay pickup.                                                           |
-| Queue                | Hold in the supervisor using the shared direct queue.                                            | Remains editable or retractable under the queue's rules until committed to dispatch. SDK `later` gives away that control. Pause on disconnect uncertainty, error, interrupt, replacement or missing media. |
-| Send now, if enabled | Human input with UUID and `priority: "now"` on verified versions (CLI 2.1.286+).                 | Can move running work into the background. Other combinations can interrupt it. Don't silently substitute one behavior for the other.                                                                      |
-| Escape while active  | Target the observed live generation and activity, then call `interrupt()` once if still current. | Interrupts current work. It doesn't retract sent inputs. Show the receipt's `still_queued` and any still-active children. The SDK method doesn't send `cancel_queued`.                                     |
+| Action              | Send                                                                                             | What the user can rely on                                                                                                                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Send                | A regular top-level `SDKUserMessage` with a new UUID and `priority: "next"`.                     | May join the current turn after tools, or start another if it ends first. Show pending until there is evidence. A long command can delay pickup.                                                           |
+| Queue               | Hold in the supervisor using the shared direct queue.                                            | Remains editable or retractable under the queue's rules until committed to dispatch. SDK `later` gives away that control. Pause on disconnect uncertainty, error, interrupt, replacement or missing media. |
+| Escape while active | Target the observed live generation and activity, then call `interrupt()` once if still current. | Interrupts current work. It doesn't retract sent inputs. Show the receipt's `still_queued` and any still-active children. The SDK method doesn't send `cancel_queued`.                                     |
 
 Use the same Escape order as Codex. Respect active menus, dictation, IME, draft and repeat guards first. On an empty
 editor retract the newest still-queued Farhelm input first. Only then does the interrupt row apply. Already sent
@@ -3234,8 +3240,8 @@ accessibility. Preserve a user's fold choices and viewport anchor through correc
   fetching paths from model output.
 - Show command and elapsed time while running. Main-thread `tool_progress` heartbeats can confirm activity every 30
   seconds. Don't promise live stdout or infer a stalled child from missing heartbeats. Display `api_retry` and
-  `subagent_retry` separately. Before offering Send now, handle detached WebFetch and WebSearch with no second result
-  and MCP completion via task notification.
+  `subagent_retry` separately. Farhelm only moves commands and subagents to the background. Before moving anything else,
+  handle detached WebFetch and WebSearch with no second result and MCP completion via task notification.
 - [Task tracking](https://code.claude.com/docs/en/agent-sdk/todo-tracking) is separate from live agents. Only project an
   authoritative plan from documented successful updates. Distinguish replacement lists from incremental edits and clear
   stale projections on loss. Otherwise leave visible tool calls. Compaction is a context boundary, not a new session.
@@ -3383,18 +3389,6 @@ command is running, the session reads Waiting without confirmed background work,
 `farhelm agent restart` proceed without asking even while the main conversation is still working. This gap is
 temporarily accepted for both agents (`R-ZHVGQ`, `R-N0Z5E`, `R-SCEC9`); revisit and address it for both Codex (Farhelm)
 and Claude (Farhelm) together.
-
-**Later milestone — send now in Claude (Farhelm).** Asked for 2027-01-01. A message sent while Claude works waits for
-the turn to end. Add a way to punch through that, like `Ctrl+X Ctrl+S` or `Ctrl+Enter` in Claude Code. There it
-[sends everything queued right away](https://code.claude.com/docs/en/interactive-mode#when-claude-code-sends-what-you-queued).
-Running commands and subagents move to the background and Claude reads the messages in the same turn. If Claude is only
-writing, or what runs can't move, it interrupts the turn and the messages go next. The SDK side is the "Send now" row
-under [What Enter and Escape do](#what-enter-and-escape-do). To settle when planning:
-
-- Which key, and what to click. `Ctrl+Enter` already means the opposite in Codex (Farhelm), where it queues.
-- Whether it sends everything waiting, as Claude Code does, or can also send a single message.
-- Whether an ordinary message should also stop waiting for the whole turn. Claude Code hands it over once the running
-  tool calls finish.
 
 **Later milestone — change the model and effort while Claude (Farhelm) runs.** Asked for 2027-01-01. In Codex (Farhelm)
 you can switch with `/model`, `/effort` or the strip above the prompt. Claude only takes them at launch, and everything
