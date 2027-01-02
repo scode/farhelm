@@ -3033,7 +3033,8 @@ serialized defaults, capability and permission checks at both ends, recipes and 
 - **Distribution.** Settle how the helper runs in the first PR. Choose one supported runtime for the host. Load the
   pinned SDK from a trusted installation outside the checkout. Use the documented executable option to run the user's
   installed Claude. No runtime downloads, project package lookup or changes to the desktop bundle. Account for signing,
-  redistribution and upgrades. Explain any missing prerequisite in the app (R-AXJCJ).
+  redistribution and upgrades. Explain any missing prerequisite in the app (R-AXJCJ). The first delivery worked this
+  way. [Automatic setup](#automatic-claude-setup) replaces the ban on runtime downloads.
 
 Test a known SDK and CLI pair. Require the minimum version and capabilities the integration actually uses. A patch
 update alone shouldn't lock someone out. Explain incompatibilities and leave running sessions undisturbed.
@@ -3365,9 +3366,9 @@ unchanged. Use one implementation plan with small reviewable PRs. A helper demo 
 named session host. Give the exact installer link, steps and copyable commands for that platform, and a way to retry
 without losing the draft. A user should be able to finish without looking up documentation.
 
-**Later milestone — simplify Claude setup.** Remove the need to install Node.js and the SDK by hand on each host.
-Revisit distribution, licensing, compatible updates and the experience on remote hosts after the first delivery. Keep
-already running sessions working. This is independent of shared history.
+**Simplify Claude setup.** Remove the need to install Node.js and the SDK by hand on each host. Settled 2027-01-01 in
+[Automatic setup](#automatic-claude-setup). It replaces the manual Node.js and SDK steps above. Installing Claude Code
+and signing in stay with the user. This is independent of shared history.
 
 **Done — Claude (Farhelm) on macOS session hosts.** Checked 2027-01-01 on a disposable Apple silicon Mac (macOS 26.6.2,
 Claude Code 2.1.358, Agent SDK 0.3.358, Node.js from nvm) with a local stand-in for the model. The desktop app launched
@@ -3387,6 +3388,27 @@ and Claude (Farhelm) together.
 **After the first delivery.** Start shared conversation history once direct Claude works. Leave optional media, usage
 reports, additional commands and richer child presentation for separate work. No prerequisite to prove how every user's
 Claude configuration behaves.
+
+### Automatic Claude setup
+
+**2027-01-01.** The maintainer decided how hosts get Node.js and the Agent SDK. Farhelm downloads both itself from
+nodejs.org and npm, after the user clicks Set up on that host. It ships neither, so it redistributes neither.
+
+- Farhelm uses precisely the versions its release pins, from its own folder, with no fallback. Nothing else uses them,
+  and the user's own Node.js and its settings don't reach the helper. Claude Code and its commands still see the user's.
+- The SDK is the one matching Claude Code's stable channel, nothing newer. Before the pins move, test the oldest
+  supported Claude Code, stable and latest.
+- After the first click, newer versions and replacements for damaged copies download by themselves.
+- Running sessions keep what they started with. Only Restart or Replace moves them. When a later feature needs a newer
+  helper, say "Restart this session to use this." A "Restart recommended" notice is for a serious bug in an old version.
+  The release that first needs either builds it.
+- A session whose Restart or Replace was refused because the host isn't ready shows the setup card itself, with live
+  progress. When the download is done it offers a Restart button. It never restarts by itself.
+- A host with no internet access can't be set up. If that turns out to matter, the helm could send the files over SSH as
+  it does for Farhelm's own host program.
+
+Node.js 24 rather than 26, because 26's Linux build needs a library that bare Ubuntu 24.04 lacks. Node.js 24 is
+supported until April 2028.
 
 ## Interface audit findings
 
