@@ -83,7 +83,8 @@ state its part of the surface:
   process with unanswered requests. Version 1 uses one UTF-8 JSON object per line, at most 1 MiB including LF, with
   `v: 1` in both directions. Version 2 keeps the same framing with `v: 2` and adds manual compaction and context
   summaries (R-KJKNC). Version 3 keeps both with `v: 3` and adds the message when a hook blocks a prompt (R-S4ME6).
-  Match the running version even after supervisor replacement.
+  Version 4 keeps all of that with `v: 4` and adds the effort in use (R-A6JEC). Match the running version even after
+  supervisor replacement.
 - The environment a launch sets, including the `farhelm` directory first on `PATH`: R-EMBB6, R-3SVDF
   (`crates/farhelm-supervisor/src/launch`).
 - What agents were taught (`farhelm spawn`, the `farhelm agent` verbs, their flags, aliases and the output agents read):

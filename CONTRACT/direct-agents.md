@@ -1524,10 +1524,12 @@ While the draft is a picked command and the menu isn't drawn, the strip on the e
 naming the command and whose it is. After any pill show the session's short launch agent name when known, with its mark
 where available and space permits, then **Model**, **Effort** and **Permissions**. Keep the full known name accessible
 once even when shortened or hidden (R-F20D9). Use the settings the agent reports except for a Codex (Farhelm) selection
-as described below. Omit absent settings with their separators. What the launch asked for never stands in for it, and
-the permissions are never inferred from the session's shield. The agent's mode counts as **Permissions** only where its
-modes are about permissions. A harness whose modes mean something else has to say what they are through its adapter. The
-agent name and mark take no input.
+as described below. In Claude (Farhelm) show the effort Claude says it uses, before the first turn too. Follow each
+later report at once, including a level that a skill sets for one turn. Leave it out when Claude hasn't said or its last
+report may no longer hold: on another model, in a new conversation and after losing output. Omit absent settings with
+their separators. What the launch asked for never stands in for it, and the permissions are never inferred from the
+session's shield. The agent's mode counts as **Permissions** only where its modes are about permissions. A harness whose
+modes mean something else has to say what they are through its adapter. The agent name and mark take no input.
 
 Model, Effort and available Permissions share one Tab stop just before Transcript, including on macOS with Keyboard
 navigation off. Left and Right switch settings. Hover a label or its value for about 300 ms to preview choices without
@@ -1586,6 +1588,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::claude_launch_settings_st
 test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::claude_shows_settings_it_cannot_switch,
 test:crates/farhelm-supervisor/src/direct_agent/claude/compact.rs::the_strip_names_the_model_claude_reports,
 test:crates/farhelm-supervisor/src/direct_agent/claude/compact.rs::an_unreliable_model_stays_off_the_strip,
+test:crates/farhelm-supervisor/src/direct_agent/claude/compact.rs::the_strip_follows_every_effort_report,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::permission_waits_for_the_helm,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::only_a_refusal_settles_a_permission_change_across_a_reconnect,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/slash_menu.rs::a_refused_clear_leaves_an_earlier_one_in_doubt,

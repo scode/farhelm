@@ -14791,6 +14791,13 @@ async fn format_eighteen_acp_golden_checkpoints_are_adopted() {
     adopts_acp_restart_goldens(18).await;
 }
 
+/// The header advanced for Claude's effort alone. An ACP host must still
+/// be taken over without repeating its opening requests.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_nineteen_acp_golden_checkpoints_are_adopted() {
+    adopts_acp_restart_goldens(19).await;
+}
+
 /// Check the actual host cursor. Neither opening request should go out
 /// again, including a fallback that already spent its first attempt.
 async fn adopts_acp_restart_goldens(format: u16) {
@@ -14852,6 +14859,18 @@ async fn format_eighteen_claude_golden_checkpoints_are_adopted() {
     adopts_claude_active_turn(18).await;
     claude::adopts_compact_goldens(18, 2).await;
     claude::adopts_compact_goldens(18, 3).await;
+}
+
+/// A host keeps the adapter it started with, so a supervisor that knows
+/// effort reports still has to finish what each older version has open.
+/// A v4 host must keep the effort it reported before the replacement.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_nineteen_claude_golden_checkpoints_are_adopted() {
+    adopts_claude_startup(19).await;
+    adopts_claude_active_turn(19).await;
+    for version in 2..=4 {
+        claude::adopts_compact_goldens(19, version).await;
+    }
 }
 
 /// The initial checkpoint still owes the host one Load. The opening
@@ -15894,14 +15913,14 @@ async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
 async fn an_unreadable_checkpoint_leaves_the_host_alone() {
     let host = host(
         "exec cat >/dev/null",
-        b"FHDA\x00\x13from the future".to_vec(),
+        b"FHDA\x00\x14from the future".to_vec(),
     )
     .await;
     let handle = DirectAgentHandle::start(host.config.clone());
     until(&handle, "the refusal", |status| {
         matches!(
             &status.link,
-            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 19")
+            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 20")
         )
     })
     .await;
@@ -16123,7 +16142,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     let stored = takeover
         .checkpoint(
             info.end,
-            b"FHDA\x00\x13from the future".to_vec(),
+            b"FHDA\x00\x14from the future".to_vec(),
             &mut |_| {},
         )
         .await

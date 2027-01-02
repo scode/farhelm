@@ -1177,11 +1177,23 @@ async fn format_seventeen_codex_golden_checkpoints_are_adopted() {
 /// either way.
 #[tokio::test(flavor = "multi_thread")]
 async fn format_eighteen_codex_golden_checkpoints_are_adopted() {
-    adopts_context_and_switch(18).await;
-    adopts_compact(18, "codex-compact-staged", &codex_compact_tail()).await;
-    adopts_compact(18, "codex-compact-completed", "").await;
+    adopts_codex_goldens_with_steers(18).await;
+}
 
-    let blob = golden_blob(18, "codex-steers");
+/// The header advanced for Claude's effort alone. A Codex host must still
+/// settle the messages it accepted, as in format 18.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_nineteen_codex_golden_checkpoints_are_adopted() {
+    adopts_codex_goldens_with_steers(19).await;
+}
+
+/// The body of both tests above. The format 18 one specifies it.
+async fn adopts_codex_goldens_with_steers(format: u16) {
+    adopts_context_and_switch(format).await;
+    adopts_compact(format, "codex-compact-staged", &codex_compact_tail()).await;
+    adopts_compact(format, "codex-compact-completed", "").await;
+
+    let blob = golden_blob(format, "codex-steers");
     let saved = checkpoint::decode(&blob).unwrap();
     let client = &saved.driver["input"]["accepted"][0]["client_id"];
     assert!(client.is_string());

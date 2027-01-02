@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub(super) const VERSION: u8 = 3;
+pub(super) const VERSION: u8 = 4;
 const LIMIT: usize = 1024 * 1024;
 const _: () = assert!(LIMIT <= agent_host::protocol::MAX_INPUT);
 
@@ -227,6 +227,13 @@ pub(super) enum Frame {
         #[serde(flatten)]
         counts: Counts,
     },
+    /// What Claude says it uses for the root, without asking. No level
+    /// means that it sends none or that the adapter couldn't tell. A level
+    /// never comes without its model.
+    Effort {
+        model: Option<String>,
+        level: Option<String>,
+    },
 }
 
 /// The runtime strips LF. Reject duplicate members at any depth before
@@ -248,6 +255,9 @@ pub(super) fn decode(version: u8, line: &[u8]) -> Option<Frame> {
     {
         return None;
     }
+    if version < 4 && value["type"] == "effort" {
+        return None;
+    }
     serde_json::from_value(value).ok()
 }
 
@@ -264,8 +274,8 @@ mod tests {
 
     /// A supervisor may still speak v1 in another pane. Selecting a version
     /// by a reply's own number would let an old Query acquire commands
-    /// it cannot dispatch, including during checkpoint replay. Version 3
-    /// keeps every command and reply of version 2.
+    /// it cannot dispatch, including during checkpoint replay. Later
+    /// versions keep every command and reply of version 2.
     #[farhelm_testtrace::test]
     fn compact_commands_and_replies_need_version_two() {
         for (request, expected) in [
@@ -287,9 +297,11 @@ mod tests {
             ),
         ] {
             assert_eq!(request.value(2).unwrap(), expected);
-            let mut current = expected;
-            current["v"] = 3.into();
-            assert_eq!(request.value(3).unwrap(), current);
+            for version in [3, 4] {
+                let mut current = expected.clone();
+                current["v"] = version.into();
+                assert_eq!(request.value(version).unwrap(), current);
+            }
             assert!(request.value(1).is_err());
         }
         for mut reply in [
@@ -302,15 +314,46 @@ mod tests {
             assert!(super::decode(2, &wire).is_some());
             assert!(super::decode(3, &wire).is_none());
             assert!(decode(&wire).is_none());
-            reply["v"] = 3.into();
-            let wire = serde_json::to_vec(&reply).unwrap();
-            assert!(super::decode(3, &wire).is_some());
-            assert!(super::decode(2, &wire).is_none());
+            for version in [3, 4] {
+                reply["v"] = version.into();
+                let wire = serde_json::to_vec(&reply).unwrap();
+                assert!(super::decode(version, &wire).is_some());
+                assert!(super::decode(2, &wire).is_none());
+            }
             reply["v"] = 1.into();
             let wire = serde_json::to_vec(&reply).unwrap();
             assert!(decode(&wire).is_none());
             assert!(super::decode(2, &wire).is_none());
         }
+    }
+
+    /// Only version 4 watches Claude's effort. An older adapter that seems
+    /// to name one isn't the process we started.
+    #[farhelm_testtrace::test]
+    fn effort_reports_need_version_four() {
+        for level in [Some("high"), None] {
+            let report = |version: u8| {
+                json!({"v":version,"type":"effort","model":"m","level":level}).to_string()
+            };
+            assert_eq!(
+                super::decode(4, report(4).as_bytes()),
+                Some(Frame::Effort {
+                    model: Some("m".into()),
+                    level: level.map(str::to_owned)
+                })
+            );
+            for old in 1..4 {
+                assert_eq!(super::decode(old, report(old).as_bytes()), None);
+            }
+        }
+        // The adapter leaves out what it doesn't know.
+        assert_eq!(
+            super::decode(4, br#"{"v":4,"type":"effort"}"#),
+            Some(Frame::Effort {
+                model: None,
+                level: None
+            })
+        );
     }
 
     /// Frozen v1 input fixtures. A newer driver has to produce the same

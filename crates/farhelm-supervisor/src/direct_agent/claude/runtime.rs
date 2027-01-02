@@ -357,11 +357,14 @@ impl Query {
     /// Keep malformed checkpoint data out of diagnostics. Core::restore
     /// binds the decoded driver to its independent record before replay.
     pub(in crate::direct_agent) fn restore(mut saved: Value) -> Result<Self, String> {
-        if !saved.is_object() || !matches!(saved["adapter_version"].as_u64(), Some(1..=3)) {
+        if !saved.is_object() || !matches!(saved["adapter_version"].as_u64(), Some(1..=4)) {
             return Err("Unsupported Claude adapter checkpoint".into());
         }
         if saved["adapter_version"] == 1 && saved.get("context").is_some() {
             return Err("Unexpected Claude adapter context".into());
+        }
+        if saved["adapter_version"].as_u64() < Some(4) && !saved["context"]["effort"].is_null() {
+            return Err("Unexpected Claude adapter effort".into());
         }
         if let Some(usage) = saved.get_mut("context").and_then(|c| c.get_mut("usage"))
             && serde_json::from_value::<farhelm_proto::direct_agent::ContextUsage>(usage.clone())

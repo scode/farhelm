@@ -13,6 +13,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   its effort. The maintainer refused to show the effort chosen at launch instead. Claude can run at another level, for
   example under an organization's limit, and the user must be able to trust what the strip shows at any moment.
   Otherwise show nothing.
+- 2027-01-01 (R-QHC43, R-A6JEC) Claude's hooks do name the effort in use, and its SDK gives the one for the next
+  message, so the strip shows what they say. The maintainer allowed a value before the first turn only with complete
+  confidence in it, and asked for an update the moment Claude signals another one. Runs against a local stand-in for the
+  model showed why the launch's choice doesn't qualify. `CLAUDE_CODE_EFFORT_LEVEL`, `maxEffortLevel`, a model without
+  the level and a skill each led to another level in the request. Adding the cap or the variable to the settings file
+  changed an idle session. In all of them the SDK's answer and the hooks matched the request. They didn't when
+  `CLAUDE_CODE_EXTRA_BODY` carried an effort, so then show none. An overloaded model takes the level of its fallback
+  with it, which is why each report names both.
 
 ## Stored records and the schema version
 

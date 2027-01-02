@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
  * the original test names for v1 and checking the wire version on
  * every frame. The compact-specific cases live in claude-v2.test.mjs. */
 function test(name, options, run) {
-  for (const v of [1, 2, 3]) {
+  for (const v of [1, 2, 3, 4]) {
     register(v === 1 ? name : `v${v}: ${name}`, options, (t) => run({ v, after: (fn) => t.after(fn) }));
   }
 }
@@ -337,11 +337,15 @@ async function fixture(t, prepare) {
       child.stdin.write(JSON.stringify({ v: t.v, op, ...data }) + "\n");
     },
     async next() {
-      const line = await lines.next();
-      assert.equal(line.done, false, stderr);
-      const frame = JSON.parse(line.value);
-      assert.equal(frame.v, t.v);
-      return frame;
+      // Effort reports come from v4 on and on their own clock. Their tests
+      // are in claude-v4.test.mjs.
+      for (;;) {
+        const line = await lines.next();
+        assert.equal(line.done, false, stderr);
+        const frame = JSON.parse(line.value);
+        assert.equal(frame.v, t.v);
+        if (frame.type !== "effort") return frame;
+      }
     },
   };
 }

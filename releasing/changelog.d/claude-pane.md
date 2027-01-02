@@ -8,4 +8,4 @@ Context for curation: the release candidates up to v0.49.0-rc.7 refused to start
 
 Context for curation: in the release candidates up to v0.49.0-rc.7, every new Claude (Farhelm) session said "Claude sent an update Farhelm doesn't recognize." at its first prompt. Claude (Farhelm) no longer shows that message. Farhelm logs the name of an update it doesn't recognize instead.
 
-Context for curation: in the release candidates up to v0.49.0-rc.8, Claude (Farhelm) never showed the session's model above the prompt. It now shows the model Claude reports. Changing it still takes Restart with….
+Context for curation: in the release candidates up to v0.49.0-rc.8, Claude (Farhelm) never showed the session's model and effort above the prompt. It now shows the ones Claude reports, even where they differ from the launch. Changing them still takes Restart with…. A session started before the update doesn't show its effort until you restart it.

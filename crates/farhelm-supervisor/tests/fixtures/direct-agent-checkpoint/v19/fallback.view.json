@@ -1,0 +1,73 @@
+{
+  "snapshot": {
+    "conversation": 0,
+    "meta": {
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [
+            {
+              "id": "pro",
+              "name": "Pro"
+            },
+            {
+              "id": "flash",
+              "name": "Flash"
+            }
+          ],
+          "current": "pro",
+          "id": "model",
+          "name": "Model"
+        },
+        {
+          "category": "effort",
+          "choices": [
+            {
+              "id": "low",
+              "name": "Low"
+            },
+            {
+              "id": "high",
+              "name": "High"
+            }
+          ],
+          "current": "low",
+          "id": "thinking",
+          "name": "Thinking"
+        }
+      ],
+      "mid_turn_behavior": "split",
+      "permissions": {
+        "binding": null,
+        "choices": [],
+        "clear_unavailable": null,
+        "current": null,
+        "pending": null,
+        "restore_on_clear": null,
+        "scope": "immediately",
+        "summary": {
+          "accepted_unrestricted": false,
+          "launch_bypass": true,
+          "observed_unrestricted": false,
+          "pending_elevation": false,
+          "possible_bypass": true,
+          "risk": "unknown",
+          "source": "unknown"
+        },
+        "unavailable": "The agent hasn't supplied a usable list of modes."
+      }
+    },
+    "phase": "starting",
+    "run": "unknown",
+    "t": "snapshot",
+    "transcript": [
+      {
+        "kind": "warning",
+        "t": "notice",
+        "text": "the agent does not offer model retired; it keeps its own"
+      }
+    ],
+    "unexpected_reset": false
+  },
+  "status": "CoreStatus { run_id: None, phase: Starting, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 0, conversation: Some(\"conv-1\"), yolo_latched: false, permission_summary: Some(PermissionSummary { listed_generation: None, risk: Unknown, source: Unknown, observed_unrestricted: false, accepted_unrestricted: false, possible_bypass: true, pending_elevation: false, launch_bypass: true }), ended_before_opening: false, restart_settling: true, has_background_work: false, background_work_unknown: false, compacting: false }"
+}

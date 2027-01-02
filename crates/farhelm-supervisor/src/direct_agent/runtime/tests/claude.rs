@@ -54,7 +54,7 @@ fn autonomous_reply_overtakes_compact_handoff() {
                 .unwrap()
                 .unassign(core.driver.as_mut());
         }
-        let reply = agent_line(json!({"v":3,"type":"event","event":{
+        let reply = agent_line(json!({"v":4,"type":"event","event":{
             "type":"assistant","session_id":command["session"],"uuid":"first","message_id":"reply",
             "blocks":[{"type":"text","text":"autonomous work"}]}}));
         stdout(&mut core, &reply, 40);
@@ -78,7 +78,7 @@ fn autonomous_reply_overtakes_compact_handoff() {
         info.checkpoint_offset = info.end;
         core.reconcile(&info);
         if sent {
-            let refusal = agent_line(json!({"v":3,"type":"compact_refused","id":command["id"]}));
+            let refusal = agent_line(json!({"v":4,"type":"compact_refused","id":command["id"]}));
             stdout(&mut core, &refusal, 41);
         }
         assert!(!core.waits_to_send());
@@ -87,7 +87,7 @@ fn autonomous_reply_overtakes_compact_handoff() {
         assert!(view.turn.is_some());
         assert!(core.transcript.events().any(|event| matches!(event,
             DirectAgentOutput::AssistantTextDelta {text, ..} if text == "autonomous work")));
-        let result = agent_line(json!({"v":3,"type":"event","event":{
+        let result = agent_line(json!({"v":4,"type":"event","event":{
             "type":"result","session_id":command["session"],"subtype":"success","is_error":false,
             "origin":"task-notification","result_index":0,"queued_turn_count":0}}));
         stdout(&mut core, &result, 42);
@@ -108,7 +108,7 @@ fn a_compact_refusal_does_not_date_activity() {
     let (mut core, start, bytes) = assigned_compact();
     let command: Value = serde_json::from_slice(&bytes).unwrap();
     core.acknowledged(start + bytes.len() as u64, InputOutcome::Written);
-    let refusal = agent_line(json!({"v":3,"type":"compact_refused","id":command["id"]}));
+    let refusal = agent_line(json!({"v":4,"type":"compact_refused","id":command["id"]}));
     stdout(&mut core, &refusal, 40);
     assert_eq!(
         core.driver.view().meta.compact.unwrap().status,
@@ -126,11 +126,11 @@ fn claude_compact_dates_the_result_before_the_passive_summary() {
         let command: Value = serde_json::from_slice(&bytes).unwrap();
         let written = start + bytes.len() as u64;
         core.acknowledged(written, InputOutcome::Written);
-        let started = agent_line(json!({"v":3,"type":"compact_started","id":command["id"]}));
-        let boundary = agent_line(json!({"v":3,"type":"event","event":{
+        let started = agent_line(json!({"v":4,"type":"compact_started","id":command["id"]}));
+        let boundary = agent_line(json!({"v":4,"type":"event","event":{
             "type":"system","session_id":command["session"],"subtype":"compact_boundary",
             "trigger":"manual","uuid":"127a7038-8738-46c5-87fc-a4df0e4795c2"}}));
-        let result = agent_line(json!({"v":3,"type":"event","event":{
+        let result = agent_line(json!({"v":4,"type":"event","event":{
             "type":"result","session_id":command["session"],"subtype":"success",
             "local_command":"compact","result_index":0,"queued_turn_count":0,
             "user_message_uuid":command["id"],"is_error":false}}));
@@ -151,7 +151,7 @@ fn claude_compact_dates_the_result_before_the_passive_summary() {
         let read: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(read["op"], "summary");
         core.acknowledged(written + bytes.len() as u64, InputOutcome::Written);
-        let summary = agent_line(json!({"v":3,"type":"summary","id":read["id"],
+        let summary = agent_line(json!({"v":4,"type":"summary","id":read["id"],
             "model":"m","totalTokens":8743,"rawMaxTokens":400000}));
         stdout(&mut core, &summary, 60);
         assert_eq!(core.driver.view().meta.context.unwrap().used, 8743);
@@ -177,20 +177,20 @@ pause_reply() {
     IFS= read -r signal <&3 || exit 1
 }
 receive load
-echo '{"v":3,"type":"loaded","version":"0.3.354","session":"019435b7-ae5c-7be2-b081-dc2e37731aa7","cwd":"/home/user/project"}'
+echo '{"v":4,"type":"loaded","version":"0.3.354","session":"019435b7-ae5c-7be2-b081-dc2e37731aa7","cwd":"/home/user/project"}'
 receive open
 session=$(printf '%s' "$line" | sed -n 's/.*"resume":"\([^"]*\)".*/\1/p')
-echo '{"v":3,"type":"catalog","version":"2.1.354","hooks":true,"clear":true,"compact":true,"summary":true,"totalTokens":40877,"rawMaxTokens":400000,"active":"m","models":[{"value":"pro","resolvedModel":"m","supportsAutoMode":true,"supportedEffortLevels":["high"]}]}'
+echo '{"v":4,"type":"catalog","version":"2.1.354","hooks":true,"clear":true,"compact":true,"summary":true,"totalTokens":40877,"rawMaxTokens":400000,"active":"m","models":[{"value":"pro","resolvedModel":"m","supportsAutoMode":true,"supportedEffortLevels":["high"]}]}'
 receive auto
-echo '{"v":3,"type":"mode","mode":"auto","refused":false}'
+echo '{"v":4,"type":"mode","mode":"auto","refused":false}'
 receive compact
-printf '{"v":3,"type":"compact_started","id":"%s"}\n' "$id"
-pause_reply '{"v":3,"type":"event","event":{"type":"system"'
+printf '{"v":4,"type":"compact_started","id":"%s"}\n' "$id"
+pause_reply '{"v":4,"type":"event","event":{"type":"system"'
 printf ',"session_id":"%s","subtype":"compact_boundary","trigger":"manual","uuid":"f511e128-2428-4b38-bb6e-e49c6807a856"}}\n' "$session"
-pause_reply '{"v":3,"type":"event","event":{"type":"result"'
+pause_reply '{"v":4,"type":"event","event":{"type":"result"'
 printf ',"session_id":"%s","subtype":"success","local_command":"compact","result_index":0,"user_message_uuid":"%s","queued_turn_count":0,"is_error":false}}\n' "$session" "$id"
 receive summary
-pause_reply '{"v":3,"type":"summary"'
+pause_reply '{"v":4,"type":"summary"'
 printf ',"id":"%s","model":"m","totalTokens":8743,"rawMaxTokens":400000}\n' "$id"
 while IFS= read -r line; do :; done
 "#;
@@ -304,7 +304,7 @@ async fn claude_adopts_compact_without_repeating_the_command_or_summary() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert!(commands.iter().all(|c| c["v"] == 3));
+    assert!(commands.iter().all(|c| c["v"] == 4));
     let ops: Vec<_> = commands.iter().map(|c| c["op"].as_str().unwrap()).collect();
     assert_eq!(ops, ["load", "open", "auto", "compact", "summary"]);
     assert_eq!(commands[1]["resume"], commands[3]["session"]);

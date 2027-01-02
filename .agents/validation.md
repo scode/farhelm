@@ -1388,7 +1388,7 @@ systemd or SSH substrate ran.
   command validation, the `{conversation}` slot and private configuration paths. Run them with
   `cargo nextest run -p farhelm --test e2e -E 'test(/^real_agent_capture::drift::/)'` when the drift test or persistent
   hook setup changes.
-- `node --test crates/farhelm-supervisor/src/direct_agent/claude-v1.test.mjs crates/farhelm-supervisor/src/direct_agent/claude-v2.test.mjs crates/farhelm-supervisor/src/direct_agent/claude-v3.test.mjs`
+- `node --test crates/farhelm-supervisor/src/direct_agent/claude-v1.test.mjs crates/farhelm-supervisor/src/direct_agent/claude-v2.test.mjs crates/farhelm-supervisor/src/direct_agent/claude-v3.test.mjs crates/farhelm-supervisor/src/direct_agent/claude-v4.test.mjs`
   checks the Claude adapter with a fake SDK. Run it when the adapter changes. No Claude installation, SDK download or
   sign-in is needed.
 - `python3 -B scripts/claude-host-proof/run.py --driver` runs the Rust Claude driver through supervisor replacement,
