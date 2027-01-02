@@ -214,6 +214,7 @@ pub(super) async fn restart(
     plan: RelaunchPlan,
 ) -> anyhow::Result<SessionInfo> {
     let RelaunchPlan {
+        stopped_agent,
         highest,
         kept_later,
         setup_persistent_hooks,
@@ -232,6 +233,7 @@ pub(super) async fn restart(
         None => (&entry.info.launch, &entry.snapshot),
     };
     let opening = Opening {
+        stopped_agent,
         retire_profiles: true,
         basis: OfferBasis {
             captured_conversation: snapshot.captured_conversation.clone(),
@@ -239,7 +241,10 @@ pub(super) async fn restart(
         },
         // An older release may have started this session without a scope.
         // Select again for the launch we're about to record.
-        scoped: sup.scope_selected(&entry.info.id).await?,
+        scoped: sup
+            .scope_selected(&entry.info.id)
+            .await
+            .map_err(|error| relaunch::before_start_failed(error.into(), stopped_agent))?,
         clear_capture,
         kind: TerminalKind::Host,
         replacement: restart_with.as_ref().map(|bundle| &bundle.launch),
@@ -3108,6 +3113,7 @@ mod tests {
                 &entry,
                 &snapshot,
                 RelaunchPlan {
+                    stopped_agent: false,
                     highest: None,
                     kept_later: false,
                     extra_instructions: None,
@@ -3237,6 +3243,7 @@ mod tests {
                 &entry,
                 &snapshot,
                 RelaunchPlan {
+                    stopped_agent: false,
                     highest: None,
                     kept_later: false,
                     extra_instructions: None,

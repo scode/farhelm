@@ -5657,6 +5657,43 @@ async fn a_tick_skips_a_claimed_session_and_retries_a_failed_model_write() {
     runtime.close();
 }
 
+/// A failed claim leaves no undo to save the stop. The previous row
+/// must already explain why the chat ended, and the error must still
+/// identify the failed write.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_chat_restart_that_cannot_claim_a_launch_records_the_stop() {
+    let state = StateDir::new();
+    let stored = stored_direct_session_running(&state, SH_AGENT, launch(None), Some("s1")).await;
+    let (sup, id) = (&stored.sup, &stored.id);
+    let runtime = published_runtime(sup, id).await;
+    until_caught_up(&runtime, "the chat to open").await;
+    assert!(runtime.pinned_child_root().unwrap().is_some());
+    rusqlite::Connection::open(state.path().join("supervisor.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_claim BEFORE UPDATE OF generation ON sessions
+             WHEN NEW.generation > OLD.generation
+             BEGIN SELECT RAISE(ABORT, 'injected claim failure'); END;",
+        )
+        .unwrap();
+    let error = sup.restart_session(id, true, None, None).await.unwrap_err();
+    assert_eq!(error_kind(&error), ErrorKind::Internal, "{error:#}");
+    let message = format!("{error:#}");
+    assert!(message.contains("injected claim failure"), "{message}");
+    assert!(message.contains("The old agent was stopped"), "{message}");
+    let row = sup.store.session(id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 1);
+    assert_stopped_chat(&row.outcome);
+    let reopened = published_runtime(sup, id).await;
+    until(&reopened, "the old chat's exit", |status| {
+        status.core.as_ref().is_some_and(|core| core.exit.is_some())
+    })
+    .await;
+    reopened.close();
+    sup.end_agent_host(&stored.socket, id).await.unwrap();
+}
+
 /// Why: a Restart whose new host cannot start puts the previous run back
 /// under the generation it claimed, and the previous agent is gone by then
 /// (the Restart swept it before the claim), so the observer soon reads that
@@ -5667,14 +5704,14 @@ async fn a_tick_skips_a_claimed_session_and_retries_a_failed_model_write() {
 /// session whose agent ran; the spec also holds the session's spawn
 /// credential. A terminal Restart's unwind removes its spec the same way.
 ///
-/// Plain Restart and Restart with the same launch restore even a switch the
+/// Plain Restart and Restart with a different conversation restore even a switch the
 /// ticker hadn't saved yet. A consenting Restart in a supervisor with
 /// no host program fails while starting the new host (after its spec was
 /// prepared); the claimed generation's spec (`<id>.2.json`) is gone; the
 /// entry carries generation 2 and a runtime on the previous host's socket,
-/// which adopts it; once the previous agent has ended (the Restart's sweep,
-/// rooted at its pinned child, ends it), the observer reports no sentinel
-/// and proposes an observed exit, not a `SentinelError`.
+/// which adopts it. Both the failure and the restored row must say the
+/// previous agent was stopped. Replaying its exit must supply the code
+/// without erasing that annotation or inferring a launch error.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_definitive_failed_restart_removes_its_spec_and_records_the_previous_exit() {
@@ -5703,7 +5740,9 @@ async fn check_definitive_abort(replace_launch: bool, clearing: bool) {
     let agent = if clearing {
         with_models(&clear_gated_agent(&state.path().join("clear-gate")))
     } else {
-        agent_offering_models()
+        // Only the reopened host can supply the code. The old runtime
+        // closes before the sweep sends TERM.
+        format!("trap 'exit 42' TERM\n{}", agent_offering_models())
     };
     let stored = stored_direct_session_running(&state, &agent, launch(None), Some("s1")).await;
     let runtime = published_runtime(&stored.sup, &stored.id).await;
@@ -5737,6 +5776,10 @@ async fn check_definitive_abort(replace_launch: bool, clearing: bool) {
             .await
             .unwrap_err();
         assert!(format!("{error:#}").contains("injected"), "{error:#}");
+        assert!(
+            !format!("{error:#}").contains("The old agent was stopped"),
+            "{error:#}"
+        );
         assert_eq!(
             stored
                 .sup
@@ -5755,26 +5798,39 @@ async fn check_definitive_abort(replace_launch: bool, clearing: bool) {
         db.execute_batch("DROP TRIGGER refuse_switch;").unwrap();
         crate::direct_agent::runtime::tests::assert_waiting_for_clear(&runtime);
     }
-    let launch = stored.sup.sessions.lock().await[&stored.id]
-        .info
-        .launch
-        .clone();
-    let error = stored
-        .sup
-        .restart_session(&stored.id, true, replace_launch.then_some(launch), None)
-        .await
-        .expect_err("the new host cannot start");
+    assert!(runtime.pinned_child_root().unwrap().is_some());
+    let error = if replace_launch {
+        choose_conversation(&stored, "different").await
+    } else {
+        stored
+            .sup
+            .restart_session(&stored.id, true, None, None)
+            .await
+    }
+    .expect_err("the new host cannot start");
     let chain = format!("{error:#}");
     assert!(
         chain.contains("starting the session's agent process"),
         "premise: the start failed after its spec was prepared: {chain}"
     );
+    assert!(chain.contains("The old agent was stopped"), "{chain}");
+    assert!(chain.contains("kept the chat"), "{chain}");
+    assert_eq!(
+        chain.contains("Try Restart again"),
+        !replace_launch,
+        "{chain}"
+    );
+    assert_eq!(chain.contains("Restart with…"), replace_launch, "{chain}");
     assert!(
         !spec.exists(),
         "the failed launch's unconsumed spec is removed"
     );
     let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
     assert_eq!(row.generation, 2, "the claimed generation stands");
+    if replace_launch {
+        assert_eq!(row.captured_conversation.as_deref(), Some("s1"));
+    }
+    assert_stopped_chat(&row.outcome);
     assert_eq!(
         stored.sup.saved_direct_config_for_test(&stored.id),
         Some(accepted),
@@ -5805,10 +5861,29 @@ async fn check_definitive_abort(replace_launch: bool, clearing: bool) {
         .await
         .expect("observe");
     assert_eq!(observed.sentinel, None, "no launch failure is inferred");
+    stored.sup.reconcile_for_test().await;
+    if !clearing {
+        let recorded = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+        assert_stopped_chat(&recorded.outcome);
+        assert!(
+            matches!(
+                recorded.outcome,
+                LastOutcome::Exited {
+                    exit_code: Some(42),
+                    ..
+                }
+            ),
+            "{recorded:?}"
+        );
+    }
+    let shown = crate::service::status::entry_info(&entry);
     assert!(
-        matches!(observed.transition, Some(Transition::ObservedExit { .. })),
-        "the previous agent's exit is recorded: {:?}",
-        observed.transition
+        matches!(shown.status, SessionStatus::Exited { .. }),
+        "{shown:?}"
+    );
+    assert_eq!(
+        shown.annotation.as_deref(),
+        Some(farhelm_proto::STOP_ANNOTATION)
     );
 
     reopened.close();
@@ -6292,8 +6367,9 @@ async fn a_direct_restart_that_loses_its_row_at_confirmation_ends_the_new_host()
         .expect_err("confirmation found the row gone");
     assert_eq!(error_kind(&error), ErrorKind::Conflict, "{error:#}");
     assert_eq!(
-        error.to_string(),
-        "the session was deleted while it was being restarted"
+        format!("{error:#}"),
+        "The old agent was stopped. Farhelm couldn't confirm the restart: \
+         the session was deleted while it was being restarted"
     );
     assert!(sup.store.session(&id).await.unwrap().is_none());
     let sockets = sockets.get().expect("shutdown reached a verified host");
@@ -6497,6 +6573,17 @@ async fn a_failed_restart_leaves_a_host_hung_during_the_child_check_running() {
     check_restart_without_a_root(ChildCheck::Freeze).await;
 }
 
+/// Check the undo itself, before the reopened host has a chance to
+/// report an ordinary exit. Reload needs the reason in the database.
+#[cfg(target_os = "linux")]
+fn assert_stopped_chat(outcome: &LastOutcome) {
+    assert!(
+        matches!(outcome, LastOutcome::Exited { annotation: Some(reason), .. }
+            if reason == farhelm_proto::STOP_ANNOTATION),
+        "{outcome:?}"
+    );
+}
+
 /// Fail the start of a replacement without ever pinning its agent.
 /// With scopes disabled and no marked processes the sweep alone would
 /// always succeed. Check both the durable decision and the published run.
@@ -6560,7 +6647,7 @@ async fn check_restart_without_a_root(mode: ChildCheck) {
     );
     match mode {
         ChildCheck::Gone | ChildCheck::Reaped => {
-            assert_eq!(row.outcome, LastOutcome::Running, "{error}");
+            assert_stopped_chat(&row.outcome);
             let published = entry.direct.as_ref().unwrap();
             assert_eq!(published.socket(), stored.socket);
             // Let adoption finish before teardown connects to the old
@@ -6808,7 +6895,7 @@ async fn check_failed_start_with_a_running_agent(outcome: NewHost) {
             );
         }
         NewHost::Dies => {
-            assert_eq!(row.outcome, LastOutcome::Running);
+            assert_stopped_chat(&row.outcome);
             assert_eq!(published.socket(), stored.socket, "back on its host");
             // The Restart had already stopped that run's agent. Waiting for
             // its exit is also what makes the teardown below safe: a runtime
@@ -16176,8 +16263,8 @@ async fn only_an_unconfirmed_launch_nothing_followed_reads_an_older_host() {
 
 // ---- A failed Restart whose undo cannot be saved ---------------------------------
 
-/// Make the database refuse to put a running session's previous run back
-/// after a Restart that failed, and nothing the Restart writes before that.
+/// Refuse the write that leaves Launching on undo. The previous run
+/// may already carry the exit of the agent Restart just stopped.
 /// Also refuses a new launch's confirmation, so a Restart that is meant to
 /// work needs [`accept_writes`] first.
 #[cfg(target_os = "linux")]
@@ -16186,7 +16273,7 @@ fn refuse_the_undo(state: &StateDir) {
         .unwrap()
         .execute_batch(
             "CREATE TRIGGER refuse_undo BEFORE UPDATE OF outcome_state ON sessions \
-             WHEN NEW.outcome_state = 'running' \
+             WHEN OLD.outcome_state = 'launching' AND NEW.outcome_state IN ('running', 'exited') \
              BEGIN SELECT RAISE(ABORT, 'injected undo failure'); END;",
         )
         .unwrap();
@@ -16312,7 +16399,9 @@ async fn check_restart_after_unsaved_undo(after: AfterUnsavedUndo) {
         .expect_err("the new host cannot start");
     let shown = format!("{error:#}");
     let (start, undo) = shown
-        .strip_prefix("Farhelm couldn't start the agent again (")
+        .strip_prefix(
+            "The old agent was stopped. Restart failed: Farhelm couldn't start the agent again (",
+        )
         .and_then(|rest| rest.split_once(") and couldn't save that the restart was undone ("))
         .unwrap_or_else(|| panic!("{after:?}: one sentence names both failures: {shown}"));
     assert!(
@@ -18747,11 +18836,13 @@ async fn a_chat_restart_skips_every_kind_of_launch_artifact() {
 /// A definitive undo must keep the host holding the only copy of a chat
 /// discoverable. Its launch is now below the claimed number, so treating
 /// the backup's old address as confirmed would discard the transcript.
+/// The error can still say that Restart stopped the recovered agent.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_chat_restart_after_undo_recovers_the_later_transcript_on_reload() {
     use crate::direct_agent::runtime::tests::{
-        agent_host_in, last_words_agent, run_checkpoint, until_agent_host_has_output,
+        agent_host_in, agent_host_info, last_words_agent, run_checkpoint,
+        until_agent_host_has_output,
     };
     let state = StateDir::new();
     let id = uuid::Uuid::new_v4().to_string();
@@ -18775,9 +18866,15 @@ async fn a_chat_restart_after_undo_recovers_the_later_transcript_on_reload() {
     assert!(sup.sessions.lock().await[&id].run.recovery.unreadable());
     let record = write_agent_launch_record(&state, &id, 1, &socket);
     std::fs::write(&broken, "").unwrap();
-    sup.restart_session(&id, true, None, None)
+    assert!(agent_host_info(&socket).await.child_exit.is_none());
+    let error = sup
+        .restart_session(&id, true, None, None)
         .await
         .expect_err("host refused");
+    assert!(
+        format!("{error:#}").contains("The old agent was stopped"),
+        "{error:#}"
+    );
     let undone = sup.store.session(&id).await.unwrap().unwrap();
     assert_eq!(undone.generation, 2);
     assert_eq!(undone.outcome, LastOutcome::Launching);

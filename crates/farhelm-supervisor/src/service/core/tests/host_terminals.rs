@@ -9566,8 +9566,10 @@ impl AgentTerminal {
 }
 
 /// Losing the later host leaves the backup's outcome in force. Its record
-/// still consumes a launch number. Neither a failed Restart nor retrying
-/// it can change which agent the session and the next host belong to.
+/// still consumes a launch number. Sweeping leftovers must not claim to
+/// have stopped the agent that had already exited. Neither a failed
+/// Restart nor retrying it can change which agent the session and the
+/// next host belong to.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test]
 async fn terminal_restart_keeps_the_agent_across_undo() {
@@ -9607,6 +9609,10 @@ async fn terminal_restart_keeps_the_agent_across_undo() {
         .unwrap_err();
     assert!(
         format!("{error:#}").contains("publishing this restart's launch spec"),
+        "{error:#}"
+    );
+    assert!(
+        !format!("{error:#}").contains("The old agent was stopped"),
         "{error:#}"
     );
     let restored = sup.store.session("s1").await.unwrap().unwrap();

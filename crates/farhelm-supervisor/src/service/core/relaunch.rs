@@ -27,8 +27,7 @@
 use std::sync::Arc;
 
 use super::{
-    ErrorKind, RESTART_CONVERSATION_CHANGED, RequestError, SessionEntry, SessionInfo,
-    SessionLaunch, SimulatedCrash, Supervisor, launch_scope_unit,
+    SessionEntry, SessionInfo, SessionLaunch, SimulatedCrash, Supervisor, launch_scope_unit,
 };
 use crate::store::{
     LastOutcome, OfferBasis, RelaunchClaim, RelaunchDecision, Replacement, TerminalKind, Transition,
@@ -82,6 +81,9 @@ pub(super) fn restored_entry(
 /// A later host can survive a restored backup. Even an undo must leave that
 /// host discoverable rather than restoring a stale address (R-H47Y8).
 pub(super) struct Opening<'a> {
+    /// The stop found a live agent of this session. Sweeping leftover
+    /// jobs alone doesn't justify telling the user we stopped the agent.
+    pub(super) stopped_agent: bool,
     /// A chat Restart can skip the post-publication profile cleanup
     /// only when it found neither a profile record nor a terminal launch.
     /// Terminal Restart and changing agents always run it.
@@ -147,8 +149,37 @@ pub(crate) enum ReplaceFailure {
 impl ReplaceFailure {
     /// Preserve Restart's original error chain, including typed refusals
     /// inspected by the handler and simulated crashes inspected by tests.
-    fn into_cause(self) -> anyhow::Error {
+    fn restart_error(
+        self,
+        stopped_agent: bool,
+        kind: TerminalKind,
+        restart_with: bool,
+    ) -> anyhow::Error {
         match self {
+            Self::Restored(e) if stopped_agent => {
+                // Even a fresh start with no saved conversation can
+                // restore the terminal. Don't promise a resume.
+                let kept = match kind {
+                    TerminalKind::AgentHost => "chat",
+                    TerminalKind::Host => "terminal",
+                };
+                // Plain Restart would use the previous conversation,
+                // which may differ from the one the user just chose.
+                let retry = if restart_with {
+                    "Use Restart with… to choose the settings and conversation again"
+                } else {
+                    "Try Restart again after fixing the start error"
+                };
+                e.context(format!(
+                    "The old agent was stopped. Farhelm kept the {kept}. {retry}"
+                ))
+            }
+            Self::Unclear(e) if stopped_agent => {
+                e.context("The old agent was stopped. Farhelm couldn't confirm the restart")
+            }
+            Self::NotRestored(e) if stopped_agent => {
+                e.context("The old agent was stopped. Restart failed")
+            }
             Self::Refused(e)
             | Self::Stopped(e)
             | Self::Restored(e)
@@ -158,6 +189,16 @@ impl ReplaceFailure {
             | Self::Published(e) => e,
             Self::TaskFailed(error) => error.into(),
         }
+    }
+}
+
+/// The old agent is gone and no new launch has been recorded. Keep
+/// the original error in the chain so the caller still gets its kind.
+pub(super) fn before_start_failed(error: anyhow::Error, stopped_agent: bool) -> anyhow::Error {
+    if stopped_agent {
+        error.context("The old agent was stopped. Farhelm couldn't prepare the restart")
+    } else {
+        error
     }
 }
 
@@ -362,16 +403,23 @@ pub(super) async fn restart<N: NewAgent>(
         .await
     {
         Ok(RelaunchDecision::Claimed(claim)) => claim,
-        Ok(RelaunchDecision::Gone) => return Err(old.gone()),
+        Ok(RelaunchDecision::Gone) => {
+            return Err(before_start_failed(old.gone(), opening.stopped_agent));
+        }
         Ok(RelaunchDecision::OfferChanged) => {
             old.refused(sup).await;
-            return Err(
-                RequestError::new(ErrorKind::Conflict, RESTART_CONVERSATION_CHANGED).into(),
-            );
+            return Err(super::restart_conversation_changed(
+                opening.stopped_agent,
+                opening.replacement.is_some(),
+            )
+            .into());
         }
         Err(error) => {
             old.refused(sup).await;
-            return Err(error.context("opening a new launch generation for this restart"));
+            return Err(before_start_failed(
+                error.context("opening a new launch generation for this restart"),
+                opening.stopped_agent,
+            ));
         }
     };
     if opening.kept_later {
@@ -384,7 +432,13 @@ pub(super) async fn restart<N: NewAgent>(
     };
     run(sup, entry, claim, policy, old, new, input)
         .await
-        .map_err(ReplaceFailure::into_cause)
+        .map_err(|error| {
+            error.restart_error(
+                opening.stopped_agent,
+                opening.kind,
+                opening.replacement.is_some(),
+            )
+        })
 }
 
 /// The old agent is already stopped. A failed claim can still reconnect
