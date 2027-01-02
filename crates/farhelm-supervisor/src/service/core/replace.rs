@@ -216,9 +216,13 @@ impl ReplaceRequest {
             .await
             .context("Farhelm couldn't list the session's launches. Try again.")?;
         // The held terminal can be older than the row after an undo.
-        // Check its own launch before either stop path can fence a
-        // starter. A chat at that number is settled independently.
-        let held = entry.held_terminal_generation();
+        // Both stop paths need to know if a second record names it.
+        // Lost-agent teardown skips records by socket alone (R-RZ3CE).
+        // Use the original adoption even if the last retry failed.
+        let held = entry
+            .terminal
+            .as_ref()
+            .and_then(|host| host.adopted_agent_generation());
         for path in std::mem::take(&mut files.records) {
             let Some((_, crate::launch::LaunchFileOf::Launch(generation))) = path
                 .file_name()
@@ -234,18 +238,37 @@ impl ReplaceRequest {
             {
                 anyhow::bail!(damaged());
             }
-            if self.source == Source::Agent || held == Some(generation) {
+            if self.source == Source::Agent || held.is_some() {
                 let starter = match session_hosts::read_session_record(&path).await {
                     Ok(Some(session_hosts::SessionRecord::Terminal(record))) => {
-                        if held == Some(generation) {
+                        if let Some(held) = held {
                             let name = entry
                                 .terminal
                                 .as_ref()
                                 .and_then(|host| host.socket().file_name());
-                            ensure!(
-                                sup.recorded_socket(&record)?.file_name() == name,
-                                session_hosts::DUPLICATE_TERMINALS
-                            );
+                            let same_socket = sup.recorded_socket(&record)?.file_name() == name;
+                            if same_socket != (generation == held) {
+                                // Freeing a tab doesn't fix a different socket
+                                // recorded at the held number. Restart skips
+                                // that record and advances past its number.
+                                let next = if same_socket {
+                                    "try again."
+                                } else {
+                                    "restart this session before trying Replace again. If you can't restart this session, rebooting the host ends all terminals on it. After a reboot, try again."
+                                };
+                                sup.check_unheld_terminal(
+                                    &sup.held_terminals().await.sockets,
+                                    &self.session_id,
+                                    record.socket.as_str().as_ref(),
+                                    false,
+                                    next,
+                                )
+                                .await
+                                .map_err(|why| {
+                                    session_hosts::replacement_conflict(Some(&path), why)
+                                })?;
+                                anyhow::bail!(session_hosts::DUPLICATE_TERMINALS);
+                            }
                         }
                         record.starter
                     }

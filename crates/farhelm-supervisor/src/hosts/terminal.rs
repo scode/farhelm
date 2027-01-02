@@ -1418,7 +1418,8 @@ struct Inner {
     /// tell Replace whether it can account for every agent.
     duplicate_agent_launch: bool,
     /// The host's client tag, as its `Info` gave it at adoption, when this
-    /// build reads it: what a host is for (`HostTerminal::tag`).
+    /// build reads it. A failed retry can retain this alongside the
+    /// process pin even though it has no current tag to report.
     tag: Option<HostTag>,
 }
 
@@ -2260,12 +2261,19 @@ impl HostTerminal {
         reason: Unavailability,
         peer: Option<HostProcess>,
     ) -> HostTerminal {
-        let host = Self::ended(
+        let mut host = Self::ended(
             self.socket(),
             Liveness::Unavailable { reason, peer },
             self.adopted_process(),
             Some(&self.status()),
         );
+        if self.adopted_process().is_some() {
+            // The pin still refers to the original adoption, even on
+            // the second failed retry when tag() already returns None.
+            Arc::get_mut(&mut host.inner)
+                .expect("nothing else holds a new handle")
+                .tag = self.inner.tag.clone();
+        }
         // A refused Delete can discover another agent at this socket
         // and change the reason. It learned nothing about the second
         // terminal, so Replace must still refuse.
@@ -2381,7 +2389,21 @@ impl HostTerminal {
     /// launch generation, or a tab), as read at adoption; `None` for a
     /// placeholder and for a tag this build cannot read.
     pub fn tag(&self) -> Option<&HostTag> {
+        if self.is_placeholder() {
+            return None;
+        }
         self.inner.tag.as_ref()
+    }
+
+    /// Which launch the adopted agent belonged to, even after a failed
+    /// retry retained only its process identity (R-MARCS). Replace uses
+    /// this to reject conflicting records. It says nothing about what
+    /// process would answer a new connection to the socket.
+    pub(crate) fn adopted_agent_generation(&self) -> Option<i64> {
+        match self.inner.tag.as_ref()?.role {
+            super::HostRole::Agent { generation, .. } => Some(generation),
+            super::HostRole::Tab { .. } => None,
+        }
     }
 
     /// The host's socket, which names the host.

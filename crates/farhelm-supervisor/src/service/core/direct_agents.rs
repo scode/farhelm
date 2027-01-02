@@ -3392,7 +3392,7 @@ impl Supervisor {
                         id,
                         row_generation,
                         generation,
-                        &record,
+                        (&path, &record),
                         &mut earlier,
                         replace,
                     )
@@ -3478,13 +3478,14 @@ impl Supervisor {
     /// Only an exact agent tag permits ending a terminal left by an
     /// earlier launch. Reuse Delete's shutdown path only after Restart's
     /// stricter checks (R-RZ3CE, R-JTD92, R-9QPBX).
-    /// The caller checks the terminal directory before any starter fence.
+    /// The caller checks the terminal directory. settle_unheld_terminal
+    /// checks ownership before the starter fence and again at contact.
     async fn settle_terminal_for_chat(
         &self,
         id: &str,
         row_generation: i64,
         generation: i64,
-        record: &super::host_launch::LaunchHostRecord,
+        (path, record): (&Path, &super::host_launch::LaunchHostRecord),
         earlier: &mut EarlierLaunches,
         replace: Option<&ReplaceRequest>,
     ) -> anyhow::Result<()> {
@@ -3492,11 +3493,25 @@ impl Supervisor {
         use crate::service::session_hosts::RecordedHost;
 
         let socket = self.recorded_socket(record)?;
-        self.check_unheld_terminal(&socket).await?;
         let (mut connection, info) = match self
-            .settle_launch_record(record, &socket)
-            .await
-            .map_err(anyhow::Error::msg)?
+            .settle_unheld_terminal(
+                id,
+                record,
+                &socket,
+                false,
+                |why| {
+                    super::RequestError::new(
+                        super::ErrorKind::Conflict,
+                        format!(
+                            "Nothing was {}. The launch record at {} points to {why}",
+                            RefusedAction::relaunch(replace).verb(),
+                            path.display()
+                        ),
+                    )
+                },
+                anyhow::Error::msg,
+            )
+            .await?
         {
             AtRecordedSocket::Gone => {
                 self.remove_ended_socket(&socket).await;

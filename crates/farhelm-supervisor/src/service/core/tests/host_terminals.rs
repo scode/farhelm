@@ -9804,6 +9804,669 @@ async fn terminal_restart_sweeps_another_agent_from_before_the_rows_launch() {
     assert!(other.child.unwrap().recheck().unwrap().is_none());
 }
 
+/// A record can become visible after reload. Use real terminals for
+/// the viewer and tab close, and a counting stand-in for the leftover
+/// whose first connection would already be too much.
+#[cfg(target_os = "linux")]
+mod wrong_terminal {
+    use super::super::direct_agents::{running_first_stage, write_terminal_launch_record};
+    use super::super::replace::{Surface::Terminal, agent, create, ready, request, supervisor};
+    use super::*;
+    use crate::service::core::host_restart::restart_records;
+    use crate::service::core::host_tabs::{CloseSource, HostTab, HostTabs};
+    use crate::service::core::relaunch::ReplaceFailure;
+
+    /// The stand-in starter exits as soon as settlement waits for it.
+    /// That lets a regression reach the socket, and makes a premature
+    /// attempt to fence the starter observable even if no signal is sent.
+    async fn with_starter(
+        state: &StateDir,
+        when_waiting: impl Fn() + Send + Sync + 'static,
+    ) -> (Arc<Supervisor>, crate::hosts::HostProcess) {
+        let (stage, starter) = running_first_stage();
+        let slot = std::sync::Mutex::new(Some(stage));
+        let mut seams = scopeless_seams();
+        seams.faults.launch_starter_waiting = Some(Arc::new(move || {
+            when_waiting();
+            drop(slot.lock().unwrap().take());
+        }));
+        (supervisor(state, seams).await, starter)
+    }
+
+    /// Check the actual settlement input. A file that the parser skipped
+    /// or the generation cutoff excluded couldn't displace this terminal.
+    async fn checked_records(sup: &Supervisor, id: &str, replace: bool) -> Vec<PathBuf> {
+        let cutoff = if replace {
+            None
+        } else {
+            Some(
+                sup.sessions.lock().await[id]
+                    .held_terminal_generation()
+                    .unwrap(),
+            )
+        };
+        let files = sup.launch_files_of(id).await.unwrap();
+        restart_records(files.records, cutoff)
+            .await
+            .into_iter()
+            .map(|(_, path, record)| {
+                record.unwrap();
+                path
+            })
+            .collect()
+    }
+
+    /// Both sessions start with the same title. Give the owner a
+    /// distinct one so quoting the wrong session fails the test.
+    async fn neighbor(sup: &Arc<Supervisor>) -> String {
+        let id = create(sup, Terminal).await;
+        let permit = Arc::clone(&sup.admission).acquire_owned().await.unwrap();
+        let (renamed, _) = sup
+            .rename_session(&id, "neighbor".into(), None, permit)
+            .await;
+        assert_eq!(renamed.unwrap().info.title, "neighbor");
+        id
+    }
+
+    /// Finish replay before Restart. A viewer still attaching might
+    /// instead attach to a replacement after the operation.
+    async fn viewer(sup: &Arc<Supervisor>, id: &str, terminal: TerminalSelector) -> GridPeer {
+        let mut peer = GridPeer::connect(sup).await;
+        peer.send(&ControlMsg::Attach {
+            req_id: 1,
+            session_id: id.into(),
+            channel: 1,
+            cols: 80,
+            rows: 24,
+            terminal,
+            lease: "viewer".into(),
+            if_unowned: false,
+            stream: farhelm_proto::StreamKind::Grid,
+        })
+        .await;
+        let reply = peer.attach_reply(1, 1).await;
+        assert!(matches!(reply, ControlMsg::Attached { .. }), "{reply:?}");
+        peer.until("viewer replay", |peer| peer.replayed.contains(&1))
+            .await;
+        peer
+    }
+
+    /// The size changes on the host's reply. This proves the attachment
+    /// still works and gives the runtime a round trip before we count
+    /// reconnects. A takeover could otherwise go unnoticed until later.
+    async fn assert_still_attached(peer: &mut GridPeer, id: &str, host: &HostTerminal) {
+        assert_ne!(host.size().cols, 95);
+        peer.send(&ControlMsg::Resize {
+            session_id: id.into(),
+            channel: 1,
+            cols: 95,
+            rows: 24,
+        })
+        .await;
+        peer.round_trip(2).await;
+        assert!(peer.detached.is_empty(), "{:?}", peer.detached);
+        wait_for(host, "resize through the original viewer", |h| {
+            h.size().cols == 95
+        })
+        .await;
+        assert_eq!(host.reconnects(), 0);
+    }
+
+    /// Finding the wrong terminal after settling a valid leftover would
+    /// already have cost that start its first stage and connection. Neither
+    /// may be touched. Closing the named tab must suffice to retry.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn terminal_restart_checks_all_held_terminals_before_contact() {
+        for tab in [true, false] {
+            let state = StateDir::new();
+            let (sup, starter) = with_starter(&state, || {}).await;
+            let id = create(&sup, Terminal).await;
+            let root = agent(&sup, &id).await;
+            let (owner, selector, held) = if tab {
+                let (tab_id, host) = shell(&sup, &id).await;
+                (id.clone(), TerminalSelector::Tab { id: tab_id }, host)
+            } else {
+                let other = neighbor(&sup).await;
+                let host = sup.agent_host_for_test(&other).await.unwrap();
+                (other, TerminalSelector::default(), host)
+            };
+            let mut peer = viewer(&sup, &owner, selector.clone()).await;
+            let child = held.live_root().unwrap().unwrap();
+            let leftover =
+                start_test_host_at(&socket_in_state(&state), agent_tag_at(&id, 1), false);
+            let first = write_terminal_launch_record(&state, &id, 1, leftover.socket(), starter);
+            let wrong =
+                write_terminal_launch_record(&state, &id, 2, held.socket(), ended_starter());
+            assert_eq!(
+                checked_records(&sup, &id, false).await,
+                [first.clone(), wrong.clone()]
+            );
+            let records = || [&first, &wrong].map(|path| std::fs::read(path).unwrap());
+            let original = records();
+            let before = sup.store.session(&id).await.unwrap().unwrap();
+            assert_eq!(before.agent_instance, None);
+            let sockets = sup.held_terminals().await.sockets;
+            assert!(sockets.contains(held.socket().file_name().unwrap()));
+            assert!(!sockets.contains(leftover.socket().file_name().unwrap()));
+            assert_eq!(held.reconnects(), 0);
+            assert_eq!(child.recheck(), Ok(Some(child)));
+            assert_eq!(starter.is_running(), Ok(true));
+            assert!(runs(leftover.child_pid()));
+            assert_eq!(leftover.connections(), 0);
+
+            let result = sup.restart_session(&id, true, None, None).await;
+            assert_eq!(
+                leftover.connections(),
+                0,
+                "Restart contacted the valid leftover"
+            );
+            let error = result.unwrap_err();
+            assert_eq!(error_kind(&error), ErrorKind::Conflict);
+            let message = format!("{error:#}");
+            assert!(message.contains(wrong.to_str().unwrap()), "{message}");
+            assert!(
+                message.contains("Nothing was stopped or restarted"),
+                "{message}"
+            );
+            assert_eq!(starter.is_running(), Ok(true));
+            assert!(runs(leftover.child_pid()));
+            assert_eq!(child.recheck(), Ok(Some(child)));
+            assert_eq!(root.recheck(), Ok(Some(root)));
+            assert_eq!(sup.store.session(&id).await.unwrap(), Some(before));
+            assert_eq!(records(), original);
+            assert_still_attached(&mut peer, &owner, &held).await;
+
+            if let TerminalSelector::Tab { id: tab_id } = selector {
+                assert!(
+                    message.contains("Close that tab") && message.contains("Terminal 1"),
+                    "{message}"
+                );
+                sup.close_tab(&id, &tab_id).await.unwrap();
+                sup.restart_session(&id, true, None, None).await.unwrap();
+                assert_eq!(leftover.connections(), 1);
+                assert_eq!(starter.is_running(), Ok(false));
+            } else {
+                assert!(
+                    message.contains("neighbor")
+                        && message.contains("Restart or delete that session"),
+                    "{message}"
+                );
+                assert!(
+                    !message.to_lowercase().contains("delete this session"),
+                    "{message}"
+                );
+            }
+            leftover.close().await;
+        }
+    }
+
+    /// The tab shim prints its greeting only after it has taken over
+    /// the terminal. A host that merely started could still lose its shell.
+    async fn shell(sup: &Arc<Supervisor>, id: &str) -> (String, HostTerminal) {
+        let tab = sup.open_tab(id).await.unwrap();
+        let host = sup.tab_host_for_test(id, &tab.id).await.unwrap();
+        wait_for(&host, "tab shell", |h| h.screen_tail(1024).contains("tab-")).await;
+        assert_eq!(host.reconnects(), 0);
+        assert!(host.live_root().unwrap().is_some());
+        (tab.id, host)
+    }
+
+    /// Every case here needs a conflict about this record. A refusal
+    /// about the session's ability to resume proves nothing about it.
+    async fn restart_conflict(sup: &Arc<Supervisor>, id: &str, path: &Path) -> String {
+        assert_eq!(checked_records(sup, id, false).await, [path.to_owned()]);
+        let error = sup.restart_session(id, true, None, None).await.unwrap_err();
+        assert_eq!(error_kind(&error), ErrorKind::Conflict);
+        let message = format!("{error:#}");
+        assert!(message.contains(path.to_str().unwrap()), "{message}");
+        assert!(
+            message.contains("Nothing was stopped or restarted"),
+            "{message}"
+        );
+        message
+    }
+
+    /// Between shell exit and the ticker's cleanup the host is still
+    /// held, but there is no tab left for the user to close. A retry
+    /// after the automatic close needs no other intervention.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn terminal_restart_waits_for_a_hidden_tabs_cleanup() {
+        let state = StateDir::new();
+        let sup = supervisor(&state, scopeless_seams()).await;
+        let id = create(&sup, Terminal).await;
+        let (tab, host) = shell(&sup, &id).await;
+        let entry = sup.sessions.lock().await[&id].clone();
+        // EOF at the tab shim's empty read lets its shell exit normally.
+        host.send_input(b"\x04").await.unwrap();
+        wait_for_host_exit(&host, "the hidden tab").await;
+        assert!(sup.session_tabs(&entry).is_empty());
+        assert!(
+            sup.held_terminals()
+                .await
+                .sockets
+                .contains(host.socket().file_name().unwrap())
+        );
+        let wrong = write_terminal_launch_record(&state, &id, 1, host.socket(), ended_starter());
+        let message = restart_conflict(&sup, &id, &wrong).await;
+        assert!(
+            message.contains("Wait a moment") && message.contains("clean"),
+            "{message}"
+        );
+        assert!(
+            !message.contains("Terminal 1") && !message.contains("Close"),
+            "{message}"
+        );
+        assert_eq!(host.reconnects(), 0);
+        let claim = sup.lifecycle_locks.claim(&id).await;
+        sup.close_tab_claimed(claim, &id, &tab, CloseSource::Ticker)
+            .await
+            .unwrap();
+        assert!(entry.session.host_tabs.lock().unwrap().is_empty());
+        sup.restart_session(&id, true, None, None).await.unwrap();
+    }
+
+    /// An unreadable number recovered after a second tab opened can
+    /// leave both claiming it. Closing the tab with the stored number
+    /// would then close the wrong shell.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn terminal_restart_names_a_duplicate_tab_as_shown() {
+        let state = StateDir::new();
+        let sup = supervisor(&state, scopeless_seams()).await;
+        let id = create(&sup, Terminal).await;
+        let (older, _) = shell(&sup, &id).await;
+        let (later, host) = shell(&sup, &id).await;
+        let entry = sup.sessions.lock().await[&id].clone();
+        entry.session.host_tabs.lock().unwrap()[0].number = std::num::NonZeroU32::new(2);
+        let listed = sup.session_tabs(&entry);
+        assert_eq!(listed[0].id, older);
+        assert_eq!(listed[1].id, later);
+        assert_eq!([listed[0].number, listed[1].number], [Some(2), Some(2)]);
+        assert_eq!(farhelm_proto::tab_numbers(&listed), [2, 3]);
+        assert!(
+            sup.held_terminals()
+                .await
+                .sockets
+                .contains(host.socket().file_name().unwrap())
+        );
+        let wrong = write_terminal_launch_record(&state, &id, 1, host.socket(), ended_starter());
+        let mut peer = viewer(&sup, &id, TerminalSelector::Tab { id: later }).await;
+        let message = restart_conflict(&sup, &id, &wrong).await;
+        assert!(
+            message.contains("Terminal 3") && !message.contains("Terminal 2"),
+            "{message}"
+        );
+        assert_still_attached(&mut peer, &id, &host).await;
+    }
+
+    /// With no runtime to identify the socket, only the tag can tell
+    /// us the record is wrong. Leave both programs running, and suggest
+    /// Delete only when the session actually owns the other program.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn terminal_restart_refuses_an_unheld_terminal_with_the_wrong_tag() {
+        let state = StateDir::new();
+        let sup = supervisor(&state, scopeless_seams()).await;
+        let id = create(&sup, Terminal).await;
+        let root = agent(&sup, &id).await;
+        let tab = crate::hosts::HostTag {
+            session_id: id.clone(),
+            created_ns: 1,
+            role: crate::hosts::HostRole::Tab {
+                tab_id: "t1".into(),
+                scoped: false,
+                number: None,
+            },
+        }
+        .encode()
+        .unwrap();
+        for (tag, own) in [
+            (tab, true),
+            (agent_tag_at(&id, 2), true),
+            (agent_tag_at("other", 1), false),
+        ] {
+            let host = start_test_host_at(&socket_in_state(&state), tag, false);
+            let wrong =
+                write_terminal_launch_record(&state, &id, 1, host.socket(), ended_starter());
+            assert!(
+                !sup.held_terminals()
+                    .await
+                    .sockets
+                    .contains(host.socket().file_name().unwrap())
+            );
+            assert!(runs(host.child_pid()));
+            assert_eq!(host.connections(), 0);
+            // Hold the reply until we have observed that directory
+            // recovery can't take the socket during the exchange.
+            host.set_answering(false);
+            let (message, ()) = tokio::join!(restart_conflict(&sup, &id, &wrong), async {
+                poll_until("the recorded terminal to accept Restart", || {
+                    host.connections() == 1
+                })
+                .await;
+                assert!(sup.host_scan.try_write().is_err());
+                assert!(sup.host_scan.try_read().is_ok());
+                host.set_answering(true);
+            });
+            assert!(message.contains("Rebooting"), "{message}");
+            assert_eq!(message.to_lowercase().contains("delete"), own, "{message}");
+            assert_eq!(host.connections(), 1);
+            // With an unavailable agent Replace uses Delete's host
+            // discovery. Its narrower tag check must survive that route.
+            let entry = sup.sessions.lock().await[&id].clone();
+            let files = sup.launch_files_of(&id).await.unwrap();
+            assert!(files.records.contains(&wrong));
+            let Err(error) = sup.replacement_hosts(&entry, files, true).await else {
+                panic!("replacement accepted the wrong terminal");
+            };
+            assert_eq!(error_kind(&error), ErrorKind::Conflict);
+            assert!(format!("{error:#}").contains(wrong.to_str().unwrap()));
+            assert_eq!(host.connections(), 2);
+            assert!(!host.shutdown_seen() && runs(host.child_pid()));
+            assert_eq!(root.recheck(), Ok(Some(root)));
+            assert!(wrong.is_file());
+            host.close().await;
+        }
+    }
+
+    /// A superseded record can name a tab too. Restart has no reason
+    /// to check that record, so it must neither block nor touch the tab.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn terminal_restart_skips_an_older_record_naming_a_tab() {
+        let state = StateDir::new();
+        let sup = supervisor(&state, scopeless_seams()).await;
+        let id = create(&sup, Terminal).await;
+        sup.restart_session(&id, true, None, None).await.unwrap();
+        ready(&sup, &id, Terminal).await;
+        let (tab, host) = shell(&sup, &id).await;
+        let mut peer = viewer(&sup, &id, TerminalSelector::Tab { id: tab }).await;
+        let wrong = write_terminal_launch_record(&state, &id, 0, host.socket(), ended_starter());
+        assert!(
+            sup.held_terminals()
+                .await
+                .sockets
+                .contains(host.socket().file_name().unwrap())
+        );
+        assert!(checked_records(&sup, &id, true).await.contains(&wrong));
+        assert!(checked_records(&sup, &id, false).await.is_empty());
+        sup.restart_session(&id, true, None, None).await.unwrap();
+        assert_still_attached(&mut peer, &id, &host).await;
+    }
+
+    /// Replace checks records on both sides of the held launch. Even
+    /// the current main terminal is off limits when a second record
+    /// names it, and an older record can point at a neighbor's tab.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn replace_checks_held_terminals_before_settling_a_valid_leftover() {
+        for own in [true, false] {
+            let state = StateDir::new();
+            let (sup, starter) = with_starter(&state, || {}).await;
+            let id = create(&sup, Terminal).await;
+            // Listing sorts file names lexically. With 10 held, launch
+            // 11 needs settlement but sorts before both 12 and 2.
+            write_terminal_launch_record(&state, &id, 9, &socket_in_state(&state), ended_starter());
+            sup.restart_session(&id, true, None, None).await.unwrap();
+            ready(&sup, &id, Terminal).await;
+            let before = sup.store.session(&id).await.unwrap().unwrap();
+            assert_eq!(before.generation, 10);
+            let root = agent(&sup, &id).await;
+            let (owner, selector, held) = if own {
+                (
+                    id.clone(),
+                    TerminalSelector::Agent,
+                    sup.agent_host_for_test(&id).await.unwrap(),
+                )
+            } else {
+                let other = neighbor(&sup).await;
+                let (tab, host) = shell(&sup, &other).await;
+                (other, TerminalSelector::Tab { id: tab }, host)
+            };
+            let mut peer = viewer(&sup, &owner, selector).await;
+            let child = held.live_root().unwrap().unwrap();
+            let leftover =
+                start_test_host_at(&socket_in_state(&state), agent_tag_at(&id, 11), false);
+            let first = write_terminal_launch_record(&state, &id, 11, leftover.socket(), starter);
+            let wrong = write_terminal_launch_record(
+                &state,
+                &id,
+                if own { 12 } else { 2 },
+                held.socket(),
+                ended_starter(),
+            );
+            let paths = checked_records(&sup, &id, true).await;
+            assert!(
+                paths.ends_with(&[first.clone(), wrong.clone()]),
+                "{paths:?}"
+            );
+            let sockets = sup.held_terminals().await.sockets;
+            assert!(sockets.contains(held.socket().file_name().unwrap()));
+            assert!(!sockets.contains(leftover.socket().file_name().unwrap()));
+            assert_eq!(held.reconnects(), 0);
+            assert_eq!(starter.is_running(), Ok(true));
+            assert!(runs(leftover.child_pid()));
+            assert_eq!(leftover.connections(), 0);
+
+            let error = sup
+                .replace_agent(request(&sup, &id, Terminal).await)
+                .await
+                .unwrap_err();
+            let ReplaceFailure::Refused(error) = error else {
+                panic!("{error:?}")
+            };
+            assert_eq!(error_kind(&error), ErrorKind::Conflict);
+            let message = format!("{error:#}");
+            assert!(
+                message.contains("No agent was replaced")
+                    && message.contains(wrong.to_str().unwrap()),
+                "{message}"
+            );
+            if own {
+                assert!(
+                    message.contains("Restart this session") && message.contains("rebooting"),
+                    "{message}"
+                );
+            } else {
+                assert!(
+                    message.contains("neighbor")
+                        && message.contains("Terminal 1")
+                        && message.contains("Close that tab"),
+                    "{message}"
+                );
+            }
+            assert_eq!(starter.is_running(), Ok(true));
+            assert_eq!(leftover.connections(), 0);
+            assert!(runs(leftover.child_pid()));
+            assert_eq!(root.recheck(), Ok(Some(root)));
+            assert_eq!(child.recheck(), Ok(Some(child)));
+            assert_eq!(sup.store.session(&id).await.unwrap(), Some(before));
+            assert!(first.is_file() && wrong.is_file());
+            assert_still_attached(&mut peer, &owner, &held).await;
+            leftover.close().await;
+        }
+    }
+
+    /// Lost-agent teardown skips records by socket alone. Catch a
+    /// wrong launch both before and after failed re-adoption, even
+    /// when the wrong record is the only one naming this terminal.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn replace_checks_a_lost_terminals_launch_before_settlement() {
+        check_lost_launch(false).await;
+        check_lost_launch(true).await;
+    }
+
+    /// A failed retry leaves a process pin but no current tag. Use
+    /// a separate process there since teardown can signal that pin.
+    async fn check_lost_launch(retried: bool) {
+        use crate::service::status::{TerminalEvidence, entry_evidence};
+        let state = StateDir::new();
+        let (sup, starter) = with_starter(&state, || panic!("Replace began settlement")).await;
+        let id = create(&sup, Terminal).await;
+        let original = sup.sessions.lock().await[&id].clone();
+        assert_eq!(original.generation, 0);
+        let stand_in;
+        let host = if retried {
+            let main = original.terminal.as_ref().unwrap();
+            let pin = main.adopted_process().unwrap();
+            assert_ne!(pin.pid, std::process::id());
+            main.abort();
+            let busy = crate::hosts::Unavailability::Busy;
+            let retry = main
+                .unavailable_again(busy, None)
+                .unavailable_again(crate::hosts::Unavailability::Busy, None);
+            assert!(retry.is_placeholder() && !retry.is_startup_placeholder());
+            assert_eq!(retry.adopted_process(), Some(pin));
+            assert_eq!(pin.is_running(), Ok(true));
+            retry
+        } else {
+            let socket = socket_in_state(&state);
+            let (host, peer) = adopt_test_host_at(&socket, agent_tag_at(&id, 0), None).await;
+            stand_in = peer;
+            stand_in.become_unreadable();
+            wait_for(&host, "adopted main terminal to become unreadable", |h| {
+                matches!(h.liveness(), Liveness::Unavailable { .. })
+            })
+            .await;
+            host
+        };
+        let socket = host.socket().to_owned();
+        assert!(host.adopted_process().is_some());
+        let lost = Arc::new(with_terminal(&original, Some(host)));
+        assert_eq!(lost.held_terminal_generation(), (!retried).then_some(0));
+        assert!(matches!(
+            entry_evidence(&lost),
+            TerminalEvidence::Unattributed
+        ));
+        sup.sessions.lock().await.insert(id.clone(), lost);
+        // Create can leave a boot-tagged record for the real terminal.
+        // Writing the untagged fixture alongside it would make two
+        // terminals claim launch zero before we even reach launch two.
+        for path in checked_records(&sup, &id, true).await {
+            std::fs::remove_file(path).unwrap();
+        }
+        if !retried {
+            write_terminal_launch_record(&state, &id, 0, &socket, ended_starter());
+        }
+        let leftover = start_test_host_at(&socket_in_state(&state), agent_tag_at(&id, 1), false);
+        let first = write_terminal_launch_record(&state, &id, 1, leftover.socket(), starter);
+        let wrong = write_terminal_launch_record(&state, &id, 2, &socket, ended_starter());
+        let paths = checked_records(&sup, &id, true).await;
+        assert_eq!(paths.len(), if retried { 2 } else { 3 });
+        assert!(paths.ends_with(&[first, wrong.clone()]));
+        assert!(
+            sup.held_terminals()
+                .await
+                .sockets
+                .contains(socket.file_name().unwrap())
+        );
+        assert_eq!(starter.is_running(), Ok(true));
+        assert_eq!(leftover.connections(), 0);
+        let ReplaceFailure::Refused(error) = sup
+            .replace_agent(request(&sup, &id, Terminal).await)
+            .await
+            .unwrap_err()
+        else {
+            panic!("Replace got past admission");
+        };
+        assert_eq!(error_kind(&error), ErrorKind::Conflict, "{error:#}");
+        let message = format!("{error:#}");
+        assert!(
+            message.contains(wrong.to_str().unwrap())
+                && message.contains("Restart this session")
+                && message.contains("rebooting"),
+            "{message}"
+        );
+        assert_eq!(starter.is_running(), Ok(true));
+        assert_eq!(leftover.connections(), 0);
+        assert!(runs(leftover.child_pid()));
+        leftover.close().await;
+    }
+
+    /// The duplicate check at the held generation runs before either
+    /// stop path. A tab is a known holder, and closing it still leaves
+    /// a conflicting launch number. Explain both steps.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn replace_names_a_tab_recorded_at_the_held_launch() {
+        let state = StateDir::new();
+        let sup = supervisor(&state, scopeless_seams()).await;
+        let id = create(&sup, Terminal).await;
+        let (tab, host) = shell(&sup, &id).await;
+        let mut peer = viewer(&sup, &id, TerminalSelector::Tab { id: tab }).await;
+        let generation = sup.sessions.lock().await[&id]
+            .held_terminal_generation()
+            .unwrap();
+        let path =
+            write_terminal_launch_record(&state, &id, generation, host.socket(), ended_starter());
+        assert!(checked_records(&sup, &id, true).await.contains(&path));
+        assert!(
+            sup.held_terminals()
+                .await
+                .sockets
+                .contains(host.socket().file_name().unwrap())
+        );
+        let ReplaceFailure::Refused(error) = sup
+            .replace_agent(request(&sup, &id, Terminal).await)
+            .await
+            .unwrap_err()
+        else {
+            panic!("Replace got past admission");
+        };
+        assert_eq!(error_kind(&error), ErrorKind::Conflict);
+        let message = format!("{error:#}");
+        assert!(
+            message.contains(path.to_str().unwrap())
+                && message.contains("Terminal 1")
+                && message.contains("Close that tab")
+                && message.contains("restart this session"),
+            "{message}"
+        );
+        assert_still_attached(&mut peer, &id, &host).await;
+    }
+
+    /// Recovery can publish a neighbor's tab while Restart waits for
+    /// a starter. Publish it at that boundary so checking only the
+    /// initial set of held sockets would displace the tab's connection.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn terminal_restart_rechecks_a_tab_published_during_settlement() {
+        let state = StateDir::new();
+        let pending: Arc<std::sync::OnceLock<(HostTabs, HostTab)>> = Arc::default();
+        let publish = Arc::clone(&pending);
+        let (sup, starter) = with_starter(&state, move || {
+            let (tabs, tab) = publish.get().unwrap();
+            tabs.lock().unwrap().push(tab.clone());
+        })
+        .await;
+        let id = create(&sup, Terminal).await;
+        let other = create(&sup, Terminal).await;
+        let (tab_id, host) = shell(&sup, &other).await;
+        let mut peer = viewer(&sup, &other, TerminalSelector::Tab { id: tab_id.clone() }).await;
+        // Only publication is delayed. Keep the runtime driving the
+        // host so a takeover is observable even during this window.
+        let tabs = sup.sessions.lock().await[&other].session.host_tabs.clone();
+        let tab = tabs.lock().unwrap().pop().unwrap();
+        assert_eq!(tab.tab_id, tab_id);
+        pending.set((tabs, tab)).unwrap();
+        let wrong = write_terminal_launch_record(&state, &id, 1, host.socket(), starter);
+        assert_eq!(
+            checked_records(&sup, &id, false).await,
+            std::slice::from_ref(&wrong)
+        );
+        let name = host.socket().file_name().unwrap();
+        assert!(!sup.held_terminals().await.sockets.contains(name));
+        assert_eq!(starter.is_running(), Ok(true));
+        let error = sup
+            .restart_session(&id, true, None, None)
+            .await
+            .unwrap_err();
+        assert_eq!(error_kind(&error), ErrorKind::Conflict);
+        let message = format!("{error:#}");
+        assert!(
+            message.contains(wrong.to_str().unwrap()) && message.contains("Terminal 1"),
+            "{message}"
+        );
+        assert_eq!(starter.is_running(), Ok(false));
+        assert!(sup.held_terminals().await.sockets.contains(name));
+        assert_still_attached(&mut peer, &other, &host).await;
+    }
+}
+
 /// Simulate a launch record becoming visible after startup. Restart must
 /// check identity again while settling it, before it stops the agent in
 /// the held terminal. Another agent at the row's own generation is

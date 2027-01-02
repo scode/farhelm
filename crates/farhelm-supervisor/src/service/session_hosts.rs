@@ -611,6 +611,21 @@ struct ReplacementTarget<'a> {
     allow_other_agent: bool,
 }
 
+/// A lost agent can have just a placeholder and no readable record.
+pub(super) fn replacement_conflict(
+    path: Option<&std::path::Path>,
+    why: String,
+) -> super::core::RequestError {
+    let source = match path {
+        Some(path) => format!("The launch record at {}", path.display()),
+        None => "This session's saved terminal address".into(),
+    };
+    super::core::RequestError::new(
+        farhelm_proto::ErrorKind::Conflict,
+        format!("No agent was replaced. {source} points to {why}"),
+    )
+}
+
 impl ReplacementTarget<'_> {
     /// A silent host gives us only the launch record. A change of
     /// kind implies a change of agent. A later launch of the same
@@ -990,18 +1005,22 @@ impl Supervisor {
                 // Even a placeholder can name a socket another session
                 // holds. Connecting to check its tag would take it over.
                 let protected = self.other_terminals(session_id).await;
-                for socket in records
-                    .terminals
-                    .iter()
-                    .map(|(_, record)| self.recorded_socket(record))
-                    .chain(agent.map(|host| Ok(host.socket().to_owned())))
-                {
-                    if socket?
-                        .file_name()
-                        .is_some_and(|name| protected.contains(name))
-                    {
-                        anyhow::bail!("the recorded terminal is still in use");
-                    }
+                for (path, record) in &records.terminals {
+                    self.recorded_socket(record)?;
+                    self.check_unheld_terminal(
+                        &protected,
+                        session_id,
+                        record.socket.as_str().as_ref(),
+                        true,
+                        "try again.",
+                    )
+                    .await
+                    .map_err(|why| replacement_conflict(Some(path), why))?;
+                }
+                if let Some(name) = agent.and_then(|host| host.socket().file_name()) {
+                    self.check_unheld_terminal(&protected, session_id, name, true, "try again.")
+                        .await
+                        .map_err(|why| replacement_conflict(None, why))?;
                 }
                 records
             }
@@ -1106,16 +1125,64 @@ impl Supervisor {
         let mut settlings: Vec<Settling<'_>> = records
             .iter()
             .map(|(path, record, socket)| {
-                Box::pin(self.settle_recorded_host(
-                    RecordFor::Session(session_id),
-                    path,
-                    record,
-                    socket,
-                )) as Settling<'_>
+                Box::pin(async move {
+                    let wanted = RecordFor::Session(session_id);
+                    if target.is_none() {
+                        return self
+                            .settle_recorded_host(wanted, path, record, socket)
+                            .await;
+                    }
+                    // Replace may reclaim its own unavailable main terminal.
+                    // Delete's session-wide tag check alone would also admit
+                    // a different launch or a tab (R-RZ3CE).
+                    let conflict = |why| replacement_conflict(Some(path), why);
+                    let settled = self
+                        .settle_unheld_terminal(
+                            session_id,
+                            record,
+                            socket,
+                            true,
+                            conflict,
+                            anyhow::Error::msg,
+                        )
+                        .await?;
+                    if let AtRecordedSocket::Answered { info, .. } = &settled
+                        && let Ok(tag) = HostTag::decode(&info.tag)
+                        && (tag.session_id != session_id
+                            || !matches!(tag.role, HostRole::Agent { generation, .. }
+                            if Some(generation) == recorded_generation(path)))
+                    {
+                        return Err(conflict(Self::wrong_terminal_advice(
+                            tag.session_id == session_id,
+                        ))
+                        .into());
+                    }
+                    classify(wanted, path, socket.clone(), settled).await
+                }) as Settling<'_>
             })
             .collect();
         for (socket, lost) in &check_by_tag {
-            settlings.push(Box::pin(settle_by_tag(session_id, socket.clone(), *lost)));
+            settlings.push(Box::pin(async move {
+                // A placeholder may be the only reference to this socket.
+                let _scan = if target.is_some() {
+                    let scan = self.host_scan.read().await;
+                    if let Some(name) = socket.file_name() {
+                        self.check_unheld_terminal(
+                            &self.other_terminals(session_id).await,
+                            session_id,
+                            name,
+                            true,
+                            "try again.",
+                        )
+                        .await
+                        .map_err(|why| replacement_conflict(None, why))?;
+                    }
+                    Some(scan)
+                } else {
+                    None
+                };
+                settle_by_tag(session_id, socket.clone(), *lost).await
+            }));
         }
         // The runtime's socket is told apart by name (its path is spelled
         // from the absolute state directory, a record's may not be), and
@@ -1670,6 +1737,25 @@ impl PlaceholderAgent {
     }
 }
 
+/// Name a visible tab as the strip does (R-PEVNX). Delete passes two
+/// lists, so restore creation order before assigning duplicate numbers.
+/// A positional label alone can change as soon as a sibling closes.
+pub(super) fn refusal_tab_name<'a>(
+    tabs: impl IntoIterator<Item = &'a HostTab>,
+    id: &str,
+) -> String {
+    let mut listed: Vec<_> = tabs.into_iter().filter(|tab| !tab.finished()).collect();
+    listed.sort_unstable_by_key(|tab| (tab.created_ns, tab.tab_id.as_str()));
+    let Some(index) = listed
+        .iter()
+        .position(|tab| tab.tab_id == id && tab.number.is_some())
+    else {
+        return "a terminal tab".into();
+    };
+    let tabs: Vec<_> = listed.into_iter().map(HostTab::tab_info).collect();
+    format!("Terminal {}", farhelm_proto::tab_numbers(&tabs)[index])
+}
+
 impl SessionHosts {
     /// A main terminal settled by tag alone can reveal an agent the
     /// warning didn't cover. A record normally makes this a leftover
@@ -1689,26 +1775,9 @@ impl SessionHosts {
             })
     }
 
-    /// Name the tab as the strip does (R-PEVNX). Delete split the list
-    /// between held runtimes and placeholders, so put the two back in
-    /// creation order before resolving duplicate numbers. A hidden tab
-    /// or one with only a positional name has no stable name to quote.
+    /// Include placeholders since they occupy places on the same strip.
     fn refusal_tab_name(&self, id: &str) -> String {
-        let mut listed: Vec<_> = self
-            .tabs
-            .iter()
-            .chain(&self.placeholder_tabs)
-            .filter(|tab| !tab.finished())
-            .collect();
-        listed.sort_unstable_by_key(|tab| (tab.created_ns, tab.tab_id.as_str()));
-        let Some(index) = listed
-            .iter()
-            .position(|tab| tab.tab_id == id && tab.number.is_some())
-        else {
-            return "a terminal tab".into();
-        };
-        let tabs: Vec<_> = listed.into_iter().map(HostTab::tab_info).collect();
-        format!("Terminal {}", farhelm_proto::tab_numbers(&tabs)[index])
+        refusal_tab_name(self.tabs.iter().chain(&self.placeholder_tabs), id)
     }
 
     /// Describe the shell independently of whether Delete can finish

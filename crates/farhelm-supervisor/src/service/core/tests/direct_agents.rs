@@ -17314,9 +17314,15 @@ async fn a_chat_record_cannot_displace_an_adopted_terminal_or_tab() {
             .restart_session("s1", true, None, None)
             .await
             .unwrap_err();
+        let message = format!("{error:#}");
+        let remedy = if tab {
+            "Close that tab"
+        } else {
+            "Restart or delete that session"
+        };
         assert!(
-            format!("{error:#}").contains("the recorded terminal is still in use"),
-            "{error:#}"
+            message.contains(&record.display().to_string()) && message.contains(remedy),
+            "{message}"
         );
         still_connected().await;
         served.abort();
@@ -17461,7 +17467,7 @@ async fn chat_restart_spares_the_terminal_another_restart_keeps_for_undo() {
         "even checking the tag would take the terminal over"
     );
     assert!(
-        format!("{refused:#}").contains("the recorded terminal is still in use"),
+        format!("{refused:#}").contains("a terminal that is still in use. Wait a moment"),
         "{refused:#}"
     );
     assert!(record.exists());

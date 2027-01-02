@@ -607,8 +607,8 @@ impl Supervisor {
     }
 
     /// Identify every terminal a new connection would take over (R-K6QFQ).
-    /// At startup only the session map holds terminals. A chat Restart can
-    /// also race a terminal Restart. Include its tabs while off the map
+    /// Restart and Replace can race another session's Restart (R-S1W5K).
+    /// Include its tabs while off the map
     /// and its old main socket even after the new one appears on the map.
     pub(super) async fn held_terminals(&self) -> Held {
         self.held_terminals_except(None).await

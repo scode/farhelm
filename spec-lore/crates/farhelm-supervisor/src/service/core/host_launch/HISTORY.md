@@ -42,6 +42,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2027-01-02 (R-RZ3CE, R-K6QFQ) Checking one record at a time could end an earlier starter before Restart found a record
+  pointing at an open tab. Checking only at the start missed terminals recovered during settlement. Restart used to
+  continue past another session's tag. The maintainer chose to refuse because that tag says nothing about whether the
+  recorded agent still runs, even though recovery can then take a reboot. See plan `restart-spares-other-terminals`.
+
 - 2027-01-01 (R-HQJ57, R-XKDVE) An undone start can leave a chat record at a terminal row's generation. Once that launch
   is gone the record cannot identify the terminal, so the earlier launch search applies. A surviving launch of either
   kind still stops the search. Source is plan `tell-agents-apart`.

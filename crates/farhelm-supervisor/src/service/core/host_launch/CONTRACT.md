@@ -171,10 +171,14 @@ retried create is unwound, and how the next start converges after a crash are in
   both kinds newer than its held terminal (a chat settles all but its runtime's host). Without a held host settle all,
   even the current launch. For a terminal, an in-place Replace also checks records at and below the held launch, sweeps
   every settled terminal scope and keeps the records through the sweep (detail). Sweep settled chat scopes before ending
-  those hosts and retiring their records (limits in detail). A start that cannot be settled, or another agent's host
-  that answers at the row's generation or later, refuses either operation with nothing stopped. An in-place Replace with
-  consent to stop the agent whatever its state can proceed over another agent's host or an unreadable one only after
-  confirming its end (limits in detail).
+  those hosts and retiring their records (limits in detail). A start that cannot be settled, a checked record naming a
+  terminal that a tab or another session holds, or another agent's host that answers at the row's generation or later,
+  refuses either operation with nothing stopped. For a terminal agent check all held sockets before fencing any starter
+  or contacting any recorded host, then check each again at contact. Restart skips records naming its own main terminal.
+  Replace skips only that launch's own record and refuses any other naming it. Refuse a readable terminal tag that
+  doesn't match the recorded session, agent role and launch. See detail for holder and recovery advice. An in-place
+  Replace with consent to stop the agent whatever its state can proceed over another agent's host or an unreadable one
+  only after confirming its end (limits in detail).
 - R-BB0YW: Beyond R-2AHS7, Restart repeats the consent check right before the stop, after that settle (recovered chats
   without a live runtime check once before conversation verification, detail). Work found at the check without consent
   prevents Restart. For Codex (Farhelm), also recheck the target and goal before closing input and again after stopping
@@ -628,7 +632,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_termi
 ### R-RZ3CE: Restart settles newer starts first
 
 An in-place Replace follows the old agent's Restart with these differences. For a terminal, check even records at or
-before the held launch. Refuse a damaged record or one naming a socket another session or a tab holds (R-FWBYQ). Check a
+before the held launch and refuse a damaged one (R-FWBYQ). The check for held sockets below covers them too. Check a
 competing record at the held launch too. Sweep the scopes of settled terminal launches as well as chat launches. Keep
 every settled launch's record until its sweep is confirmed, even when its host is gone.
 
@@ -645,6 +649,19 @@ agent's stop, except on refusal. A start that cannot be settled refuses Restart 
 agent's host answering for the row's generation or a later one (R-6EKEX), even if its program has exited. Check this
 during settlement, since a host found at startup may have gone. Which records Restart leaves alone is R-R68CG and
 R-9QPBX.
+
+Before ending any recorded starter or contacting any recorded host, a terminal's Restart or in-place Replace refuses if
+a terminal record it checks names a socket that a tab or another session holds. Check again just before contacting each
+host, since recovery can adopt one meanwhile (R-WQRM7). Restart checks the records it settles, Replace also those
+through the held launch. Restart passes over a record naming the session's own main terminal. Replace passes over only
+the held launch's own record and refuses any other that names it. The refusal names the record and, when known, the
+terminal's holder, and says how to free the terminal. Retrying alone helps only while a hidden tab awaits cleanup
+(R-YDVED) or another session restarts. If another session holds it, don't suggest deleting this one, since Delete
+refuses such a record too (R-EEMBV).
+
+A host nothing holds that either operation contacts must be tagged for this session, agent role and recorded generation.
+Otherwise refuse and leave its program running because the recorded start is still unaccounted for. Name Delete as a way
+out only if the tag names this session.
 
 The record decides which kind of host to check. For either Restart, a launch of the other kind belongs to another agent.
 Check that kind's socket directory before fencing any start (R-9K9QQ). Never take over a held connection (R-K6QFQ). For
@@ -673,6 +690,15 @@ different when it is the current launch's: left running, its agent would resume 
 nothing would end it until Delete.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_checks_all_held_terminals_before_contact,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_waits_for_a_hidden_tabs_cleanup,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_names_a_duplicate_tab_as_shown,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_refuses_an_unheld_terminal_with_the_wrong_tag,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_skips_an_older_record_naming_a_tab,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::replace_checks_held_terminals_before_settling_a_valid_leftover,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::replace_names_a_tab_recorded_at_the_held_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::replace_checks_a_lost_terminals_launch_before_settlement,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_rechecks_a_tab_published_during_settlement,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_mixed.rs::replace_ends_both_hosts_claiming_one_launch,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::an_unreadable_chat_must_end_before_replacement,

@@ -1264,6 +1264,15 @@ pub(crate) async fn settle_launch_record_with(
     faults: &super::FaultHooks,
 ) -> Result<AtRecordedSocket, String> {
     fence_starter(record.starter, socket, faults).await?;
+    contact_recorded_terminal(socket, faults).await
+}
+
+/// The caller has fenced the first stage. Restart needs this boundary
+/// to check for a terminal adopted during the wait (R-RZ3CE).
+pub(super) async fn contact_recorded_terminal(
+    socket: &Path,
+    faults: &super::FaultHooks,
+) -> Result<AtRecordedSocket, String> {
     // The client judges a socket gone only while no live process names
     // it (`hosts::client`, "Never gone while a host process serves the
     // socket"); one that does, with nothing listening yet, is

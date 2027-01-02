@@ -312,6 +312,7 @@ Each host has one owning connection inside the supervisor.
 Why: a second connection takes the host over from the first without notice.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::terminal_restart_checks_all_held_terminals_before_contact,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_down,
 review
 

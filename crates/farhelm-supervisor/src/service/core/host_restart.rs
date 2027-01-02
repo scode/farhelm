@@ -1145,18 +1145,125 @@ impl Supervisor {
         })
     }
 
-    /// Connecting to read the tag would already displace another session's
-    /// terminal or a shell tab. Include placeholders and terminals held
-    /// off the map until the other relaunch has finished (R-K6QFQ).
-    pub(super) async fn check_unheld_terminal(&self, socket: &Path) -> anyhow::Result<()> {
-        let held = self.held_terminals().await;
-        if socket
-            .file_name()
-            .is_some_and(|name| held.sockets.contains(name))
-        {
-            anyhow::bail!("the recorded terminal is still in use");
+    /// Delete can only help when the session owns the terminal (R-EEMBV).
+    pub(crate) fn wrong_terminal_advice(ours: bool) -> String {
+        let terminal = if ours {
+            "a terminal tab or another launch of this session"
+        } else {
+            "a terminal belonging to another session"
+        };
+        let mut message = format!(
+            "{terminal}, so Farhelm can't tell whether the recorded agent is still running."
+        );
+        if ours {
+            message.push_str(" Deleting this session ends that terminal. ");
+            message.push_str(crate::direct_agent::runtime::DELETE_LOSS);
         }
-        Ok(())
+        message
+            .push_str(" Rebooting the host ends all terminals on it. After a reboot, try again.");
+        message
+    }
+
+    /// Only the held set decides whether a connection is safe (R-K6QFQ).
+    /// Look up a name for the refusal afterwards. A session can be off
+    /// the map during Restart or have closed the tab in the meantime.
+    /// Pass a fresh snapshot from held_terminals or other_terminals.
+    /// The error completes "The launch record at ... points to ...".
+    pub(crate) async fn check_unheld_terminal(
+        &self,
+        held: &HashSet<OsString>,
+        id: &str,
+        name: &std::ffi::OsStr,
+        allow_main: bool,
+        next: &str,
+    ) -> Result<(), String> {
+        if !held.contains(name) {
+            return Ok(());
+        }
+        let sessions = self.sessions.lock().await;
+        let own = sessions.get(id).into_iter();
+        let others = sessions.values().filter(|entry| entry.info.id != id);
+        for entry in own.chain(others) {
+            let here = entry.info.id == id;
+            let title = || format!("{:?}", truncate_for_error(&entry.info.title));
+            let tabs = super::host_tabs_of(&entry.session.host_tabs);
+            if let Some(tab) = tabs
+                .iter()
+                .find(|tab| tab.host.socket().file_name() == Some(name))
+            {
+                let where_ = if here {
+                    "in this session".into()
+                } else {
+                    format!("in session {}", title())
+                };
+                if tab.finished() {
+                    return Err(format!(
+                        "a terminal tab {where_} that Farhelm is still cleaning up. Wait a moment, then {next}"
+                    ));
+                }
+                let label = crate::service::session_hosts::refusal_tab_name(&tabs, &tab.tab_id);
+                return Err(format!("{label} {where_}. Close that tab, then {next}"));
+            }
+            if !(here && allow_main)
+                && entry
+                    .terminal
+                    .as_ref()
+                    .is_some_and(|host| host.socket().file_name() == Some(name))
+            {
+                return Err(if here {
+                    "this session's main terminal. Restart this session, then try again. If you can't restart it, rebooting the host ends all terminals on it. After a reboot, try again.".into()
+                } else {
+                    format!(
+                        "the main terminal of session {}. Restart or delete that session, then {next}",
+                        title()
+                    )
+                });
+            }
+        }
+        Err(format!(
+            "a terminal that is still in use. Wait a moment, then {next}"
+        ))
+    }
+
+    /// Directory recovery can find a terminal while the first stage
+    /// exits. Let it run, then exclude scans from the last check through
+    /// contact, including retries. A single-host retry already has a
+    /// handle in the held set (R-WQRM7). Drop the shared guard here,
+    /// before the caller takes host_scan exclusively to remove a socket.
+    pub(crate) async fn settle_unheld_terminal(
+        &self,
+        id: &str,
+        record: &super::LaunchHostRecord,
+        socket: &Path,
+        allow_main: bool,
+        conflict: impl Fn(String) -> RequestError,
+        refused: impl Fn(String) -> anyhow::Error,
+    ) -> anyhow::Result<super::AtRecordedSocket> {
+        let check = async || {
+            let held = if allow_main {
+                self.other_terminals(id).await
+            } else {
+                self.held_terminals().await.sockets
+            };
+            self.check_unheld_terminal(
+                &held,
+                id,
+                record.socket.as_str().as_ref(),
+                allow_main,
+                "try again.",
+            )
+            .await
+            .map_err(&conflict)
+        };
+        check().await?;
+        super::host_launch::fence_starter(record.starter, socket, &self.seams.faults)
+            .await
+            .map_err(&refused)?;
+        let _scan = self.host_scan.read().await;
+        check().await?;
+        super::host_launch::contact_recorded_terminal(socket, &self.seams.faults)
+            .await
+            .map_err(refused)
     }
 
     /// Stop the old agent while keeping its terminal available for an
@@ -1238,11 +1345,11 @@ impl Supervisor {
     ///   the caller retires only after confirming its process sweep;
     /// - another agent of this session at the current generation or later
     ///   refuses Restart before the sweep (R-RZ3CE), even after exit.
-    /// - otherwise, a host tagged for this session: its program, when it runs, is pinned
+    /// - a host tagged for the recorded agent launch: its running program is pinned
     ///   over the connection as a sweep root; the host is left as it was
     ///   (an earlier generation's host is ended at a later start as
     ///   superseded, or by Delete through its record);
-    /// - a host tagged for another session: not this session's, left alone;
+    /// - any other tag leaves the start unaccounted for and refuses the operation;
     /// - anything that cannot be told (a first stage not confirmed ended, a
     ///   record that cannot be read, a host that does not answer usefully or
     ///   whose running program cannot be pinned): an error, which refuses
@@ -1255,10 +1362,10 @@ impl Supervisor {
     /// there, except for the held terminal's own record. At its number
     /// a chat has its own record to settle. Two terminals would have
     /// only one record between them, so refuse before the sweep.
-    /// Replace also refuses a foreign terminal, a tab or a different
-    /// launch at the recorded socket. It must do the held-socket check
-    /// before connecting, and defer retiring every gone record until the
-    /// sweep confirms the corresponding scope is empty.
+    /// Replace defers retiring every gone record until the sweep confirms
+    /// the corresponding scope is empty. Both operations check for held
+    /// terminals before settlement and again under host_scan at each
+    /// socket (R-RZ3CE).
     ///
     /// Runs under the session's lifecycle claim, which keeps the session's
     /// own creates, Restarts, Deletes and re-adoption away from its hosts.
@@ -1288,7 +1395,7 @@ impl Supervisor {
         } else {
             held_generation
         };
-        let records = restart_records(files.records, cutoff).await;
+        let mut records = restart_records(files.records, cutoff).await;
         if replace.is_some()
             && records
                 .iter()
@@ -1306,6 +1413,48 @@ impl Supervisor {
         {
             crate::hosts::existing_agents_dir(&std::path::absolute(&self.state_dir)?)
                 .map_err(|error| chat_refusal(error.into()))?;
+        }
+        // Filter once so preflight and settlement skip exactly the same
+        // sockets. Replace must catch a second record for our own host.
+        records.retain(|(generation, _, record)| {
+            !matches!(record, Ok(SessionRecord::Terminal(record))
+                if held == Some(std::ffi::OsStr::new(record.socket.as_str()))
+                    && (replace.is_none() || held_generation == Some(*generation)))
+        });
+        let opening = if replace.is_some() {
+            "No agent was replaced."
+        } else {
+            "Nothing was stopped or restarted."
+        };
+        let conflict = |path: &Path, why: String| {
+            RequestError::new(
+                ErrorKind::Conflict,
+                format!(
+                    "{opening} The launch record at {} points to {why}",
+                    path.display()
+                ),
+            )
+        };
+        // Even a valid earlier record can cost a starter its life. Check
+        // the whole listing against one snapshot before acting on any of it.
+        if records
+            .iter()
+            .any(|(_, _, record)| matches!(record, Ok(SessionRecord::Terminal(_))))
+        {
+            let snapshot = self.held_terminals().await;
+            for (_, path, record) in &records {
+                if let Ok(SessionRecord::Terminal(record)) = record {
+                    self.check_unheld_terminal(
+                        &snapshot.sockets,
+                        session_id,
+                        record.socket.as_str().as_ref(),
+                        false,
+                        "try again.",
+                    )
+                    .await
+                    .map_err(|why| conflict(path, why))?;
+                }
+            }
         }
         for (generation, path, record) in records {
             // A restore can leave a second agent at the listed launch
@@ -1370,22 +1519,22 @@ impl Supervisor {
                 }
             };
             let socket = self.recorded_socket(&record)?;
-            if socket.file_name() == held
-                && (replace.is_none() || held_generation == Some(generation))
-            {
-                continue;
-            }
             if replace.is_some() {
-                self.check_unheld_terminal(&socket).await?;
                 if already_settled {
                     continue;
                 }
                 settled.terminal_scopes.push(generation);
             }
             match self
-                .settle_launch_record(&record, &socket)
-                .await
-                .map_err(refused)?
+                .settle_unheld_terminal(
+                    session_id,
+                    &record,
+                    &socket,
+                    false,
+                    |why| conflict(&path, why),
+                    refused,
+                )
+                .await?
             {
                 super::AtRecordedSocket::Gone => {
                     self.remove_ended_socket(&socket).await;
@@ -1399,32 +1548,26 @@ impl Supervisor {
                     mut connection,
                     info,
                 } => match crate::hosts::HostTag::decode(&info.tag) {
-                    Ok(tag) if tag.session_id == session_id => {
-                        if replace.is_some()
-                            && !matches!(tag.role, crate::hosts::HostRole::Agent { generation: found, .. } if found == generation)
+                    Ok(tag)
+                        if tag.session_id == session_id
+                            && matches!(tag.role, crate::hosts::HostRole::Agent { generation: found, .. } if found == generation) =>
+                    {
+                        // The agent we show may have been replaced since the
+                        // backup. Only earlier agents were already stopped
+                        // with consent. Check the host even if its child exited.
+                        if generation >= entry.generation
+                            && !tag.role.is_agent_instance(entry.agent_instance.as_deref())
                         {
-                            return Err(refused(
-                                "The terminal belongs to a tab or a different launch.".into(),
-                            ));
-                        }
-                        if let crate::hosts::HostRole::Agent { generation, .. } = tag.role {
-                            // The agent we show may have been replaced since the
-                            // backup. Only earlier agents were already stopped
-                            // with consent. Check the host even if its child exited.
-                            if generation >= entry.generation
-                                && !tag.role.is_agent_instance(entry.agent_instance.as_deref())
-                            {
-                                if replace.is_some() {
-                                    return Err(other_agent_replace_refusal());
-                                }
-                                return Err(RequestError::new(
-                                    ErrorKind::Conflict,
-                                    super::other_agent_restart_refusal(info.child_exit.is_some()),
-                                )
-                                .into());
+                            if replace.is_some() {
+                                return Err(other_agent_replace_refusal());
                             }
-                            settled.kept_later |= generation > entry.generation;
+                            return Err(RequestError::new(
+                                ErrorKind::Conflict,
+                                super::other_agent_restart_refusal(info.child_exit.is_some()),
+                            )
+                            .into());
                         }
+                        settled.kept_later |= generation > entry.generation;
                         let (child, info) = crate::hosts::terminal::pin_child(&mut *connection)
                             .await
                             .map_err(|error| refused(error.to_string()))?;
@@ -1444,10 +1587,13 @@ impl Supervisor {
                             }
                         }
                     }
-                    Ok(_) if replace.is_some() => {
-                        return Err(refused("The terminal belongs to another session.".into()));
+                    Ok(tag) => {
+                        return Err(conflict(
+                            &path,
+                            Self::wrong_terminal_advice(tag.session_id == session_id),
+                        )
+                        .into());
                     }
-                    Ok(_) => {}
                     Err(_) if replace.is_some() => {
                         return Err(super::replace::NeedsCleanup::Unreadable.into());
                     }

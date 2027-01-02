@@ -5897,7 +5897,10 @@ pub(crate) fn notification_cell()
 ///   before `sessions`: a create starting its agent in a terminal host
 ///   holds it shared from just before the host's first stage starts until
 ///   the host's entry is inserted into `sessions`, or until it gives the
-///   host up (it releases it before ending the host). A tab open in a
+///   host up (it releases it before ending the host). Restart and
+///   Replace also hold it shared from the last held-terminal check
+///   through connection retries and Info, so directory recovery can't
+///   adopt that terminal in between (R-RZ3CE). A tab open in a
 ///   terminal host (`host_tabs`) holds it shared the same way, under the
 ///   session's lifecycle claim, from just before the tab host's first stage
 ///   starts until the tab is published in its session's cell (under
