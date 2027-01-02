@@ -76,6 +76,9 @@ parts. The rules for changing the store itself are in this module's `INTERNALS.m
 - R-6F34G: Schema 48 stores the ID of the session's current agent, none for its first. A launch is that agent's only if
   its host's tag carries the same ID or both have none (R-30NDZ). An in-place Replace assigns a new random ID. Its undo
   restores the previous one.
+- R-ZDDVD: Schema 49 keeps the last known event and rest state of up to 16 conversations in the pinned Grok Build
+  process (initialization, eviction and lost reports in detail). Opening a generation clears the record. An abort leaves
+  it cleared.
 - R-HSF8C: For a `host` or `agent_host` row the address is that host's socket name, and an empty address means "launch
   not confirmed" for every kind, except on a row schema 42 rewrote from `tmux`, where it means no recorded terminal
   (R-4XKDA).
@@ -326,6 +329,24 @@ enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_48_keeps_a_rest
 test:crates/farhelm-supervisor/src/store.rs::replacement_and_undo_account_for_every_session_column,
 test:crates/farhelm-supervisor/src/store.rs::only_the_latest_replacement_can_restore_an_agent,
 test:crates/farhelm-supervisor/src/store.rs::the_agent_id_survives_restart_undo_and_adoption, review
+
+### R-ZDDVD: Grok conversations at rest
+
+Schema 49 adds `sessions.grok_at_rest`, a nullable TEXT column holding JSON (R-J5WYD uses it). It has at most 16
+conversation IDs, each with the time of its newest event and whether that left it at rest or busy. The entry with the
+oldest event goes first. Beside them it stores the time up to which it may have missed or dropped something. An event no
+newer than that never puts an unlisted conversation at rest. An event without a time makes its own conversation busy as
+of its arrival. SQL `NULL`, the default on upgrade, means that none is known to be at rest and no prompt may select. The
+pinned process's `SessionStart` starts the record. It commits in the same statement as the pin and the selection, and a
+report that changes neither writes it alone. Both check the generation.
+
+Why: the record has to survive a supervisor restart. Otherwise the first prompt after `/resume` would not count. It
+keeps busy conversations too, because reports can arrive out of order, and a late `Stop` must not hide the prompt after
+it.
+
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_49_keeps_grok_conversations_at_rest_for_one_launch,
+test:crates/farhelm-supervisor/src/agent_kind/grok.rs::a_dropped_conversation_needs_a_newer_stop,
+test:crates/farhelm/tests/e2e/hook_identity.rs::grok_build_a_new_pin_never_keeps_the_old_processes_rest
 
 ### R-HSF8C: An empty address means not confirmed
 

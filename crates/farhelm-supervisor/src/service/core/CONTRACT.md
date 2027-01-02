@@ -90,8 +90,8 @@ report goes through in the `CONTRACT.md` of `crates/farhelm-supervisor/src/servi
   is never run.
 - R-CMP9H: Ordinary restarts that resume keep the captured identity, its source, its ownership version and any persisted
   direct-agent model/effort overrides (Restart with clears the overrides); launch-provenance columns clear, among them
-  the shared report pin (`codex_report_pin`) and OMP's reporter asset and launch program (a fresh Claude start clears
-  the capture too, R-XV9Y4).
+  the shared report pin (`codex_report_pin`), Grok's conversations at rest (R-ZDDVD) and OMP's reporter asset and launch
+  program (a fresh Claude start clears the capture too, R-XV9Y4).
 - R-W4EKP: Plain Restart and capture use the saved custom-agent launch, even after the helm edits or deletes its
   registration.
 - R-JVJKA: The terminal Claude saved-transcript check assumes the supervisor sees Claude's filesystem; behind a
@@ -113,8 +113,8 @@ report goes through in the `CONTRACT.md` of `crates/farhelm-supervisor/src/servi
 - R-C0AHZ: Only a definitive relaunch failure (nothing outside the database left running) restores the previous launch;
   every other outcome keeps the replacement. An in-place Replace then never reads the previous agent's host.
 - R-8G7M0: The final relaunch comparison still fences a conversation report that races Restart, except one that only
-  changed how the same Claude conversation is stored before the old agent was gone (detail). An in-place Replace
-  compares the launch number instead.
+  changed how the same Claude conversation is stored before the old agent was gone, or when the same Grok one was last
+  selected (detail). An in-place Replace compares the launch number instead.
 - R-E8RX5: Restart with and an in-place Replace are the only exceptions to the create-time immutability of a session's
   launch.
 
@@ -350,7 +350,8 @@ enforced_by: review
 Restart with clears a direct agent's overrides in the transaction that opens the new generation, even if the submitted
 launch equals the stored one. Only a definitive abort restores them with the previous launch (R-C0AHZ, R-BQ832).
 
-Why: the report pin and OMP provenance columns describe the launch process, not the conversation.
+Why: the report pin, Grok's conversations at rest and the OMP provenance columns describe the launch process, not the
+conversation.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::a_resume_relaunch_keeps_the_identity_the_agent_reported,
@@ -442,11 +443,15 @@ test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_with_whose_confirmat
 ### R-8G7M0: The relaunch comparison fences racing reports
 
 After the stop, Restart reads the capture again. If it names the same Claude conversation in another form (R-MY1TD),
-Restart goes on with that form, also for the transcript check (R-31KTP). Any other change stops the relaunch, after the
-old agent has been stopped. An in-place Replace doesn't compare the capture. It requires the launch number the user saw.
+Restart goes on with that form, also for the transcript check (R-31KTP). If only the time of a Grok selection differs,
+which a newer prompt in that conversation can move (R-AZTQ6), the comparison lets Restart go on and keeps the stored
+time. The ID, path, readiness and ownership version must still match. Any other change stops the relaunch, after the old
+agent has been stopped. An in-place Replace doesn't compare the capture. It requires the launch number the user saw.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_turn_finished_while_the_old_agent_stops_is_resumed,
+test:crates/farhelm-supervisor/src/store.rs::a_prompt_in_the_same_grok_conversation_keeps_the_restart,
+test:crates/farhelm/tests/e2e/hook_identity.rs::grok_build_restart_survives_a_prompt_while_it_stops_grok,
 test:crates/farhelm-supervisor/src/store.rs::a_refused_replacement_commits_nothing, review
 
 ### R-E8RX5: A session's launch is otherwise immutable

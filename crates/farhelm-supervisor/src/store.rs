@@ -1128,8 +1128,8 @@ impl PriorAgent {
             .context("no launch number left for undo")?;
         let restored = tx.execute(
             "UPDATE sessions SET generation = ?3, agent_instance = ?4, title = ?5, canonical_cwd = ?6, \
-             setup_persistent_hooks_on_create = ?7, codex_report_pin = NULL, omp_reporter_asset = NULL, \
-             omp_launch_program = NULL WHERE id = ?1 AND generation = ?2",
+             setup_persistent_hooks_on_create = ?7, codex_report_pin = NULL, grok_at_rest = NULL, \
+             omp_reporter_asset = NULL, omp_launch_program = NULL WHERE id = ?1 AND generation = ?2",
             rusqlite::params![id, failed, generation, self.agent_instance, self.title, self.canonical_cwd,
                               self.setup_persistent_hooks_on_create],
         )?;
@@ -2141,7 +2141,8 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  failed_before_host INTEGER NOT NULL DEFAULT 0
                      CHECK (failed_before_host IN (0, 1)),
                  tracking_skip TEXT,
-                 agent_instance TEXT
+                 agent_instance TEXT,
+                 grok_at_rest TEXT
              ) STRICT;
 
              CREATE TABLE supervisor_meta (
@@ -2215,7 +2216,7 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  generation INTEGER NOT NULL,
                  PRIMARY KEY (session_id, generation)
              ) STRICT;
-             PRAGMA user_version = 48;
+             PRAGMA user_version = 49;
              COMMIT;",
         )
         .context("creating schema")?;
@@ -3172,6 +3173,26 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
             .context("migrating schema from version 47 to 48")?;
         version = 48;
     }
+    if version == 48 {
+        let tx = conn.unchecked_transaction()?;
+        // As at step 48, a fixture can have the column already if it
+        // rewound only the version stamp.
+        let present: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'grok_at_rest')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !present {
+            // NULL for a running Grok means that no prompt can select yet.
+            // Its next `SessionStart` starts the record.
+            tx.execute_batch("ALTER TABLE sessions ADD COLUMN grok_at_rest TEXT;")
+                .context("adding the Grok conversations at rest")?;
+        }
+        tx.pragma_update(None, "user_version", 49)?;
+        tx.commit()
+            .context("migrating schema from version 48 to 49")?;
+        version = 49;
+    }
     if version == SCHEMA_VERSION {
         return Ok(());
     }
@@ -4116,7 +4137,8 @@ fn read_reservation(conn: &Connection, intent_key: &str) -> anyhow::Result<Optio
 /// Shared by the two ways a row takes a later generation, a Restart opening one
 /// ([`SessionStore::begin_relaunch_named`]) and a reload finding one that already runs
 /// ([`SessionStore::adopt_later_launch`]), so a new launch-scoped column cannot be cleared by one and missed by the
-/// other. The report pin (`codex_report_pin`, shared by every pinned kind), OMP's launch provenance,
+/// other. The report pin (`codex_report_pin`, shared by every pinned kind), the pinned Grok's conversations at rest,
+/// OMP's launch provenance,
 /// the hook flag and any skip reason describe one launch. A new launch must never inherit them. What each caller keeps
 /// or clears beside these (conversation, launch settings, a direct agent's choices) is its own.
 ///
@@ -4135,7 +4157,7 @@ fn open_launch_generation(
          terminal_address = '', generation = ?7, launch_scoped = ?8, \
          omp_reporter_asset = NULL, omp_launch_program = NULL, launch_hooked = 0, launch_boot_ended = 0, \
          persistent_hook_setup = NULL, tracking_skip = NULL, handoff_marker_expected = 1, codex_report_pin = NULL, \
-         terminal_kind = COALESCE(?9, terminal_kind), failed_before_host = 0 \
+         grok_at_rest = NULL, terminal_kind = COALESCE(?9, terminal_kind), failed_before_host = 0 \
          WHERE id = ?1 AND generation = ?2",
         rusqlite::params![
             id,
@@ -5494,7 +5516,8 @@ impl SessionStore {
     /// on that evidence still holding, which makes "validate the offer, then relaunch"
     /// atomic rather than merely sequential: a report that replaces or
     /// withdraws the identity in between turns this into
-    /// [`RelaunchDecision::OfferChanged`] and the caller refuses with a
+    /// [`RelaunchDecision::OfferChanged`] (a newer selection time for the
+    /// same Grok conversation doesn't) and the caller refuses with a
     /// conflict, instead of resuming a conversation other than the one the
     /// user was shown.
     ///
@@ -5711,8 +5734,10 @@ impl SessionStore {
                     };
                     let (kind, clear_capture, replacement_launch, replacement) = match relaunch {
                         Relaunch::Restart { basis, clear_capture, kind, launch } => {
-                            if captured_conversation != basis.captured_conversation
-                                || capture_ownership_version != basis.capture_ownership_version
+                            if !crate::agent_kind::same_restart_target(
+                                basis.captured_conversation.as_deref(),
+                                captured_conversation.as_deref(),
+                            ) || capture_ownership_version != basis.capture_ownership_version
                             {
                                 return Ok(RelaunchDecision::OfferChanged);
                             }
@@ -6875,6 +6900,54 @@ impl SessionStore {
             .await
     }
 
+    /// What the pinned Grok last said about its conversations, as its admission encoded it (`agent_kind::grok::AtRest`), or `None`
+    /// until that process has sent a `SessionStart`. Like the pin, they are read under the capture claim and never
+    /// mirrored in memory.
+    pub(crate) async fn grok_at_rest(&self, id: &str) -> anyhow::Result<Option<String>> {
+        let id = id.to_owned();
+        self.conn
+            .call(
+                "Grok at-rest read task panicked",
+                move |conn: &mut Connection| {
+                    conn.query_row(
+                        "SELECT grok_at_rest FROM sessions WHERE id = ?1",
+                        [id],
+                        |r| r.get(0),
+                    )
+                    .context("reading the Grok conversations at rest")
+                },
+            )
+            .await
+    }
+
+    /// Replace the record [`Self::grok_at_rest`] reads, for a report that changes neither the pin nor the selection.
+    /// One that does goes through [`Self::admit_pinned_grok_conversation`]. The capture claim keeps other reports out,
+    /// so only a relaunch has to be fenced: it starts another process, whose record this must not fill. Returns whether
+    /// the launch was still current. If not, nothing was written, and the caller must not say that the report was noted.
+    pub(crate) async fn set_grok_at_rest(
+        &self,
+        id: &str,
+        generation: i64,
+        at_rest: &str,
+    ) -> anyhow::Result<bool> {
+        let id = id.to_owned();
+        let at_rest = at_rest.to_owned();
+        self.conn
+            .call(
+                "Grok at-rest write task panicked",
+                move |conn: &mut Connection| -> anyhow::Result<bool> {
+                    let changed = conn
+                        .execute(
+                            "UPDATE sessions SET grok_at_rest = ?3 WHERE id = ?1 AND generation = ?2",
+                            rusqlite::params![id, generation, at_rest],
+                        )
+                        .context("recording the Grok conversations at rest")?;
+                    Ok(changed > 0)
+                },
+            )
+            .await
+    }
+
     /// Adopt a conversation and its process pin in one CAS after vendor admission.
     /// A correction's `(kind, text)` notification commits in that same transaction:
     /// this one-shot transition cannot reconstruct a lost warning on a later pass.
@@ -6893,6 +6966,33 @@ impl SessionStore {
         replacement_version: i64,
         correction_notification: Option<(&str, &str)>,
     ) -> anyhow::Result<bool> {
+        self.admit_pinned_grok_conversation(
+            expected,
+            expected_pin,
+            replacement,
+            replacement_pin,
+            replacement_version,
+            correction_notification,
+            None,
+        )
+        .await
+    }
+
+    /// [`Self::admit_pinned_conversation`] for Grok, which also keeps a record of the pinned process's conversations at
+    /// rest. It is replaced in the same CAS, because it describes the process the pin names: a pin that committed alone
+    /// would leave the old process's record under the new one. `None` clears it.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn admit_pinned_grok_conversation(
+        &self,
+        expected: &StoredSession,
+        expected_pin: Option<&str>,
+        replacement: &str,
+        replacement_pin: &str,
+        replacement_version: i64,
+        correction_notification: Option<(&str, &str)>,
+        grok_at_rest: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        let grok_at_rest = grok_at_rest.map(str::to_owned);
         let id = expected.id.clone();
         let generation = expected.generation;
         let conversation = expected.captured_conversation.clone();
@@ -6906,10 +7006,10 @@ impl SessionStore {
             let tx = conn.transaction().context("beginning pinned admission")?;
             let changed = tx.execute(
                 "UPDATE sessions SET captured_conversation = ?6, conversation_source = 'hook', \
-                 capture_ownership_version = ?8, codex_report_pin = ?7 \
+                 capture_ownership_version = ?8, codex_report_pin = ?7, grok_at_rest = ?9 \
                  WHERE id = ?1 AND generation = ?2 AND captured_conversation IS ?3 \
                  AND capture_ownership_version = ?4 AND codex_report_pin IS ?5",
-                rusqlite::params![id, generation, conversation, version, pin, replacement, replacement_pin, replacement_version],
+                rusqlite::params![id, generation, conversation, version, pin, replacement, replacement_pin, replacement_version, grok_at_rest],
             ).context("admitting a conversation and reporting-process pin")?;
             if changed > 0 && let Some((kind, text)) = correction_notification {
                 record_notification_within(
@@ -13093,7 +13193,8 @@ mod tests {
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                "ALTER TABLE sessions DROP COLUMN agent_instance;
+                "ALTER TABLE sessions DROP COLUMN grok_at_rest;
+                 ALTER TABLE sessions DROP COLUMN agent_instance;
                  PRAGMA user_version = 47;",
             )
             .unwrap();
@@ -13105,6 +13206,74 @@ mod tests {
         let migrated = SessionStore::open(&path, true).await.unwrap();
         assert_eq!(columns_of(&path), fresh_columns);
         assert_eq!(migrated.load_all().await.unwrap(), vec![before]);
+    }
+
+    /// Which Grok conversations are at rest describes one running process.
+    /// Specified: schema 49 adds the record empty to an existing row and
+    /// matches a fresh database; a write for another generation changes
+    /// nothing and says so; and a relaunch clears it, also when that relaunch
+    /// is undone.
+    ///
+    /// Why: a record carried into another process would vouch for
+    /// conversations that process never reported on.
+    #[farhelm_testtrace::test]
+    async fn schema_49_keeps_grok_conversations_at_rest_for_one_launch() {
+        let (dir, store) = fresh_store().await;
+        let path = dir.path().join("supervisor.db");
+        store
+            .insert_session(launching_row("grok"), None)
+            .await
+            .unwrap();
+        let before = store.load_all().await.unwrap();
+        drop(store);
+        let fresh_columns = columns_of(&path);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE sessions DROP COLUMN grok_at_rest;
+                 PRAGMA user_version = 48;",
+            )
+            .unwrap();
+        let store = SessionStore::open(&path, true).await.unwrap();
+        assert_eq!(columns_of(&path), fresh_columns);
+        assert_eq!(store.load_all().await.unwrap(), before);
+        assert_eq!(store.grok_at_rest("grok").await.unwrap(), None);
+
+        let generation = before[0].generation;
+        assert!(
+            !store
+                .set_grok_at_rest("grok", generation + 1, "other launch")
+                .await
+                .unwrap()
+        );
+        assert_eq!(store.grok_at_rest("grok").await.unwrap(), None);
+        assert!(
+            store
+                .set_grok_at_rest("grok", generation, "rested")
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            store.grok_at_rest("grok").await.unwrap().as_deref(),
+            Some("rested")
+        );
+        let basis = OfferBasis {
+            captured_conversation: before[0].captured_conversation.clone(),
+            capture_ownership_version: before[0].capture_ownership_version,
+        };
+        let RelaunchDecision::Claimed(claim) =
+            store.begin_relaunch("grok", basis, false).await.unwrap()
+        else {
+            panic!("the relaunch claims the row");
+        };
+        assert_eq!(store.grok_at_rest("grok").await.unwrap(), None);
+        assert!(
+            store
+                .abort_relaunch("grok", claim.generation, &claim.prior)
+                .await
+                .unwrap()
+        );
+        assert_eq!(store.grok_at_rest("grok").await.unwrap(), None);
     }
 
     /// A new generation changes the launch, but the host still has to
@@ -13229,10 +13398,15 @@ mod tests {
         store.insert_session(old, None).await.unwrap();
         // Mix facts from different integrations to make leakage visible
         // without needing a separate fixture for each possible old agent.
-        store.conn.lock().execute(
-            "UPDATE sessions SET fresh_checkout_id = 'origin', codex_report_pin = 'old-pin' WHERE id = ?1",
-            [id],
-        ).unwrap();
+        store
+            .conn
+            .lock()
+            .execute(
+                "UPDATE sessions SET fresh_checkout_id = 'origin', codex_report_pin = 'old-pin', \
+             grok_at_rest = 'old-rest' WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
         let choices = DirectConfigOverrides {
             model: Some("old-model".into()),
             effort: Some("high".into()),
@@ -13261,6 +13435,7 @@ mod tests {
         let create = replacement_row(&store, "create");
         assert_eq!(before["fresh_checkout_id"], Value::Text("origin".into()));
         assert_eq!(before["codex_report_pin"], Value::Text("old-pin".into()));
+        assert_eq!(before["grok_at_rest"], Value::Text("old-rest".into()));
         assert_eq!(before["captured_conversation"], Value::Text("saved".into()));
         assert_ne!(before["direct_config_overrides"], Value::Null);
         assert_eq!(before["canonical_cwd"], Value::Null);
@@ -13286,10 +13461,15 @@ mod tests {
                 .await
                 .unwrap()
         );
-        store.conn.lock().execute(
-            "UPDATE sessions SET codex_report_pin = 'new-pin', omp_reporter_asset = 'new-asset', \
-             omp_launch_program = 'new-program' WHERE id = ?1", [id],
-        ).unwrap();
+        store
+            .conn
+            .lock()
+            .execute(
+                "UPDATE sessions SET codex_report_pin = 'new-pin', grok_at_rest = 'new-rest', \
+             omp_reporter_asset = 'new-asset', omp_launch_program = 'new-program' WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
         let failed = replacement_row(&store, id);
         assert_eq!(
             failed["captured_conversation"],
@@ -13297,6 +13477,7 @@ mod tests {
         );
         for column in [
             "codex_report_pin",
+            "grok_at_rest",
             "omp_reporter_asset",
             "omp_launch_program",
         ] {
@@ -13344,7 +13525,8 @@ mod tests {
                 | "last_work_started_at" => (&before[name], &before[name]),
                 "generation" => (&Value::Integer(7), &Value::Integer(8)),
                 "agent_instance" => (&new_agent, &before[name]),
-                "codex_report_pin" | "omp_reporter_asset" | "omp_launch_program" => {
+                "codex_report_pin" | "grok_at_rest" | "omp_reporter_asset"
+                | "omp_launch_program" => {
                     assert_eq!(create[name], Value::Null, "{name}");
                     (&create[name], &Value::Null)
                 }
@@ -20603,6 +20785,62 @@ mod tests {
             "a refused claim writes nothing at all, generation included"
         );
         assert_eq!(row.outcome, LastOutcome::Running);
+    }
+
+    /// A prompt in the same Grok conversation doesn't cost the user their Restart. Specified: a claim made against an
+    /// earlier selection time opens the launch and keeps the newer stored value. One made against another UUID or path,
+    /// a target that has lost its readiness, or another ownership version refuses and writes nothing.
+    ///
+    /// Why: Restart stops Grok before it makes this claim. A prompt that lands in between moves the time, and a refusal
+    /// would leave the session stopped although the conversation is the one the user was offered (R-8G7M0).
+    #[farhelm_testtrace::test]
+    async fn a_prompt_in_the_same_grok_conversation_keeps_the_restart() {
+        let locator = |id: &str, file: &str, seconds: i64, resumable: bool| {
+            format!(
+                r#"grok:{{"version":1,"session_id":"{id}","session_file":"/tmp/{file}/updates.jsonl","selected_at":{{"seconds":{seconds},"fraction":""}},"resumable":{resumable}}}"#
+            )
+        };
+        let (_dir, store) = fresh_store().await;
+        insert_running(&store, "s1").await;
+        let stored = locator("g-1", "g-1", 20, true);
+        store
+            .record_reported_conversation("s1", 0, &stored)
+            .await
+            .expect("the prompt's report");
+        let row = store.session("s1").await.unwrap().unwrap();
+        let version = row.capture_ownership_version;
+        let claim = |was: String, capture_ownership_version| {
+            store.begin_relaunch(
+                "s1",
+                OfferBasis {
+                    captured_conversation: Some(was),
+                    capture_ownership_version,
+                },
+                false,
+            )
+        };
+        for (was, version) in [
+            (locator("g-2", "g-1", 10, true), version),
+            (locator("g-1", "g-2", 10, true), version),
+            (locator("g-1", "g-1", 10, false), version),
+            (locator("g-1", "g-1", 10, true), version + 1),
+        ] {
+            assert_eq!(
+                claim(was.clone(), version).await.unwrap(),
+                RelaunchDecision::OfferChanged,
+                "{was}"
+            );
+        }
+        assert_eq!(store.session("s1").await.unwrap().unwrap().generation, 0);
+
+        claimed(
+            claim(locator("g-1", "g-1", 10, true), version)
+                .await
+                .unwrap(),
+        );
+        let row = store.session("s1").await.unwrap().unwrap();
+        assert_eq!(row.generation, 1);
+        assert_eq!(row.captured_conversation, Some(stored));
     }
 
     /// An `Error` row — a launch that never execed — reopens too, and its

@@ -45,6 +45,15 @@ where a later entry describes one of those decisions at more length, it repeats 
   beside `--leader`, so a repeat can't hide a shared backend. A command that passes `--leader` itself started before
   this change, so Farhelm adds nothing there.
 
+## Returning to a Grok conversation with `/resume`
+
+- 2027-01-01 (R-J5WYD, R-AZTQ6, R-75ND8, R-3XDE5) Grok Build 2.0.31 doesn't report `/resume` back to a conversation it
+  has loaded, so Restart kept opening the one the user had left. Only a `SessionStart` could select, and the rule said
+  so on purpose. Asked whether "a prompt you send in the session's own Grok" may decide which conversation Restart uses,
+  the maintainer answered "Yes, fix it". They were not asked about a prompt that Grok queued and sends by itself. It
+  looks the same, which is why a conversation must have been at rest for five seconds. That number comes from one
+  measured run.
+
 ## Stored records and the schema version
 
 - 2027-01-01 (R-DEZFA) The maintainer chose to bump the database version whenever an older build couldn't read a stored

@@ -881,6 +881,8 @@ async fn session_with_waiting_turn(
         .transcript_path
         .with_file_name(format!("{conversation}.jsonl"));
     let report = HookReport {
+        event_time: None,
+        replaced_waiting: false,
         version: hook_report::FORMAT_VERSION,
         vendor: farhelm_proto::ReportVendor::Claude,
         conversation: conversation.to_string(),

@@ -16,25 +16,33 @@
 //! ```text
 //! <state_dir>/hook-reports/<session-id>/latest.json      single-report integrations
 //! <state_dir>/hook-reports/<session-id>/selection.json   Codex / Grok SessionStart
-//! <state_dir>/hook-reports/<session-id>/enrichment.json  Codex Stop; Grok UserPromptSubmit / Stop
+//! <state_dir>/hook-reports/<session-id>/prompt.json      Grok UserPromptSubmit
+//! <state_dir>/hook-reports/<session-id>/enrichment.json  Codex Stop; Grok Stop
 //! ```
 //!
 //! Each slot holds only the LATEST report of its kind, replaced by an atomic
 //! rename. The single-report integrations carry independently usable identities.
 //! Codex and Grok instead select a conversation before a later event confirms
 //! its persisted record. An enrichment is refused unless a selection for that
-//! conversation came first. Their two slots
+//! conversation came first. Their slots
 //! are drained selection first, so a long supervisor outage can never evict
-//! the selection in favour of later enrichments. The directory is therefore
-//! bounded at two report files, with no queue, cap, or eviction rule; a
+//! the selection in favour of later enrichments. Grok's prompts have a slot of
+//! their own because a prompt can select too (R-J5WYD), and the `Stop` that
+//! ends its turn would otherwise evict it. A prompt or `Stop` that replaces a
+//! waiting one says so, since a prompt may select only if nothing that came
+//! before it is missing. The directory is therefore
+//! bounded at three report files, with no queue, cap, or eviction rule; a
 //! queue of files would need one, and a capped queue dropping its oldest
 //! entries would drop exactly that selection.
 //!
-//! Names starting with `.` are private to one side. The hook writes under
-//! [`TEMP_PREFIX`] and renames into the slot, so a reader never sees a
+//! Names starting with `.` are private to one side, and the other never draws
+//! conclusions from them. The hook writes under [`TEMP_PREFIX`] and then links
+//! or renames the file into the slot, so a reader never sees a
 //! half-written report. The supervisor takes a slot by renaming it to a name
-//! under [`TAKEN_PREFIX`] before applying it, so a hook replacing the slot
-//! meanwhile does not have its newer report deleted with the old one.
+//! under [`TAKEN_PREFIX`] before applying it, so a hook filling the slot
+//! meanwhile does not have its newer report deleted with the old one. If the
+//! supervisor then can't put the old one back, it is the supervisor that knows
+//! of the loss, and it keeps that file until a pass has acted on it.
 //!
 //! # Trust
 //!
@@ -73,6 +81,12 @@ pub const TEMP_PREFIX: &str = ".tmp-";
 /// put back.
 pub const TAKEN_PREFIX: &str = ".taken-";
 
+/// Prefix of a prompt or `Stop` that the supervisor had taken and couldn't put
+/// back, because the slot held a newer one by then. Its content no longer
+/// matters. It tells the next pass that a report was lost, as
+/// [`HookReport::replaced_waiting`] does when the hook is the one to know.
+pub(crate) const LOST_PREFIX: &str = ".lost-";
+
 /// Largest report file the supervisor reads. A report is a few hundred
 /// bytes plus its ancestry, whose command lines the hook bounds at 1 MiB in
 /// total; base64 grows that by a third. The hook drops ancestry links from
@@ -88,35 +102,60 @@ const MAX_CWD_BYTES: usize = 4096;
 const MAX_SESSION_ID_BYTES: usize = 128;
 
 /// One report slot in a session's drop directory. See the module docs for
-/// why there are exactly these three.
+/// why there are exactly these four.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
     /// The latest independently usable report.
     Latest,
     /// Codex or Grok's latest `SessionStart`, selecting a conversation.
     Selection,
-    /// Codex's latest `Stop`, or Grok's `UserPromptSubmit` / `Stop`, enriching the
-    /// selected conversation.
+    /// Grok's latest `UserPromptSubmit`, which enriches the selected conversation
+    /// or returns to an earlier one.
+    Prompt,
+    /// Codex's or Grok's latest `Stop`, enriching the selected conversation.
     Enrichment,
 }
 
 impl Slot {
     /// The order the supervisor applies slots in. Selection comes
     /// before its enrichment, because an enrichment is only accepted for a
-    /// conversation already selected.
-    pub const DRAIN_ORDER: [Slot; 3] = [Slot::Selection, Slot::Enrichment, Slot::Latest];
+    /// conversation already selected. A pass swaps the prompt and the
+    /// enrichment when the enrichment happened first
+    /// (`service::report_files::drain_session_dir`).
+    pub const DRAIN_ORDER: [Slot; 4] = [
+        Slot::Selection,
+        Slot::Prompt,
+        Slot::Enrichment,
+        Slot::Latest,
+    ];
 
     /// The order the supervisor takes slots in before applying any:
-    /// enrichment before its selection, so a selection written just before
-    /// the enrichment a pass takes is taken by the same pass (see
-    /// `service::report_files::drain_session_dir`).
-    pub const TAKE_ORDER: [Slot; 3] = [Slot::Latest, Slot::Enrichment, Slot::Selection];
+    /// a prompt before the enrichment and both before the selection, so that
+    /// whatever was written just before a report the pass takes is taken by
+    /// the same pass (see `service::report_files::drain_session_dir`).
+    pub const TAKE_ORDER: [Slot; 4] = [
+        Slot::Latest,
+        Slot::Prompt,
+        Slot::Enrichment,
+        Slot::Selection,
+    ];
+
+    /// Whether a report here can matter after a later one of its kind has
+    /// replaced it. Only Grok's are, which say when its turns start and end
+    /// (R-J5WYD). For the other slots the newest report says it all.
+    pub(crate) fn loss_matters(self) -> bool {
+        match self {
+            Slot::Prompt | Slot::Enrichment => true,
+            Slot::Latest | Slot::Selection => false,
+        }
+    }
 
     /// The slot's file name, and the word naming it in private file names.
     pub fn name(self) -> &'static str {
         match self {
             Slot::Latest => "latest",
             Slot::Selection => "selection",
+            Slot::Prompt => "prompt",
             Slot::Enrichment => "enrichment",
         }
     }
@@ -150,6 +189,20 @@ pub struct HookReport {
     pub hook_event_name: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<serde_json::Value>,
+    /// When the event happened, in the vendor's own RFC 3339 spelling. Only Grok's hook sets it.
+    ///
+    /// Optional without a new `FORMAT_VERSION`: a supervisor that doesn't know the field ignores it and treats the
+    /// report as it always did, where a new version would make it refuse every agent's reports. A report without it
+    /// can enrich but never select by prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_time: Option<String>,
+    /// Whether this report took the place of a prompt or `Stop` the supervisor had not settled. [`write_report`] sets it.
+    ///
+    /// Grok's prompts select only in a conversation known to be at rest (R-J5WYD), and the lost report may have been the
+    /// one that says it wasn't. So the supervisor forgets every rest it knew when it sees this. Like `event_time`, it
+    /// needs no new `FORMAT_VERSION`: a supervisor that doesn't know it never selects by prompt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replaced_waiting: bool,
     #[serde(default)]
     pub ancestry: Option<Vec<RecordedLink>>,
     /// Why ancestry collection stopped before running out of parents (an
@@ -168,6 +221,14 @@ impl HookReport {
             self.vendor,
             self.hook_event_name.as_ref().and_then(|v| v.as_str()),
         )
+    }
+
+    /// Whether both reports say when they happened and this one happened first.
+    pub(crate) fn happened_before(&self, other: &Self) -> bool {
+        match (&self.event_time, &other.event_time) {
+            (Some(own), Some(other)) => crate::agent_kind::grok_event_precedes(own, other),
+            _ => false,
+        }
     }
 
     /// Grok reports carry file evidence in the same field as the runtime ID. Keep the ID available to the
@@ -312,18 +373,21 @@ pub fn session_dir(state_dir: &Path, session_id: &str) -> Option<PathBuf> {
 /// Write `report` into its slot in the session's drop directory, replacing
 /// whatever report the slot held.
 ///
-/// The report is written under a private temporary name and renamed into
-/// place, so the supervisor reads either the old report or the new one,
+/// The report is written under a private temporary name and published
+/// whole, so the supervisor reads either the old report or the new one,
 /// never part of one. Creates [`REPORTS_DIR`] and the session's directory
 /// (private to the user) when missing, but never the state directory itself:
 /// a state directory that does not exist means no supervisor ever ran for
 /// this session there, and creating one would only leave a stray tree behind.
+///
+/// A prompt or `Stop` that takes the place of a waiting one is written with
+/// `replaced_waiting` set: see [`publish`].
 pub fn write_report(
     state_dir: &Path,
     session_id: &str,
     report: &HookReport,
 ) -> std::io::Result<()> {
-    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    use std::os::unix::fs::DirBuilderExt as _;
     let dir = session_dir(state_dir, session_id).ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -337,8 +401,52 @@ pub fn write_report(
             Err(error) => return Err(error),
         }
     }
-    let bytes = serialize_within_cap(report)?;
+    publish(&dir, report)
+}
+
+/// Put `report` into its slot. A prompt or `Stop` goes in unmarked only if
+/// this call creates the slot's file.
+///
+/// A hard link fails if the name exists, so of two hooks at once the second
+/// learns that it is about to replace a report, and marks its own. A report the
+/// supervisor has taken leaves the slot empty and isn't lost: either it is
+/// settled, or the supervisor notices that it can't be put back. If the link
+/// fails for any other reason, the report is marked too. That costs the user at
+/// most one more prompt, where giving up would lose the report.
+fn publish(dir: &Path, report: &HookReport) -> std::io::Result<()> {
     let slot = report.slot();
+    let public = dir.join(slot.file_name());
+    if !slot.loss_matters() {
+        return replace_with(dir, report, &public);
+    }
+    let temp = write_temp(dir, report)?;
+    let created = std::fs::hard_link(&temp, &public);
+    let _ = std::fs::remove_file(&temp);
+    if created.is_ok() {
+        return Ok(());
+    }
+    let marked = HookReport {
+        replaced_waiting: true,
+        ..report.clone()
+    };
+    replace_with(dir, &marked, &public)
+}
+
+/// Rename a complete copy of `report` over whatever `public` holds.
+fn replace_with(dir: &Path, report: &HookReport, public: &Path) -> std::io::Result<()> {
+    let temp = write_temp(dir, report)?;
+    let renamed = std::fs::rename(&temp, public);
+    if renamed.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    renamed
+}
+
+/// Write `report` under a private name in `dir` and return its path. Nothing
+/// is left behind if that fails.
+fn write_temp(dir: &Path, report: &HookReport) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let bytes = serialize_within_cap(report)?;
     // Unique per process and instant, so two hooks firing at once never
     // write into each other's temporary file.
     let nonce = std::time::SystemTime::now()
@@ -347,7 +455,7 @@ pub fn write_report(
         .unwrap_or_default();
     let temp = dir.join(format!(
         "{TEMP_PREFIX}{}-{}-{nonce}",
-        slot.name(),
+        report.slot().name(),
         std::process::id()
     ));
     let written = std::fs::OpenOptions::new()
@@ -355,12 +463,14 @@ pub fn write_report(
         .create_new(true)
         .mode(0o600)
         .open(&temp)
-        .and_then(|mut file| file.write_all(&bytes))
-        .and_then(|()| std::fs::rename(&temp, dir.join(slot.file_name())));
-    if written.is_err() {
-        let _ = std::fs::remove_file(&temp);
+        .and_then(|mut file| file.write_all(&bytes));
+    match written {
+        Ok(()) => Ok(temp),
+        Err(error) => {
+            let _ = std::fs::remove_file(&temp);
+            Err(error)
+        }
     }
-    written
 }
 
 /// Why a report file could not be read, split by what the reader should do
@@ -532,6 +642,11 @@ pub enum ReportAdmission {
     Committed { generation: i64 },
     /// The acknowledgment intentionally left the binding unchanged.
     Ignored,
+    /// The launch's own process reported on a conversation that isn't the
+    /// selected one. Farhelm kept what that says about the process (Grok's
+    /// record of conversations at rest, R-J5WYD) and left the binding
+    /// unchanged.
+    Noted,
 }
 
 /// Preserve the acknowledgment and its identity fields for older readers. The tab suffix supplies the write proof.
@@ -551,6 +666,7 @@ pub(crate) fn render_acknowledgment(
             }
         }
         ReportAdmission::Ignored => line.push_str("\tignored"),
+        ReportAdmission::Noted => line.push_str("\tnoted"),
     }
     line
 }
@@ -630,6 +746,7 @@ pub fn parse_log_line(line: &str) -> Option<HookLogLine<'_>> {
     };
     let (admission, committed_runtime_id) = match (word, about, suffix) {
         ("acked", Some(_), Some("ignored")) => (Some(ReportAdmission::Ignored), None),
+        ("acked", Some(_), Some("noted")) => (Some(ReportAdmission::Noted), None),
         ("acked", Some(_), Some(suffix)) => parse_commit_suffix(suffix)
             .map_or((None, None), |(admission, id)| (Some(admission), id)),
         _ => (None, None),
@@ -765,7 +882,7 @@ mod tests {
 
     /// Keep acknowledgment identity compatible while proving exactly which durable generation accepted the report.
     #[test]
-    fn hook_log_separates_committed_ignored_and_historical_acknowledgments() {
+    fn hook_log_separates_committed_ignored_noted_and_historical_acknowledgments() {
         let committed = render_acknowledgment(
             12,
             ("conv-1", "resume"),
@@ -784,6 +901,12 @@ mod tests {
         assert_eq!(
             parse_log_line(&ignored).unwrap().admission,
             Some(ReportAdmission::Ignored)
+        );
+        let noted = render_acknowledgment(12, ("conv-1", ""), ReportAdmission::Noted, None);
+        assert_eq!(noted, "12 acked conv-1 -\tnoted");
+        assert_eq!(
+            parse_log_line(&noted).unwrap().admission,
+            Some(ReportAdmission::Noted)
         );
         let historical = parse_log_line("11 acked conv-1 resume").unwrap();
         assert_eq!(historical.about, Some(("conv-1", "resume")));
@@ -909,6 +1032,8 @@ mod tests {
 
     fn report(vendor: ReportVendor, event: Option<&str>) -> HookReport {
         HookReport {
+            event_time: None,
+            replaced_waiting: false,
             version: FORMAT_VERSION,
             vendor,
             conversation: "conv-1".to_string(),
@@ -928,7 +1053,7 @@ mod tests {
     /// Why: Grok's enrichment is refused unless its selection was applied
     /// first. With one slot, enrichments made during a long supervisor
     /// outage would overwrite the selection and the conversation would be
-    /// lost; the slot split is what keeps the drop directory bounded at two
+    /// lost; the slot split is what keeps the drop directory bounded at three
     /// files without that loss.
     #[test]
     fn selecting_integrations_keep_enrichment_in_a_separate_slot() {
@@ -942,7 +1067,8 @@ mod tests {
         );
         assert_eq!(
             report(ReportVendor::Grok, Some("UserPromptSubmit")).slot(),
-            Slot::Enrichment
+            Slot::Prompt,
+            "a prompt can select, so the Stop after it must not replace it"
         );
         assert_eq!(
             report(ReportVendor::Codex, Some("SessionStart")).slot(),
@@ -1008,6 +1134,64 @@ mod tests {
         assert!(!missing.exists(), "the state directory is never created");
     }
 
+    /// A prompt or `Stop` says when it took the place of a waiting one.
+    /// Specified: one that creates its slot's file doesn't, one that finds the
+    /// file there does and leaves no temporary file, and the next one after that
+    /// is settled doesn't. A report in another slot makes no difference, nor does
+    /// another process's private file. Replacing a `SessionStart` is never
+    /// marked.
+    ///
+    /// Why: the files keep only the last of each kind. Without this, a prompt
+    /// Grok sent from its queue looks like the user's return once the reports
+    /// that gave it away are gone (R-J5WYD). The private names belong to whoever
+    /// made them and must not steer another process (R-7NVTN).
+    #[test]
+    fn a_report_says_when_it_replaced_a_waiting_one() {
+        for event in ["UserPromptSubmit", "Stop"] {
+            let state = farhelm_teststate::tempdir().expect("state dir");
+            let write = |event, conversation: &str| {
+                let report = HookReport {
+                    conversation: conversation.to_string(),
+                    ..report(ReportVendor::Grok, Some(event))
+                };
+                write_report(state.path(), "session-1", &report).expect("write");
+            };
+            for other in ["SessionStart", "UserPromptSubmit", "Stop"] {
+                if other != event {
+                    write(other, "other");
+                }
+            }
+            let slot = report(ReportVendor::Grok, Some(event)).slot();
+            let dir = session_dir(state.path(), "session-1").expect("valid id");
+            for prefix in [TAKEN_PREFIX, TEMP_PREFIX] {
+                std::fs::write(dir.join(format!("{prefix}{}-x", slot.name())), b"{}").unwrap();
+            }
+            let files = || std::fs::read_dir(&dir).expect("drop dir").count();
+            let others = files();
+            let path = dir.join(slot.file_name());
+            let waiting = || {
+                let read = read_report(&path).expect("readable");
+                (read.conversation, read.replaced_waiting)
+            };
+            write(event, "first");
+            assert_eq!(waiting(), ("first".to_string(), false), "{event}");
+            write(event, "second");
+            assert_eq!(waiting(), ("second".to_string(), true), "{event}");
+            assert_eq!(files(), others + 1, "{event}: no temporary file is left");
+            std::fs::remove_file(&path).expect("settle it");
+            write(event, "third");
+            assert_eq!(waiting(), ("third".to_string(), false), "{event}");
+        }
+        let state = farhelm_teststate::tempdir().expect("state dir");
+        let start = report(ReportVendor::Grok, Some("SessionStart"));
+        for _ in 0..2 {
+            write_report(state.path(), "session-1", &start).expect("write");
+        }
+        let dir = session_dir(state.path(), "session-1").expect("valid id");
+        let read = read_report(&dir.join(start.slot().file_name())).expect("readable");
+        assert!(!read.replaced_waiting);
+    }
+
     /// Spec: a report file's JSON shape — field names, the vendor's
     /// spelling, base64 byte fields, omitted empty optionals — is exactly
     /// this.
@@ -1050,6 +1234,10 @@ mod tests {
         pinned.transcript_path = Some("/transcript.jsonl".into());
         pinned.agent_id = Some("agent-1".into());
         pinned.ancestry_ended = Some("unreadable".to_string());
+        pinned.event_time = Some("2027-01-02T05:46:53Z".to_string());
+        pinned.replaced_waiting = true;
+        shape["event_time"] = "2027-01-02T05:46:53Z".into();
+        shape["replaced_waiting"] = true.into();
         shape["transcript_path"] = "/transcript.jsonl".into();
         shape["agent_id"] = "agent-1".into();
         shape["ancestry_ended"] = "unreadable".into();

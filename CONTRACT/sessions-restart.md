@@ -16,8 +16,8 @@ part.
 
 - R-75ND8: Restart relaunches the agent in the same working directory and resumes the session's own conversation; it
   always preserves the conversation, except R-KFY26's missing Claude transcript and R-X7AK4 (accepted tracking gaps:
-  R-BPTZ2, R-J0AV3, R-GC9N8, R-AZTQ6, R-YA6QK, R-6HGQG, R-WB6GW, R-T7RS3, R-6BT3F, R-ESR6G's visible or hidden Claude
-  `--settings` and R-Q6EV7's older launches with a bare `--` in Custom flags; evidence loss: R-XH7Z4).
+  R-BPTZ2, R-J0AV3, R-GC9N8, R-AZTQ6, R-YA6QK, R-J5WYD, R-6HGQG, R-WB6GW, R-T7RS3, R-6BT3F, R-ESR6G's visible or hidden
+  Claude `--settings` and R-Q6EV7's older launches with a bare `--` in Custom flags; evidence loss: R-XH7Z4).
 - R-3XDE5: Restart is offered only when Farhelm knows the agent type, has captured the conversation and can resume it;
   otherwise Restart is unavailable, never a fresh start or another command (only R-KFY26 runs a fresh command, see also
   R-X7AK4 and R-Q6EV7's older launches). Codex (Farhelm) needs a confirmed root (R-S249S) and checks it again on Restart
@@ -195,9 +195,10 @@ part.
 R-3VMY2 says exactly which conversation that is. Restart always means the conversation is preserved. A Claude session
 without a recorded finished turn whose reported transcript does not exist starts fresh and says so (R-KFY26). Grok Build
 2.x itself can open a new conversation after a visible failure (R-X7AK4). The accepted tracking gaps under which Restart
-may resume an earlier conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8, R-AZTQ6, R-YA6QK, R-6HGQG, R-WB6GW, R-T7RS3,
-R-6BT3F, R-ESR6G's Claude launches with hooks skipped or overridden by `--settings` and R-Q6EV7's older launches with a
-bare `--` in Custom flags. R-XH7Z4 only lets capture evidence go once the session cannot resume, bounded by R-0ASFV.
+may resume an earlier conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8, R-AZTQ6, R-YA6QK, R-J5WYD, R-6HGQG, R-WB6GW,
+R-T7RS3, R-6BT3F, R-ESR6G's Claude launches with hooks skipped or overridden by `--settings` and R-Q6EV7's older
+launches with a bare `--` in Custom flags. R-XH7Z4 only lets capture evidence go once the session cannot resume, bounded
+by R-0ASFV.
 
 Restart of Codex (Farhelm) can fail even after confirmation of the root. It never substitutes another conversation for
 the one the supervisor checked (R-93YG7).
@@ -211,9 +212,9 @@ Restart is offered for an agent launch of an agent type with conversation report
 such an agent type and opted into Resume. When Farhelm knows it cannot resume, Restart is unavailable rather than
 starting fresh or running some other command; Replace or Replace with is how such a session starts over. A Restart that
 silently loses the conversation is a bug, not a fallback, apart from the accepted cases R-BPTZ2, R-J0AV3, R-GC9N8,
-R-AZTQ6, R-YA6QK, R-6HGQG, R-WB6GW, R-T7RS3 and R-6BT3F name, R-ESR6G's Claude launches with hooks skipped or overridden
-by `--settings` and R-Q6EV7's older launches with a bare `--` in Custom flags. Only R-KFY26 runs a fresh command. Grok
-Build 2.x may itself open a new conversation after a visible failure (R-X7AK4).
+R-AZTQ6, R-YA6QK, R-J5WYD, R-6HGQG, R-WB6GW, R-T7RS3 and R-6BT3F name, R-ESR6G's Claude launches with hooks skipped or
+overridden by `--settings` and R-Q6EV7's older launches with a bare `--` in Custom flags. Only R-KFY26 runs a fresh
+command. Grok Build 2.x may itself open a new conversation after a visible failure (R-X7AK4).
 
 For Codex (Farhelm), knowing the root thread ID alone does not establish that Codex can reopen it (R-S249S). A later
 failure to resume is visible. Never fall back to a fresh thread or a thread from before `/clear`. Recheck the capture,
@@ -543,10 +544,11 @@ this refusal.
 
 For an agent in a terminal, Restart reads the recorded conversation before it stops the agent. If Farhelm records
 another one before the relaunch, or changes what it recorded for the same one, except for the form in which a Claude
-conversation is stored (R-8G7M0), Restart's last comparison stops the relaunch, after the agent has been stopped, and
-the session keeps what was recorded last. A second Restart resumes that conversation if it can be resumed. If it cannot,
-because the agent had not saved it yet, Restart is then unavailable (R-F9K19), except where Claude's runs the start
-command (R-KFY26). Accepted: comparing once more just before the stop would only narrow the window.
+conversation is stored or the time a Grok one was last selected (R-8G7M0), Restart's last comparison stops the relaunch,
+after the agent has been stopped, and the session keeps what was recorded last. A second Restart resumes that
+conversation if it can be resumed. If it cannot, because the agent had not saved it yet, Restart is then unavailable
+(R-F9K19), except where Claude's runs the start command (R-KFY26). Accepted: comparing once more just before the stop
+would only narrow the window.
 
 For a directly integrated agent, the decision is the moment Restart reads the run's conversation and its transcript
 together and compares that conversation with the one it would resume. For an ended run whose agent host is gone, Restart

@@ -58,9 +58,11 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
 **Report files**
 
 - R-FEZ5T: Report files sit in the supervisor's private state directory, and the supervisor checks the reporting
-  process's ancestry before using one.
-- R-NMAB1: Each session has fixed report slots replaced by rename (latest.json, or selection.json plus enrichment.json
-  for Codex and Grok). Drain selection first and refuse enrichment without its selection. At most two files, no queue.
+  process's ancestry before using what one says about a conversation (R-3ZMF0 has the one thing it uses before that).
+- R-NMAB1: Each session has fixed report slots, each published atomically (latest.json, or selection.json plus
+  enrichment.json for Codex and Grok, and Grok's prompt.json). Drain selection first, then order Grok's prompt and
+  `Stop` by their event times when those establish an order. Otherwise apply the prompt first. Enrich only the matching
+  selection. At most three reports, no queue; a lost Grok prompt or `Stop` is remembered (detail).
 - R-0ZHE4: Two hooks firing at once race for a report slot, and the later rename wins (accepted).
 - R-H7ARM: An unmarked nested runtime or an Antigravity subagent can take a report slot; the pin, the transcript check
   or ancestor correction deal with it (accepted gap in detail).
@@ -79,7 +81,8 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
 
 - R-BT97N: Report admission runs five ordered steps: cheap gating, the capture claim plus reload, chain proofs, one
   atomic compare-and-swap commit, then the mirror (list in detail).
-- R-3ZMF0: A report rejected at any step before the write changes nothing durable, in memory, pending or offered.
+- R-3ZMF0: A report rejected at any step before the write changes nothing durable, in memory, pending or offered, except
+  that the news of a lost report it carries can make Farhelm more cautious about Grok's prompts (detail).
 - R-E88T9: The report capture claim has no time limit; a slow wait is only logged.
 
 **Hook command lines across versions**
@@ -136,6 +139,9 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
 
 ### R-FEZ5T: Where report files live
 
+A report can also say that another one was lost. That needs no ancestry check, since all it can do is make Farhelm more
+cautious about Grok's prompts (R-3ZMF0).
+
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_shelled_out_child_cannot_replace_the_foreground_report,
 review
 
@@ -143,14 +149,35 @@ review
 
 latest.json serves the single-report integrations, including Claude, Muse and Antigravity: their admitted SessionStart
 and Stop each select a conversation under the pin, so a verified report needs no separate confirmation slot. Codex and
-Grok use selection.json (`SessionStart`) and enrichment.json (Codex Stop; Grok's later events), drained selection first.
-Enrichment is refused without its selection, and the separate slot keeps a long outage's enrichments from evicting it.
-The directory is therefore bounded at two files with no queue, cap or eviction rule.
+Grok use selection.json (`SessionStart`) and enrichment.json (their `Stop`), drained selection first. Enrichment is
+refused without its selection, except that Grok's pinned process may report on another of its conversations to update
+which ones are at rest (R-J5WYD). The separate slot keeps a long outage's enrichments from evicting the selection.
+Grok's `UserPromptSubmit` uses prompt.json, because it can select (R-J5WYD) and its turn's `Stop` would otherwise evict
+it. The directory is therefore bounded at three waiting reports with no queue, cap or eviction rule.
+
+Grok's prompt and `Stop` carry the event's time when Grok supplies one, and a prompt without one cannot select. After
+the selection, a pass applies a waiting prompt and `Stop` in the order of those times, and the prompt first if either
+has none. A pass takes the prompt's slot before the `Stop`'s: Grok waits for the `Stop` hook before it sends a queued
+prompt, so a `Stop` from just before the prompt is then known when the prompt is judged. The time is an optional field:
+an older supervisor ignores it, and doesn't read prompt.json. A prompt from an older hook has no time and only enriches.
+
+A prompt or `Stop` goes into its slot unmarked only by creating the file. A hook that finds the slot occupied replaces
+the report with a marked one. Hooks go by the slot alone and read nothing into the private names of another hook or of
+the supervisor. If the supervisor can't put back a report it took, because the slot was filled meanwhile, it keeps a
+single private file per slot that says so until a pass has acted on it. If a pass finds either sign, it first treats
+every conversation of the launch's Grok as busy (R-ZDDVD), whoever sent the report. Why: the lost report may have
+started a turn, and a prompt judged without it could select a conversation the user left (R-J5WYD).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/hook_report.rs::selecting_integrations_keep_enrichment_in_a_separate_slot,
 test:crates/farhelm-supervisor/src/hook_report.rs::a_report_replaces_its_slot_atomically,
-test:crates/farhelm-supervisor/src/service/report_files.rs::a_pass_applies_selection_before_enrichment_for_both_integrations
+test:crates/farhelm-supervisor/src/service/report_files.rs::a_pass_applies_selection_before_enrichment_for_both_integrations,
+test:crates/farhelm-supervisor/src/service/report_files.rs::a_pass_applies_grok_prompts_and_stops_in_the_order_they_happened,
+test:crates/farhelm-supervisor/src/service/report_files.rs::a_pass_reports_a_lost_prompt_or_stop_first,
+test:crates/farhelm-supervisor/src/hook_report.rs::a_report_says_when_it_replaced_a_waiting_one,
+test:crates/farhelm-supervisor/src/service/report_files.rs::a_pass_takes_what_was_written_before_a_report_after_it,
+test:crates/farhelm-supervisor/src/service/report_files.rs::a_report_that_cannot_go_back_marks_the_next_pass,
+test:crates/farhelm/tests/e2e/hook_identity.rs::grok_build_restart_follows_a_return_made_while_no_supervisor_runs
 
 ### R-0ZHE4: The slot race
 
@@ -227,13 +254,25 @@ test:crates/farhelm-supervisor/src/service/core.rs::omp_report_with_an_unverifia
    cannot change during verification, so there is no repeat walk.
 4. The atomic generation-plus-complete-binding compare-and-swap committing identity, locator, provenance, source and the
    readiness reset, and for pinned kinds the replacement pin and any correction notification, together, with the exact
-   prior pin as an additional fence.
+   prior pin as an additional fence. A report from Grok's pinned process that can neither select nor enrich a Restart
+   target keeps the pinned-process and generation checks, but its conversation's files aren't verified. It writes only
+   what it changes in that process's record of conversations at rest (R-J5WYD), fenced by the generation under the
+   claim. There is then nothing to mirror.
 5. The mirror of only the committed result into the matching current-generation entry under the same claim.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/store.rs::admitting_a_proven_binding_commits_version_atomically_with_cas, review
 
 ### R-3ZMF0: Rejection changes nothing
+
+One narrow exception: a report can carry the news that another one was lost (R-NMAB1). Farhelm acts on that before it
+judges the report, and keeps the result even if it then refuses it. All it does is treat every conversation of the
+current launch's Grok as busy, so that fewer prompts can move Restart (R-J5WYD). The selection, its readiness, the pin
+and the offer stay as they are. Why: the refused report may have taken the place of one from the pinned process, and the
+loss is real whoever caused it.
+
+A report from Grok's pinned process about a conversation that isn't selected is not a rejected one, although it selects
+nothing. It is admitted for what it says about that conversation (R-BT97N).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_preserves_all_state_on_evidence_validation_and_write_failures,

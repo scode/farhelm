@@ -85,6 +85,7 @@ impl Supervisor {
         entry: Option<Arc<SessionEntry>>,
     ) -> Result<crate::hook_report::ReportAdmission, RequestError> {
         let ReportedConversation {
+            event_time: _,
             vendor: _,
             conversation,
             source,

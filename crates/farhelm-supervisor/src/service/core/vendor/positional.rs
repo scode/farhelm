@@ -110,6 +110,7 @@ impl Supervisor {
         entry: Option<Arc<SessionEntry>>,
     ) -> Result<ReportAdmission, RequestError> {
         let ReportedConversation {
+            event_time: _,
             conversation,
             source,
             ancestry,

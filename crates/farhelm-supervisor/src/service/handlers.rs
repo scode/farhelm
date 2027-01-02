@@ -10002,6 +10002,8 @@ mod tests {
         agent_id: Option<serde_json::Value>,
     ) -> Reply {
         let report = crate::hook_report::HookReport {
+            event_time: None,
+            replaced_waiting: false,
             version: crate::hook_report::FORMAT_VERSION,
             vendor,
             conversation: conversation.to_string(),
@@ -10027,6 +10029,8 @@ mod tests {
         source: &str,
     ) -> Reply {
         let report = crate::hook_report::HookReport {
+            event_time: None,
+            replaced_waiting: false,
             version: crate::hook_report::FORMAT_VERSION,
             vendor,
             conversation: conversation.to_string(),
@@ -10085,6 +10089,7 @@ mod tests {
                 sup.report_conversation(
                     &auth.session_id,
                     super::super::core::ReportedConversation {
+                        event_time: None,
                         vendor: report.vendor,
                         conversation: report.conversation,
                         source,

@@ -123,7 +123,7 @@ are how this module implements them. See `CONTRACT.md` for the five admission st
   refilled. A pass that finds a drain running skips draining, but Restart waits and drains again, and the watch task
   waits for the drain lock.
 - R-RGS9M: Every settled report leaves an `acked` or `refused` verdict line in the session's hook log; an ack says
-  `committed gen=<generation>` or `ignored`.
+  `committed gen=<generation>`, `ignored` or `noted`.
 - R-J0BZH: Delete removes the session's report directory, and a pass removes one whose session does not exist.
 - R-QYMQ0: The supervisor creates the report root with mode 0700 before attaching notify's recursive watcher.
 - R-1V55S: A watch setup or backend failure logs once and disables the watch for that supervisor's lifetime; periodic
@@ -581,10 +581,12 @@ test:crates/farhelm-supervisor/src/service/report_watch.rs::event_during_a_drain
 The verdict sits beside the hook's own `written` line: `acked`, or `refused` with the error kind and reason. An
 acknowledgment has a tab-delimited suffix: `committed gen=<generation>` follows the fenced write; `ignored` means
 admission left the binding untouched. An `acked` Stop can be ignored when the emitter is subordinate or the reported
-identity is already ready.
+identity is already ready. `noted` means that admission accepted evidence from Grok's pinned process about whether a
+conversation is at rest (R-J5WYD), without changing the Restart binding. The stored evidence may already reflect that
+event.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/hook_report.rs::hook_log_separates_committed_ignored_and_historical_acknowledgments,
+test:crates/farhelm-supervisor/src/hook_report.rs::hook_log_separates_committed_ignored_noted_and_historical_acknowledgments,
 test:crates/farhelm-supervisor/src/hook_report.rs::hook_log_admission_requires_the_supervisors_typed_suffix
 
 ### R-J0BZH: Removing report directories

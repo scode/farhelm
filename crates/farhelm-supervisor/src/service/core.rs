@@ -6728,6 +6728,8 @@ pub(crate) struct ReportedConversation {
     pub(crate) source: String,
     pub(crate) transcript_path: Option<serde_json::Value>,
     pub(crate) hook_event_name: Option<serde_json::Value>,
+    /// When the event happened, in the vendor's spelling. Only Grok's admission reads it (R-J5WYD).
+    pub(crate) event_time: Option<String>,
     pub(crate) ancestry: Option<Vec<crate::procs::ChainLink>>,
     /// The launch generation whose root process `ancestry` was anchored at. A relaunch
     /// can publish a new generation between the anchor and admission, and the
@@ -23140,6 +23142,7 @@ pub(crate) mod tests {
         source: &str,
     ) -> ReportedConversation {
         ReportedConversation {
+            event_time: None,
             vendor,
             conversation,
             source: source.to_string(),
@@ -23162,6 +23165,8 @@ pub(crate) mod tests {
             crate::procs::collect_ancestry(reporter).expect("collect the reporter's ancestry")
         });
         crate::hook_report::HookReport {
+            event_time: None,
+            replaced_waiting: false,
             version: crate::hook_report::FORMAT_VERSION,
             vendor,
             conversation,
@@ -24785,6 +24790,7 @@ pub(crate) mod tests {
             .expect("the row exists")
             .generation;
         let report = ReportedConversation {
+            event_time: None,
             vendor: farhelm_proto::ReportVendor::Custom,
             conversation: "conv-during".into(),
             source: "startup".into(),
@@ -25542,6 +25548,7 @@ pub(crate) mod tests {
         }});
         std::fs::write(&path, format!("{record}\n")).expect("write valid root record");
         ReportedConversation {
+            event_time: None,
             vendor: farhelm_proto::ReportVendor::Codex,
             conversation: runtime.to_owned(),
             source: if event == "Stop" { "" } else { "startup" }.to_owned(),
@@ -28245,6 +28252,7 @@ await new Promise(() => {});
                 .report_conversation(
                     id,
                     ReportedConversation {
+                        event_time: None,
                         vendor: farhelm_proto::ReportVendor::Omp,
                         conversation: token,
                         source: source.to_string(),

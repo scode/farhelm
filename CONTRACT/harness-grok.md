@@ -54,25 +54,26 @@ Antigravity) is in the agent-integration part; the cross-harness Restart promise
 - R-5JY58: Farhelm pins the first admitted Grok reporter and its ancestors; a recorded ancestor's next `SessionStart`
   replaces a child-first selection with one notification per launch (unproven for Grok Build 2.x; this and the known
   gaps in detail).
-- R-J5WYD: Only a Grok `SessionStart` with source `new` or `load` and an RFC3339 timestamp selects a UUID;
-  `UserPromptSubmit` and `Stop` only enrich it, and child-marked callbacks never select.
-- R-AZTQ6: Grok ordering: a different UUID needs a strictly newer timestamp, so a conversation started or loaded after
-  the computer's clock is set back may be ignored (accepted, detail); the same UUID may advance but not lower it;
-  enrichment inherits the selection's timestamp; the order survives a supervisor restart (ancestor correction in
-  R-P5SW6). An equal repeat of the same UUID preserves an established path and may fill an absent one.
-- R-BJG3D: At admission and immediately before Resume, bounded no-follow reads must verify the exact reported absolute
-  path and the selected UUID against the saved conversation. The existing locator requires the updates and summary pair.
-  For Grok Build 2.x the transcript lacks an embedded UUID, so the two saved session records must both verify it
-  (detail). A filename alone never suffices. When only the read fails at admission, an earlier proven verification of
-  the same path and UUID stands, except on an ancestor correction (R-WAVPT).
+- R-J5WYD: A Grok `SessionStart` with source `new` or `load` and an RFC3339 timestamp selects a UUID. On Grok Build 2.x
+  a prompt selects another UUID only under all the conditions in detail (pinned process, conversation at rest), so
+  Restart follows `/resume` (gaps in detail). Other events only enrich the selection. Child-marked ones never select.
+- R-AZTQ6: Grok ordering: a different UUID needs a strictly newer timestamp, so one from after the computer's clock is
+  set back may be ignored (accepted, detail); the same UUID may advance but not lower it, and an equal repeat keeps an
+  established path; an ancestor's correction follows R-P5SW6; the order survives a supervisor restart (detail).
+- R-BJG3D: When a report updates the selection, and immediately before Resume, bounded no-follow reads must verify the
+  exact absolute path the selection then holds and the selected UUID against the saved conversation. The existing
+  locator requires the updates and summary pair. For Grok Build 2.x the transcript lacks an embedded UUID, so the two
+  saved session records must both verify it (detail). A filename alone never suffices. When only the read fails at
+  admission, an earlier proven verification of the same path and UUID stands, except on an ancestor correction
+  (R-WAVPT).
 - R-MJ1HM: At Restart, missing or mismatched Grok evidence withdraws the offer but keeps the selected UUID and
   timestamp. Farhelm never scans Grok history, picks another conversation or derives a transcript path. Only the
   companion records in R-BJG3D may be located relative to the exact reported path, solely to verify the reported UUID.
 - R-X7AK4: If Grok Build 2.x visibly fails to resume a verified UUID and opens a new conversation itself, Farhelm
   follows accepted reports (never retrying with a fresh command or another target; old Grok excluded; detail).
-- R-YA6QK: Grok Build doesn't report a `/new` when it happens. Until Farhelm admits a new selection, Restart offers the
-  previous conversation, even after exit. An empty conversation reported on exit makes Restart unavailable (both
-  accepted, detail).
+- R-YA6QK: Grok Build doesn't report a `/new` when it happens. Until Farhelm admits a new selection, a verified previous
+  conversation stays the Restart target, including after exit. An empty conversation reported on exit makes Restart
+  unavailable (both accepted, detail).
 
 ## Rules
 
@@ -229,22 +230,61 @@ test:crates/farhelm-supervisor/src/procs.rs::grok_attributes_the_nested_reporter
 
 ### R-J5WYD: What a Grok callback may select
 
-`UserPromptSubmit` and `Stop` may supply an exact path, as saved-record evidence, only for the selected UUID; they
-cannot replace it or correct a child-first selection. Child-marked callbacks never select a top-level conversation.
+On a Grok Build 2.x launch a `UserPromptSubmit` moves the selection to its conversation when all of these hold:
+
+- The launch's pin already names the process that sent it, and Farhelm has admitted a `SessionStart` from that process
+  on schema 49 or later. A process that took the pin with a `Stop` still needs one.
+- It carries no child marker.
+- It carries its transcript path and its own RFC3339 time, strictly newer than the current selection's (R-AZTQ6).
+- Its conversation was at rest: the process's newest event there, by event time, was a `SessionStart` or `Stop` more
+  than five seconds older than the prompt. A `Stop` that arrives after a later prompt doesn't count, whenever Farhelm
+  reads it. Without such a record the conversation counts as busy (R-ZDDVD). When a prompt or `Stop` was lost unread
+  (R-NMAB1), every conversation does, before any report is judged, until an event newer than that.
+
+In the conversation already selected, a prompt needs no rest and only moves the time on, never back (R-AZTQ6). Any other
+`UserPromptSubmit`, and every `Stop`, may supply an exact path, as saved-record evidence, only for the selected UUID.
+They cannot replace it, and only a `SessionStart` corrects a child-first selection. From the pinned process, one for
+another conversation is admitted only to update which ones are at rest. That needs no saved files. A prompt that then
+selects has its own verified like any other selection (R-WAVPT).
+
+Why: Grok Build 2.0.31 sends no `SessionStart` when `/resume` returns to a conversation its process has already loaded,
+so the next prompt is the first callback that names it. But Grok also submits a prompt by itself that was queued when
+the user left with `/new`. It looks the same, except that it comes right after that conversation's `Stop`. The five
+seconds keep it from moving Restart away from the conversation the user is in.
+
+Accepted: until the first prompt that selects, Restart still offers the conversation the user left. That is normally the
+first one after `/resume`. It is a later one, after another finished turn there, if the user prompts within five seconds
+of that conversation's last reply, if its last turn sent no `Stop` that Farhelm received (cancelled or failed), or if
+several prompts or turns passed while no supervisor ran. In a Grok that was already running at the upgrade to schema 49,
+it takes a `SessionStart` first, for example from the prompt after `/new`.
+
+Known limits: a queued prompt that Grok sends more than five seconds after the `Stop` can move Restart. A conversation
+evicted from the 16-entry record has the same delay as above.
 
 enforced_by: test:crates/farhelm/src/hook.rs::grok_requires_ordering_only_for_session_start,
-test:crates/farhelm-supervisor/src/agent_kind/grok.rs::enrichment_is_confined_to_the_selected_uuid
+test:crates/farhelm-supervisor/src/agent_kind/grok.rs::enrichment_is_confined_to_the_selected_uuid,
+test:crates/farhelm-supervisor/src/agent_kind/grok.rs::a_selecting_prompt_follows_the_selection_order,
+test:crates/farhelm-supervisor/src/agent_kind/grok.rs::only_a_rested_conversation_lets_a_prompt_select,
+test:crates/farhelm/tests/e2e/hook_identity.rs::grok_build_restart_ignores_a_stop_that_arrives_after_a_later_prompt,
+test:crates/farhelm/tests/e2e/hook_identity.rs::grok_build_restart_follows_a_conversation_resumed_inside_grok,
+test:crates/farhelm/tests/e2e/hook_identity.rs::grok_build_restart_returns_after_resuming_from_the_welcome_screen,
+test:crates/farhelm/tests/e2e/hook_identity.rs::grok_build_restart_ignores_a_queued_prompt_in_a_left_conversation,
+test:crates/farhelm/tests/e2e/hook_identity.rs::grok_build_restart_ignores_a_queued_prompt_sent_while_no_supervisor_runs,
+test:crates/farhelm/tests/e2e/hook_identity.rs::grok_build_only_the_pinned_process_returns_by_prompt,
+test:crates/farhelm/tests/e2e/hook_identity.rs::grok_build_a_pin_taken_by_a_stop_allows_no_return_by_prompt
 
 ### R-AZTQ6: Grok ordering
 
-A selection stores the callback's canonical RFC3339 timestamp in the locator. An equal repeat of the same UUID preserves
-an established path and may fill an absent one. Enrichment must match the selected UUID. This locator transition is what
-makes the order survive a supervisor restart. A recorded ancestor's correction is R-P5SW6.
+A selection stores the callback's canonical RFC3339 timestamp in the locator. An equal repeat of the same UUID, or a
+prompt there with an older time, preserves an established path and may fill an absent one. Enrichment must match the
+selected UUID. A prompt in the selected conversation moves the time on where R-J5WYD's process condition holds, so that
+an older report from a conversation the user was in before stays refused. This locator transition is what makes the
+order survive a supervisor restart. A recorded ancestor's correction is R-P5SW6.
 
-Accepted: after the computer's clock is set back, a conversation that Grok starts or loads can carry an earlier time
-than the stored one. Farhelm then refuses it as older, without telling the user, and Restart resumes the earlier
-conversation, until Grok starts or loads a conversation with a later time than the stored one. Why: ordering reports by
-arrival instead would risk accepting late ones.
+Accepted: after the computer's clock is set back, a conversation that Grok starts or loads, or that the user returns to,
+can carry an earlier time than the stored one. Farhelm then refuses it as older, without telling the user, and Restart
+resumes the earlier conversation, until a selecting report carries a later time than the stored one. Why: ordering
+reports by arrival instead would risk accepting late ones.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/grok.rs::different_sessions_require_a_strictly_newer_selection_time,
@@ -297,7 +337,8 @@ enforced_by: review
 Grok Build 2.0.31 runs no hook on `/new` or `/clear`. It may send the new conversation's `SessionStart` with the next
 prompt, when the user types `/resume` or another `/new` before one, or on exit. The left conversation's `SessionEnd`
 arrives only at exit, with the same reason as an ordinary quit, so it can't tell Farhelm to withdraw the offer. Until
-Farhelm admits a new selection, Restart resumes the conversation the user left. That conversation is still saved.
+Farhelm admits a new selection, the verified conversation the user left remains the Restart target under the usual file
+checks. That conversation is still saved.
 
 If Grok exits first, the left conversation stays the Restart target only if Farhelm admits no replacement. Grok
 sometimes reports an empty conversation with a `SessionStart` as it quits after `/new`. That one has no records to

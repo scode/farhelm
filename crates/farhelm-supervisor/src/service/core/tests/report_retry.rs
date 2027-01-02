@@ -115,6 +115,8 @@ impl Waiting {
         transcript_path: Option<serde_json::Value>,
     ) {
         let report = HookReport {
+            event_time: None,
+            replaced_waiting: false,
             version: hook_report::FORMAT_VERSION,
             vendor: case.vendor,
             conversation,

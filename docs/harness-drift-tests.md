@@ -272,15 +272,17 @@ After `/new` the old conversation must stay the Restart target in the seconds af
 `/clear` with the next prompt, already resumable, so the pending path R-PBPAY and R-EFH4B describe is left to the
 supervisor's own tests. Grok Build covers `/new`, and there too the old conversation must stay the Restart target until
 the next prompt. That is an accepted gap (R-YA6QK), so a failure there can mean that Grok now reports `/new` before the
-prompt. Both cases check once more when the prompt is typed, just before it is sent. Muse covers `/clear` and `/new`,
-and Antigravity `/clear` (which its menu also offers as `/new`). Pi and OMP cover `/new`, `/resume` and `/fork`. The
+prompt. Both cases check once more when the prompt is typed, just before it is sent. After that, Grok's case leaves the
+conversation with `/new` once more, takes a turn, and returns with `/resume <id>` in the same process. Grok reports that
+return only through the next prompt, which alone must move Restart back (R-J5WYD). Muse covers `/clear` and `/new`, and
+Antigravity `/clear` (which its menu also offers as `/new`). Pi and OMP cover `/new`, `/resume` and `/fork`. The
 `/resume` runs after `/new`, with the session in its second conversation, and selects the first one by typing its code
 word into the agent's session picker. The capture must return to the first conversation before any prompt, and Restart
 must recall the first word. A fork starts with a copy of the parent's history, so the case waits for the agent's notice
 that the fork exists, seeds a new word in the fork, and the recall after Restart asks for the newest word, which only
 the fork knows. On Pi the case takes the latest message in the fork picker and empties the composer, which Pi refills
 with that message. A case spends one turn on the first seed, then a seed and a recall per command, except that `/resume`
-spends only its recall: three turns for Claude, Grok and Antigravity, five for Codex and Muse, six for Pi and OMP.
+spends only its recall: three turns for Claude and Antigravity, five for Codex and Muse, six for Grok, Pi and OMP.
 
 The `persistent_hooks` category covers the hook files Farhelm leaves in Grok's and Antigravity's own configuration,
 which every later run of that agent executes, inside Farhelm or not. Each case works on one private copy of the vendor's

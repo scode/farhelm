@@ -1,6 +1,8 @@
 //! Grok's durable selection fence and the evidence for resuming that selection.
 //!
-//! `selected_at` orders `SessionStart` events even across supervisor restarts.
+//! `selected_at` orders selections even across supervisor restarts. A
+//! `SessionStart` selects, and on Grok Build 2.x so does a prompt in a
+//! conversation that was at rest ([`AtRest`]).
 //! `resumable` records whether the files named by `session_file` agreed with
 //! the selection at the last check that could read them (R-WAVPT). The capture
 //! CAS commits both together so a newer, still unsaved conversation displaces a
@@ -78,7 +80,7 @@ impl EventTime {
     /// Normalize one RFC 3339 value without throwing away fractional precision.
     /// Offsets are folded into epoch seconds and insignificant trailing zeroes
     /// are removed, so equivalent instants persist with the same ordering key.
-    fn parse(value: &str) -> anyhow::Result<Self> {
+    pub(crate) fn parse(value: &str) -> anyhow::Result<Self> {
         let seconds = parse_rfc3339(value).context("Grok timestamp is not RFC 3339")?;
         let rest = value
             .get(19..)
@@ -91,6 +93,15 @@ impl EventTime {
             })
             .unwrap_or_default();
         Ok(Self { seconds, fraction })
+    }
+
+    /// A time that is after everything that has happened so far. It is a whole second and at most one second ahead,
+    /// which costs at most one more prompt where it is used ([`AtRest::forget`]).
+    pub(crate) fn after_now() -> Self {
+        Self {
+            seconds: crate::store::now_unix().saturating_add(1),
+            fraction: String::new(),
+        }
     }
 
     /// Compare decimal fractions by padding the shorter one with zeroes.
@@ -121,6 +132,171 @@ impl EventTime {
             "Grok selection timestamp is not canonical"
         );
         Ok(())
+    }
+}
+
+/// How long a conversation must have been at rest before a prompt in it counts as the user's return.
+///
+/// Grok submits a prompt that was queued behind a running turn as soon as that turn ends, even after the user has left the
+/// conversation with `/new`. Nothing in the event says so. On a heavily loaded machine Grok 2.0.31 sent it 0.8 seconds
+/// after the `Stop`, so five seconds leaves room without making a real return wait long.
+const REST_BEFORE_RETURN_SECONDS: i64 = 5;
+
+/// How many conversations [`AtRest`] remembers. Forgetting one only means that returning to it takes a second prompt.
+const MAX_AT_REST: usize = 16;
+
+/// What one Grok process last said about each conversation it has loaded: whether a turn runs there, and since when.
+///
+/// Grok sends no `SessionStart` when the user returns to a loaded conversation with `/resume`, so the next prompt has to
+/// select it (R-J5WYD). A prompt that Grok submits by itself in a conversation the user left looks the same. Only its
+/// place right after that conversation's `Stop` gives it away, which is what this record is for.
+///
+/// It describes one process, so it is stored together with that process's pin and cleared with it. It starts with the
+/// process's first `SessionStart`. A conversation that isn't listed is treated as busy. So is one whose turn began after
+/// the last `Stop` known here: reports can arrive in another order than their events, and a `Stop` from before the
+/// prompt says nothing about the turn that prompt started.
+///
+/// Forgetting a conversation must not open that hole again. So the record also keeps the time up to which it may have
+/// lost something, and an event no newer than that never shows that an unlisted conversation is at rest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AtRest {
+    conversations: Vec<LastEvent>,
+    complete_since: EventTime,
+}
+
+/// The newest event known for one conversation. A prompt leaves it busy, a `SessionStart` or `Stop` at rest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LastEvent {
+    session_id: String,
+    at: EventTime,
+    at_rest: bool,
+}
+
+impl AtRest {
+    /// An empty record in place of a damaged one. Whatever happened up to `complete_since` may be missing.
+    pub(crate) fn new(complete_since: EventTime) -> Self {
+        Self {
+            conversations: Vec::new(),
+            complete_since,
+        }
+    }
+
+    /// The record of a process whose first admitted `SessionStart` is this one. Its conversation has to be listed from
+    /// the beginning, because an event as old as `complete_since` can't put an unlisted one at rest.
+    pub(crate) fn started(session_id: &str, at: EventTime) -> Self {
+        Self {
+            conversations: vec![LastEvent {
+                session_id: session_id.to_owned(),
+                at: at.clone(),
+                at_rest: true,
+            }],
+            complete_since: at,
+        }
+    }
+
+    pub(crate) fn parse(stored: &str) -> anyhow::Result<Self> {
+        let record: Self = serde_json::from_str(stored).context("malformed Grok at-rest record")?;
+        record.complete_since.validate()?;
+        for last in &record.conversations {
+            last.at.validate()?;
+        }
+        Ok(record)
+    }
+
+    pub(crate) fn encode(&self) -> anyhow::Result<String> {
+        Ok(serde_json::to_string(self)?)
+    }
+
+    /// Whether a prompt sent at `at` can only mean that the user is back in this conversation.
+    pub(crate) fn lets_prompt_select(&self, session_id: &str, at: &EventTime) -> bool {
+        self.conversations
+            .iter()
+            .find(|last| last.session_id == session_id)
+            .is_some_and(|last| {
+                let earliest = EventTime {
+                    seconds: last.at.seconds.saturating_add(REST_BEFORE_RETURN_SECONDS),
+                    fraction: last.at.fraction.clone(),
+                };
+                last.at_rest && at.cmp(&earliest) == Ordering::Greater
+            })
+    }
+
+    /// Record what one event says about its conversation: a prompt starts a turn, anything else ends or precedes one.
+    ///
+    /// An event older than the newest one known for its conversation changes nothing. A `Stop` at the very time of the
+    /// known prompt doesn't either, since nothing says which came first. For an unlisted conversation the known prompt
+    /// may be one that was dropped, so the time everything up to was lost counts as its time.
+    pub(crate) fn note(&mut self, event: &str, session_id: &str, at: &EventTime) {
+        let at_rest = event != "UserPromptSubmit";
+        let known = self
+            .conversations
+            .iter()
+            .position(|last| last.session_id == session_id);
+        match known {
+            Some(index) => {
+                let last = &self.conversations[index];
+                match at.cmp(&last.at) {
+                    Ordering::Less => return,
+                    Ordering::Equal if at_rest && !last.at_rest => return,
+                    Ordering::Equal | Ordering::Greater => {}
+                }
+                self.conversations.remove(index);
+            }
+            None => match at.cmp(&self.complete_since) {
+                Ordering::Less => return,
+                Ordering::Equal if at_rest => return,
+                Ordering::Equal | Ordering::Greater => {}
+            },
+        }
+        self.conversations.push(LastEvent {
+            session_id: session_id.to_owned(),
+            at: at.clone(),
+            at_rest,
+        });
+        if self.conversations.len() > MAX_AT_REST {
+            let oldest = (0..self.conversations.len())
+                .min_by(|&left, &right| {
+                    self.conversations[left]
+                        .at
+                        .cmp(&self.conversations[right].at)
+                })
+                .expect("the record isn't empty");
+            let dropped = self.conversations.remove(oldest);
+            self.raise_complete_since(dropped.at);
+        }
+    }
+
+    /// Treat one conversation as busy, because an event there came without its time. It can't be ordered, so it may be
+    /// a prompt newer than anything known. Only what happens there after `now` counts again. It says nothing about the
+    /// other conversations, which keep what is known of them.
+    pub(crate) fn note_untimed(&mut self, session_id: &str, now: EventTime) {
+        let known = self
+            .conversations
+            .iter()
+            .position(|last| last.session_id == session_id)
+            .map(|index| self.conversations.remove(index).at);
+        let at = match known {
+            Some(known) if known.cmp(&now) == Ordering::Greater => known,
+            _ => now,
+        };
+        self.note("UserPromptSubmit", session_id, &at);
+    }
+
+    /// Treat every conversation as busy, because a report from before `now` is missing. That one may have started a
+    /// turn in any of them, and nothing says in which or when. Only what happens from `now` on counts again.
+    pub(crate) fn forget(&mut self, now: EventTime) {
+        for last in std::mem::take(&mut self.conversations) {
+            self.raise_complete_since(last.at);
+        }
+        self.raise_complete_since(now);
+    }
+
+    fn raise_complete_since(&mut self, to: EventTime) {
+        if to.cmp(&self.complete_since) == Ordering::Greater {
+            self.complete_since = to;
+        }
     }
 }
 
@@ -211,12 +387,41 @@ impl GrokLocator {
         self.resumable.then_some(self.session_id.as_str())
     }
 
+    /// Whether a prompt's own time goes into [`Self::merge_report`], which then lets it select its conversation or move
+    /// the selection's time on.
+    ///
+    /// Without an at-rest record, as in a Grok from before schema 49, a prompt may do neither. Its time still counts in
+    /// the selected conversation when it isn't newer than the selection. There it only keeps the prompt from replacing
+    /// a recorded path (R-AZTQ6).
+    pub(crate) fn prompt_time_counts(
+        selected: Option<&Self>,
+        at_rest: Option<&AtRest>,
+        session_id: &str,
+        at: &EventTime,
+    ) -> bool {
+        match (
+            selected.filter(|selected| selected.session_id == session_id),
+            at_rest,
+        ) {
+            (Some(_), Some(_)) => true,
+            (Some(selected), None) => selected
+                .selected_at
+                .as_ref()
+                .is_some_and(|time| at.cmp(time) != Ordering::Greater),
+            (None, at_rest) => at_rest.is_some_and(|rest| rest.lets_prompt_select(session_id, at)),
+        }
+    }
+
     /// Apply one normalized lifecycle report to the durable selection.
     ///
     /// The caller serializes this decision with the shared capture claim.
     /// Keeping the vendor rule here makes the persisted timestamp the only
     /// ordering state: restart, concurrency, and ordinary delivery all ask
     /// the same small transition instead of maintaining an in-memory ledger.
+    ///
+    /// A `UserPromptSubmit` may select only when the caller gave it a
+    /// `selected_at`. The caller does so after proving what this transition
+    /// can't see: the reporting process and the conversation's rest (R-J5WYD).
     pub(crate) fn merge_report(
         previous: Option<Self>,
         mut incoming: Self,
@@ -269,11 +474,42 @@ impl GrokLocator {
             }
             "UserPromptSubmit" | "Stop" => {
                 ensure!(
-                    incoming.selected_at.is_none(),
+                    incoming.selected_at.is_none() || event == "UserPromptSubmit",
                     "Grok enrichment cannot carry a selection timestamp"
                 );
                 let previous =
                     previous.context("Grok enrichment arrived before a selected conversation")?;
+                if let Some(prompted_at) = &incoming.selected_at {
+                    let current_time = previous
+                        .selected_at
+                        .as_ref()
+                        .context("the durable Grok selection has no ordering timestamp")?;
+                    let newer = prompted_at.cmp(current_time) == Ordering::Greater;
+                    if previous.session_id != incoming.session_id {
+                        ensure!(
+                            newer,
+                            "Grok refused an equal or older prompt for another conversation"
+                        );
+                        // Grok names the transcript of every conversation it has saved. One without it was never
+                        // in use, so a prompt there has a `SessionStart` of its own.
+                        ensure!(
+                            incoming.session_file.is_some(),
+                            "a Grok prompt without a transcript cannot select its conversation"
+                        );
+                        return Ok(incoming);
+                    }
+                    // The user is still here. Moving the time on refuses anything older from a conversation they
+                    // were in before.
+                    if newer {
+                        incoming.session_file = incoming.session_file.or(previous.session_file);
+                        return Ok(incoming);
+                    }
+                    // Like an equal `SessionStart`, a prompt that isn't newer may fill an absent path but not replace
+                    // a recorded one.
+                    if previous.session_file.is_some() {
+                        incoming.session_file = previous.session_file.clone();
+                    }
+                }
                 ensure!(
                     previous.session_id == incoming.session_id,
                     "Grok enrichment does not match the selected conversation"
@@ -409,6 +645,27 @@ impl GrokLocator {
         );
         Ok(())
     }
+}
+
+/// Whether two stored conversations are Grok selections that differ in nothing but the time of the last selection.
+///
+/// A newer prompt in the selected conversation can move that time on (R-AZTQ6). It orders reports and has no part in what
+/// Restart opens, so it must not make a Restart that is already under way refuse (R-8G7M0). The ID, the path, the format
+/// and the readiness all have to match. Anything that isn't a Grok locator doesn't.
+pub(super) fn only_selected_again(was: &str, now: &str) -> bool {
+    let (Ok(was), Ok(mut now)) = (GrokLocator::parse(was), GrokLocator::parse(now)) else {
+        return false;
+    };
+    now.selected_at.clone_from(&was.selected_at);
+    was == now
+}
+
+/// Whether Grok's event time `earlier` is before `later`. False when either isn't a time, which leaves their reports in
+/// the order they would have without one.
+pub(crate) fn event_precedes(earlier: &str, later: &str) -> bool {
+    EventTime::parse(earlier)
+        .and_then(|earlier| Ok(earlier.cmp(&EventTime::parse(later)?) == Ordering::Less))
+        .unwrap_or(false)
 }
 
 /// Encode the vendor-specific evidence carried by one Grok hook report.
@@ -744,5 +1001,251 @@ mod tests {
             GrokLocator::merge_report(Some(enriched), delayed_a, "Stop").is_err(),
             "an old UUID cannot enrich or replace the selected UUID"
         );
+    }
+
+    /// A prompt the caller allowed to select follows the same order as a
+    /// `SessionStart`. Specified: it needs a strictly newer time and a
+    /// transcript to take over from another conversation, in the selected one it
+    /// only moves the time on and never back, and a `Stop` can never carry a
+    /// time. A prompt without one stays confined to the selected conversation.
+    /// One in the selected conversation that isn't newer than the selection adds
+    /// a missing transcript path but doesn't replace a recorded one.
+    ///
+    /// Why: the time is all that keeps a late report from a conversation the
+    /// user left from taking Restart back after a supervisor restart. It also
+    /// decides which of two paths for one conversation stands (R-AZTQ6).
+    #[farhelm_testtrace::test]
+    fn a_selecting_prompt_follows_the_selection_order() {
+        let at = |id: &str, path: bool, second: Option<&str>| {
+            GrokLocator::reported(
+                id.to_string(),
+                path.then(|| format!("/tmp/{id}/updates.jsonl")),
+                second
+                    .map(|second| format!("2027-01-02T05:34:{second}Z"))
+                    .as_deref(),
+            )
+            .unwrap()
+        };
+        let prompt = |previous: &GrokLocator, incoming| {
+            GrokLocator::merge_report(Some(previous.clone()), incoming, "UserPromptSubmit")
+        };
+        let b = at("b", true, Some("10"));
+        let a = prompt(&b, at("a", true, Some("10.1"))).expect("a newer prompt selects");
+        assert_eq!(a.session_id, "a");
+        assert_eq!(a.selected_at, at("a", false, Some("10.1")).selected_at);
+        for refused in [
+            at("a", true, Some("10")),
+            at("a", true, Some("09")),
+            at("a", false, Some("11")),
+            at("a", true, None),
+        ] {
+            assert!(prompt(&b, refused.clone()).is_err(), "{refused:?}");
+        }
+        assert!(
+            GrokLocator::merge_report(Some(b.clone()), at("a", true, Some("11")), "Stop").is_err(),
+            "a Stop never selects"
+        );
+
+        let later = prompt(&a, at("a", false, Some("12"))).expect("a prompt in the selection");
+        assert_eq!(later.selected_at, at("a", false, Some("12")).selected_at);
+        assert_eq!(later.session_file, a.session_file, "the path is kept");
+        let late = prompt(&later, at("a", false, Some("11"))).expect("a late prompt in it");
+        assert_eq!(late.selected_at, later.selected_at);
+        for second in ["12", "11"] {
+            let mut moved = at("a", true, Some(second));
+            moved.session_file = Some("/tmp/moved/updates.jsonl".to_string());
+            let kept = prompt(&later, moved.clone()).expect("a repeat in the selection");
+            assert_eq!(kept, later, "{second}: the recorded path stands");
+            let filled = prompt(&at("a", false, Some("12")), moved.clone()).expect("a first path");
+            assert_eq!(filled.session_file, moved.session_file, "{second}");
+            assert_eq!(filled.selected_at, later.selected_at, "{second}");
+        }
+        assert!(
+            prompt(&later, at("b", true, Some("11"))).is_err(),
+            "a prompt from before the user's last one cannot take over"
+        );
+    }
+
+    /// Only a prompt in a conversation that was known to be at rest for a
+    /// while can mean that the user is back. Specified: a start or a `Stop`
+    /// begins a rest and a prompt ends it; a prompt within five seconds of the
+    /// rest, in an unlisted conversation, or after a prompt whose `Stop` never
+    /// came doesn't count; an event older than the newest one changes nothing;
+    /// the record survives its encoding.
+    ///
+    /// Why: Grok submits a prompt that was queued behind a running turn when
+    /// the turn ends, even after the user left with `/new`. Taking that for a
+    /// return would move Restart off the conversation the user is working in.
+    #[farhelm_testtrace::test]
+    fn only_a_rested_conversation_lets_a_prompt_select() {
+        let mut rest = AtRest::new(time("10"));
+        assert!(!rest.lets_prompt_select("a", &time("30")), "never seen");
+        rest.note("SessionStart", "a", &time("10.5"));
+        assert!(!rest.lets_prompt_select("a", &time("15.4")));
+        assert!(!rest.lets_prompt_select("a", &time("15.5")), "exactly five");
+        assert!(rest.lets_prompt_select("a", &time("15.6")));
+        assert!(!rest.lets_prompt_select("b", &time("15.6")));
+
+        rest.note("UserPromptSubmit", "a", &time("09"));
+        assert!(rest.lets_prompt_select("a", &time("20")), "a late prompt");
+        rest.note("UserPromptSubmit", "a", &time("20"));
+        assert!(!rest.lets_prompt_select("a", &time("59")), "a turn runs");
+        rest.note("Stop", "a", &time("40"));
+        assert!(!rest.lets_prompt_select("a", &time("40.8")), "queued");
+        rest.note("Stop", "a", &time("30"));
+        assert!(!rest.lets_prompt_select("a", &time("40.8")), "a late Stop");
+        assert!(rest.lets_prompt_select("a", &time("45.1")));
+        assert_eq!(AtRest::parse(&rest.encode().unwrap()).unwrap(), rest);
+    }
+
+    /// Spec: without an at-rest record a prompt's time counts only in the selected conversation and only when it isn't
+    /// newer. With one it always counts there, and elsewhere after a rest.
+    ///
+    /// Why: a Grok that ran across the upgrade has no record. Its late prompt could otherwise replace a path that works,
+    /// and a newer one must not gain the right to move the selection.
+    #[farhelm_testtrace::test]
+    fn a_prompts_time_counts_without_an_at_rest_record_only_to_keep_the_path() {
+        let selected =
+            GrokLocator::reported("a".to_string(), None, Some("2027-01-02T05:46:20Z")).unwrap();
+        let counts = |rest: Option<&AtRest>, id: &str, second: &str| {
+            GrokLocator::prompt_time_counts(Some(&selected), rest, id, &time(second))
+        };
+        assert!(counts(None, "a", "19"));
+        assert!(counts(None, "a", "20"));
+        assert!(!counts(None, "a", "21"));
+        assert!(!counts(None, "b", "19"));
+        let mut rest = AtRest::new(time("10"));
+        rest.note("Stop", "b", &time("11"));
+        assert!(counts(Some(&rest), "a", "21"));
+        assert!(counts(Some(&rest), "b", "21"));
+        assert!(!counts(Some(&rest), "c", "21"));
+    }
+
+    fn time(second: &str) -> EventTime {
+        EventTime::parse(&format!("2027-01-02T05:46:{second}Z")).unwrap()
+    }
+
+    /// A `Stop` that arrives after a later prompt doesn't make its conversation
+    /// look at rest. Specified: one from before the prompt, or from the same
+    /// moment, leaves the turn running, and only a later one ends it.
+    ///
+    /// Why: reports wait in separate files, so a pass can apply the prompt and
+    /// the next one the older `Stop`. The prompt Grok queued behind that turn
+    /// would then pass for the user's return.
+    #[farhelm_testtrace::test]
+    fn a_stop_older_than_the_last_prompt_is_no_rest() {
+        let mut rest = AtRest::new(time("10"));
+        rest.note("UserPromptSubmit", "a", &time("20"));
+        for stop in ["19", "20"] {
+            rest.note("Stop", "a", &time(stop));
+            assert!(!rest.lets_prompt_select("a", &time("31")), "{stop}");
+        }
+        rest.note("Stop", "a", &time("20.1"));
+        assert!(rest.lets_prompt_select("a", &time("31")));
+    }
+
+    /// An event without a time makes only its own conversation busy. Specified:
+    /// one in B, listed or not, leaves A at rest; in B a `Stop` from before the
+    /// event arrived, or from that moment, changes nothing and a later one ends
+    /// the turn. That holds too if B's last event was dated in the future.
+    ///
+    /// Why: Grok's timestamp is optional. The event may be a prompt, so B can't
+    /// stay at rest, but losing A's rest would keep Restart on B after the user
+    /// has returned to A (R-J5WYD).
+    #[farhelm_testtrace::test]
+    fn an_untimed_event_makes_only_its_own_conversation_busy() {
+        for (known, now) in [(None, "20"), (Some("15"), "20"), (Some("20"), "15")] {
+            let mut rest = AtRest::started("a", time("10"));
+            if let Some(known) = known {
+                rest.note("Stop", "b", &time(known));
+            }
+            rest.note_untimed("b", time(now));
+            assert!(rest.lets_prompt_select("a", &time("30")), "{known:?}");
+            for stop in ["19", "20"] {
+                rest.note("Stop", "b", &time(stop));
+                assert!(!rest.lets_prompt_select("b", &time("59")), "{known:?}");
+            }
+            rest.note("Stop", "b", &time("21"));
+            assert!(rest.lets_prompt_select("b", &time("59")), "{known:?}");
+        }
+    }
+
+    /// Whatever makes the record drop a conversation, an older event can't
+    /// bring it back as at rest. Specified: after the record starts, after it
+    /// forgets everything, and after it drops the oldest beyond its bound, a
+    /// `Stop` no newer than what it lost is ignored and a later one counts. What
+    /// it keeps is unaffected.
+    ///
+    /// Why: the record is bounded, and reports can be overwritten unread. If
+    /// losing a prompt's time let an older `Stop` count, the case above would
+    /// come back whenever something had been dropped.
+    #[farhelm_testtrace::test]
+    fn a_dropped_conversation_needs_a_newer_stop() {
+        let mut rest = AtRest::new(time("10"));
+        rest.note("Stop", "a", &time("09"));
+        assert!(!rest.lets_prompt_select("a", &time("59")), "before it all");
+
+        rest.note("UserPromptSubmit", "a", &time("20"));
+        rest.forget(time("15"));
+        rest.note("Stop", "a", &time("19"));
+        assert!(
+            !rest.lets_prompt_select("a", &time("59")),
+            "the lost prompt"
+        );
+        rest.forget(time("30"));
+        rest.note("Stop", "a", &time("29"));
+        assert!(!rest.lets_prompt_select("a", &time("59")), "an unknown one");
+        rest.note("Stop", "a", &time("31"));
+        assert!(rest.lets_prompt_select("a", &time("59")));
+
+        // The tie matters. Only an event as old as another listed one could come back without being the oldest and
+        // dropping out again at once.
+        rest.note("UserPromptSubmit", "a", &time("32"));
+        rest.note("Stop", "tied", &time("32"));
+        for index in 1..MAX_AT_REST {
+            rest.note("Stop", &format!("c{index}"), &time("41"));
+        }
+        assert_eq!(rest.conversations.len(), MAX_AT_REST);
+        for stop in ["31.5", "32"] {
+            rest.note("Stop", "a", &time(stop));
+            assert!(!rest.lets_prompt_select("a", &time("59")), "{stop}");
+        }
+        for kept in ["tied", "c1"] {
+            assert!(rest.lets_prompt_select(kept, &time("59")), "{kept}");
+        }
+        rest.note("Stop", "a", &time("42"));
+        assert!(rest.lets_prompt_select("a", &time("59")), "a newer one");
+    }
+
+    /// Restart may go on when only the time of the last selection moved.
+    /// Specified: two locators that differ in that alone match, and another
+    /// UUID, path or readiness and a value of another vendor don't.
+    ///
+    /// Why: each prompt in the same conversation moves the time. A Restart that
+    /// took this for another conversation would stop Grok and then refuse.
+    #[farhelm_testtrace::test]
+    fn a_newer_selection_time_is_the_same_restart_target() {
+        let locator = |id: &str, file: &str, second: &str, resumable: bool| {
+            let mut locator = GrokLocator::reported(
+                id.to_string(),
+                Some(format!("/tmp/{file}/updates.jsonl")),
+                Some(&format!("2027-01-02T05:46:{second}Z")),
+            )
+            .unwrap();
+            locator.resumable = resumable;
+            locator.encode().unwrap()
+        };
+        let was = locator("a", "a", "10", true);
+        assert!(only_selected_again(&was, &was));
+        assert!(only_selected_again(&was, &locator("a", "a", "11", true)));
+        for other in [
+            locator("b", "a", "11", true),
+            locator("a", "b", "11", true),
+            locator("a", "a", "11", false),
+            "pi:a".to_string(),
+        ] {
+            assert!(!only_selected_again(&was, &other), "{other}");
+        }
+        assert!(!only_selected_again("pi:a", "pi:a"));
     }
 }

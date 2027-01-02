@@ -3989,6 +3989,19 @@ exit 1
             payload: Value,
             verdict: &str,
         ) -> SessionSnapshot {
+            let (word, after) = self.deliver(h, id, &payload).await;
+            assert_eq!(word, verdict, "{payload}: {}", hook_log(h, id));
+            after
+        }
+
+        /// Await this callback's exit and return its own log verdict with
+        /// the session's state after the supervisor has judged it.
+        async fn deliver(
+            &mut self,
+            h: &Harness,
+            id: &str,
+            payload: &Value,
+        ) -> (String, SessionSnapshot) {
             let prior = hook_log(h, id).lines().filter_map(parse_log_line).count();
             let token = uuid::Uuid::new_v4();
             assert!(!process_is_gone(self.pid));
@@ -4010,8 +4023,7 @@ exit 1
                 .skip(prior)
                 .last()
                 .unwrap_or_else(|| panic!("no new hook verdict for {payload}: {log}"));
-            assert_eq!(last.word, verdict, "{log}");
-            snapshot_of(h, id).await
+            (last.word.to_string(), snapshot_of(h, id).await)
         }
 
         /// Wait for the old emitter to exit before reporting through a
@@ -4124,14 +4136,20 @@ exit 1
         wait_until_pid_gone(first_pid, 5).await;
         let mut second = Backend::attach(&h, &b, "fresh").await;
         assert_eq!(second.pid, second_pid);
-        for delayed in [
-            selection(FIRST, 1, Some(&one)),
-            json!({"hookEventName":"Stop","sessionId":FIRST,"transcriptPath":one}),
+        // The late `Stop` comes from this session's own pinned process, so it is
+        // admitted, but only as news about a conversation that isn't selected.
+        for (delayed, verdict) in [
+            (selection(FIRST, 1, Some(&one)), "refused"),
+            (
+                json!({"hookEventName":"Stop","sessionId":FIRST,"transcriptPath":one}),
+                "acked",
+            ),
         ] {
-            let after = second.report(&h, &b, delayed, "refused").await;
+            let after = second.report(&h, &b, delayed, verdict).await;
             assert_eq!(after.captured_conversation, ready.captured_conversation);
             assert_eq!(after.restart_offer, Resume);
         }
+        assert_eq!(last_admission(&h, &b), Some(ReportAdmission::Noted));
         drop(second);
 
         // A fresh launch cannot print this marker. The fixture checks the
@@ -4188,6 +4206,687 @@ exit 1
         assert_eq!(verified.restart_offer, Resume);
         assert_eq!(resumed_conversation(&verified.resume_argv), SECOND);
         assert!(path.is_file());
+    }
+
+    /// A callback in the shape Grok Build 2.0.31 sends: each field Farhelm
+    /// reads in both spellings, a time on every event, and the transcript
+    /// only once the conversation has saved records.
+    fn recorded(event: &str, id: &str, time: &str, path: Option<&Path>) -> Value {
+        let (camel, snake) = match event {
+            "SessionStart" => ("session_start", event),
+            "UserPromptSubmit" => ("user_prompt_submit", event),
+            "Stop" => ("stop", event),
+            _ => panic!("no recorded shape for {event}"),
+        };
+        let mut payload = json!({
+            "hookEventName": camel, "hook_event_name": snake,
+            "sessionId": id, "session_id": id,
+            "timestamp": time,
+            "permissionMode": "auto", "permission_mode": "auto",
+        });
+        match event {
+            "SessionStart" => payload["source"] = json!("new"),
+            "Stop" => payload["reason"] = json!("end_turn"),
+            _ => {}
+        }
+        if let Some(path) = path {
+            payload["transcriptPath"] = json!(path);
+            payload["transcript_path"] = json!(path);
+        }
+        payload
+    }
+
+    /// Report a recorded sequence through one backend. After each event, note
+    /// the conversation Restart would reopen, or `None` when it offers none.
+    ///
+    /// Comparing the whole list shows where Restart went wrong and whether a
+    /// later event repaired it. This doesn't check the hook's own verdicts: a
+    /// refused report matters here only for what it does to Restart.
+    async fn restart_targets(
+        h: &Harness,
+        id: &str,
+        events: &[(&'static str, Value)],
+    ) -> Vec<(&'static str, Option<String>)> {
+        let mut backend = Backend::attach(h, id, "fresh").await;
+        let mut targets = Vec::new();
+        for (what, payload) in events {
+            let (_, after) = backend.deliver(h, id, payload).await;
+            let target = match after.restart_offer {
+                Resume => Some(resumed_conversation(&after.resume_argv).to_owned()),
+                NotCaptured => None,
+                other => panic!("unexpected Restart offer after {what}: {other:?}"),
+            };
+            targets.push((*what, target));
+        }
+        targets
+    }
+
+    /// The supervisor's outcome for the last report it acknowledged.
+    fn last_admission(h: &Harness, id: &str) -> Option<ReportAdmission> {
+        hook_log(h, id)
+            .lines()
+            .filter_map(parse_log_line)
+            .filter_map(|entry| entry.admission)
+            .next_back()
+    }
+
+    /// Stop the supervisor, run the hook for each payload, and start the next
+    /// supervisor, which applies whatever the report files still hold.
+    ///
+    /// Waiting for each hook keeps the files' order that of the payloads. Two
+    /// hooks at once could leave the older report in place.
+    async fn during_outage(h: Harness, id: &str, payloads: &[Value]) -> Harness {
+        let h = h
+            .restart_supervisor(|state| async move {
+                for payload in payloads {
+                    let runs = hook_log_at(&state, id)
+                        .lines()
+                        .filter_map(parse_log_line)
+                        .filter(|entry| entry.word == "written")
+                        .count()
+                        + 1;
+                    type_without_supervisor(&state, id, &format!("outage {payload}")).await;
+                    wait_for_hook_log_words(&state, id, "written", runs).await;
+                }
+                successor(&state).await
+            })
+            .await;
+        h.sup.reconcile_for_test().await;
+        h
+    }
+
+    /// After `/resume` inside Grok, the next prompt makes Restart follow the
+    /// resumed conversation, and nothing the left one sends takes it back.
+    ///
+    /// Grok runs no `SessionStart` for this `/resume`, so the prompt is the
+    /// first thing to name the conversation the user is in. Without this,
+    /// Restart reopens the wrong conversation for the rest of the process's
+    /// life. The events and times are from a real run: a turn in FIRST,
+    /// `/new`, a turn in SECOND, `/resume` of FIRST, a turn there, and quit.
+    /// At exit Grok sends a `Stop` for every conversation it has loaded.
+    #[farhelm_testtrace::test]
+    async fn grok_build_restart_follows_a_conversation_resumed_inside_grok() {
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let id = launch(&h, cwd, &install_fixture(cwd)).await;
+        let first = write_grok_build_evidence(cwd, FIRST);
+        let second = write_grok_build_evidence(cwd, SECOND);
+        let one = Some(first.as_path());
+        let two = Some(second.as_path());
+        let mut first_exit = recorded("Stop", FIRST, "2027-01-02T05:34:18.537036596+00:00", one);
+        first_exit["reason"] = json!("shutdown");
+        let mut second_exit = recorded("Stop", SECOND, "2027-01-02T05:34:18.539434666+00:00", two);
+        second_exit["reason"] = json!("shutdown");
+        #[rustfmt::skip]
+        let events = [
+            ("first starts", recorded("SessionStart", FIRST, "2027-01-02T05:32:51.559115847+00:00", None)),
+            ("first prompt", recorded("UserPromptSubmit", FIRST, "2027-01-02T05:32:55.561005125+00:00", None)),
+            ("first stops", recorded("Stop", FIRST, "2027-01-02T05:33:15.207515249+00:00", one)),
+            ("second starts", recorded("SessionStart", SECOND, "2027-01-02T05:33:35.583157460+00:00", None)),
+            ("second prompt", recorded("UserPromptSubmit", SECOND, "2027-01-02T05:33:37.819053414+00:00", None)),
+            ("second stops", recorded("Stop", SECOND, "2027-01-02T05:33:45.127783036+00:00", two)),
+            ("prompt in resumed first", recorded("UserPromptSubmit", FIRST, "2027-01-02T05:34:06.537619281+00:00", one)),
+            ("resumed first stops", recorded("Stop", FIRST, "2027-01-02T05:34:11.232584531+00:00", one)),
+            ("first stops at exit", first_exit),
+            ("second stops at exit", second_exit),
+        ];
+        let (first, second) = (Some(FIRST.to_owned()), Some(SECOND.to_owned()));
+        assert_eq!(
+            restart_targets(&h, &id, &events).await,
+            [
+                ("first starts", None),
+                ("first prompt", None),
+                ("first stops", first.clone()),
+                ("second starts", None),
+                ("second prompt", None),
+                ("second stops", second),
+                ("prompt in resumed first", first.clone()),
+                ("resumed first stops", first.clone()),
+                ("first stops at exit", first.clone()),
+                ("second stops at exit", first),
+            ]
+        );
+    }
+
+    /// A `/resume` straight after `/new` makes Restart available again at the
+    /// next prompt, although Grok first reported a new, empty conversation.
+    ///
+    /// Typing `/resume` on the welcome screen makes Grok start SECOND and then
+    /// leave it unused. SECOND never gets saved records, so if it stayed
+    /// selected, Restart would stay unavailable while the user works in FIRST.
+    /// The events and times are from a real run. The last is the `Stop` SECOND
+    /// sends at exit, still without a transcript.
+    #[farhelm_testtrace::test]
+    async fn grok_build_restart_returns_after_resuming_from_the_welcome_screen() {
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let id = launch(&h, cwd, &install_fixture(cwd)).await;
+        let first = write_grok_build_evidence(cwd, FIRST);
+        let one = Some(first.as_path());
+        let mut first_exit = recorded("Stop", FIRST, "2027-01-02T05:33:44.152661470+00:00", one);
+        first_exit["reason"] = json!("shutdown");
+        let mut empty_exit = recorded("Stop", SECOND, "2027-01-02T05:33:44.158216358+00:00", None);
+        empty_exit["reason"] = json!("shutdown");
+        #[rustfmt::skip]
+        let events = [
+            ("first starts", recorded("SessionStart", FIRST, "2027-01-02T05:32:46.699384746+00:00", None)),
+            ("first prompt", recorded("UserPromptSubmit", FIRST, "2027-01-02T05:32:49.697183657+00:00", None)),
+            ("first stops", recorded("Stop", FIRST, "2027-01-02T05:32:59.914909712+00:00", one)),
+            ("empty second starts", recorded("SessionStart", SECOND, "2027-01-02T05:33:19.847471588+00:00", None)),
+            ("prompt in resumed first", recorded("UserPromptSubmit", FIRST, "2027-01-02T05:33:29.756851505+00:00", one)),
+            ("resumed first stops", recorded("Stop", FIRST, "2027-01-02T05:33:35.456408380+00:00", one)),
+            ("first stops at exit", first_exit),
+            ("empty second stops at exit", empty_exit),
+        ];
+        let first = Some(FIRST.to_owned());
+        assert_eq!(
+            restart_targets(&h, &id, &events).await,
+            [
+                ("first starts", None),
+                ("first prompt", None),
+                ("first stops", first.clone()),
+                ("empty second starts", None),
+                ("prompt in resumed first", first.clone()),
+                ("resumed first stops", first.clone()),
+                ("first stops at exit", first.clone()),
+                ("empty second stops at exit", first),
+            ]
+        );
+    }
+
+    /// A prompt Grok sends by itself in a conversation the user left doesn't
+    /// move Restart there. A later prompt the user types there does.
+    ///
+    /// The user queues a prompt behind a running turn in FIRST, types `/new`
+    /// and works in SECOND. When FIRST's turn ends, Grok submits the queued
+    /// prompt from the pinned process, newer than anything from SECOND and with
+    /// FIRST's transcript. Only the `Stop` just before it gives it away. The
+    /// events and times are from a real run up to FIRST's second `Stop`. The
+    /// last prompt, the user's own return, is made up in the same shape.
+    #[farhelm_testtrace::test]
+    async fn grok_build_restart_ignores_a_queued_prompt_in_a_left_conversation() {
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let id = launch(&h, cwd, &install_fixture(cwd)).await;
+        let first = write_grok_build_evidence(cwd, FIRST);
+        let second = write_grok_build_evidence(cwd, SECOND);
+        let one = Some(first.as_path());
+        let two = Some(second.as_path());
+        #[rustfmt::skip]
+        let events = [
+            ("first starts", recorded("SessionStart", FIRST, "2027-01-02T05:46:00.704531882+00:00", None)),
+            ("first prompt", recorded("UserPromptSubmit", FIRST, "2027-01-02T05:46:02.250837674+00:00", None)),
+            ("second starts", recorded("SessionStart", SECOND, "2027-01-02T05:46:25.890507282+00:00", None)),
+            ("second prompt", recorded("UserPromptSubmit", SECOND, "2027-01-02T05:46:27.151360723+00:00", None)),
+            ("second stops", recorded("Stop", SECOND, "2027-01-02T05:46:31.072865034+00:00", two)),
+            ("left first stops", recorded("Stop", FIRST, "2027-01-02T05:46:52.514616468+00:00", one)),
+            ("queued prompt in first", recorded("UserPromptSubmit", FIRST, "2027-01-02T05:46:53.324553679+00:00", one)),
+            ("left first stops again", recorded("Stop", FIRST, "2027-01-02T05:46:58.199560718+00:00", one)),
+            ("user returns to first", recorded("UserPromptSubmit", FIRST, "2027-01-02T05:47:20.000000001+00:00", one)),
+        ];
+        let (first, second) = (Some(FIRST.to_owned()), Some(SECOND.to_owned()));
+        assert_eq!(
+            restart_targets(&h, &id, &events).await,
+            [
+                ("first starts", None),
+                ("first prompt", None),
+                ("second starts", None),
+                ("second prompt", None),
+                ("second stops", second.clone()),
+                ("left first stops", second.clone()),
+                ("queued prompt in first", second.clone()),
+                ("left first stops again", second),
+                ("user returns to first", first),
+            ]
+        );
+    }
+
+    /// A `Stop` that arrives late doesn't let a queued prompt move Restart to
+    /// the conversation the user left. Specified: the supervisor applies FIRST's
+    /// prompt, then the start of SECOND, and only then the `Stop` from before
+    /// that prompt, each in a pass of its own. FIRST still counts as busy, so the
+    /// prompt Grok sends there next changes nothing. Its turn's own `Stop` ends
+    /// that, and the user's return then counts.
+    ///
+    /// Why: reports of different kinds wait in different files, so they can be
+    /// applied out of order. The late `Stop` is the newest one to arrive but
+    /// says nothing about the turn that is running (R-J5WYD).
+    #[farhelm_testtrace::test]
+    async fn grok_build_restart_ignores_a_stop_that_arrives_after_a_later_prompt() {
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let id = launch(&h, cwd, &install_fixture(cwd)).await;
+        let first = write_grok_build_evidence(cwd, FIRST);
+        let second = write_grok_build_evidence(cwd, SECOND);
+        let one = Some(first.as_path());
+        let two = Some(second.as_path());
+        let at = |event, id, second, path| {
+            recorded(event, id, &format!("2027-01-02T05:46:{second}Z"), path)
+        };
+        let events = [
+            ("first starts", at("SessionStart", FIRST, "10", one)),
+            ("first prompt", at("UserPromptSubmit", FIRST, "20", one)),
+            ("second starts", at("SessionStart", SECOND, "25", two)),
+            ("first's late stop", at("Stop", FIRST, "19", one)),
+            ("queued prompt", at("UserPromptSubmit", FIRST, "31", one)),
+            ("its stop", at("Stop", FIRST, "35", one)),
+            ("the user returns", at("UserPromptSubmit", FIRST, "45", one)),
+        ];
+        let (first, second) = (Some(FIRST.to_owned()), Some(SECOND.to_owned()));
+        assert_eq!(
+            restart_targets(&h, &id, &events).await,
+            [
+                ("first starts", first.clone()),
+                ("first prompt", first.clone()),
+                ("second starts", second.clone()),
+                ("first's late stop", second.clone()),
+                ("queued prompt", second.clone()),
+                ("its stop", second),
+                ("the user returns", first),
+            ]
+        );
+    }
+
+    /// A `Stop` without a timestamp doesn't keep Restart from following the user
+    /// back to another conversation. Specified: FIRST is at rest, SECOND is
+    /// selected and its `Stop` carries no time, and the next prompt in FIRST
+    /// still moves Restart there.
+    ///
+    /// Why: Grok's timestamp is optional. The `Stop` names SECOND, so it says
+    /// nothing about FIRST, whose rest must survive it (R-J5WYD).
+    #[farhelm_testtrace::test]
+    async fn grok_build_an_untimed_stop_leaves_other_conversations_at_rest() {
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let id = launch(&h, cwd, &install_fixture(cwd)).await;
+        let first = write_grok_build_evidence(cwd, FIRST);
+        let second = write_grok_build_evidence(cwd, SECOND);
+        let mut untimed = recorded("Stop", SECOND, "", Some(&second));
+        untimed.as_object_mut().unwrap().remove("timestamp");
+        let back = recorded(
+            "UserPromptSubmit",
+            FIRST,
+            "2026-10-01T00:00:30Z",
+            Some(&first),
+        );
+        let events = [
+            ("first starts", selection(FIRST, 1, Some(&first))),
+            ("second starts", selection(SECOND, 2, Some(&second))),
+            ("second stops", untimed),
+            ("the user returns", back),
+        ];
+        let (first, second) = (Some(FIRST.to_owned()), Some(SECOND.to_owned()));
+        assert_eq!(
+            restart_targets(&h, &id, &events).await,
+            [
+                ("first starts", first.clone()),
+                ("second starts", second.clone()),
+                ("second stops", second),
+                ("the user returns", first),
+            ]
+        );
+    }
+
+    /// A report that only updates which conversations are at rest isn't logged
+    /// as noted when the update found no row to write.
+    ///
+    /// A relaunch between the report's checks and its write makes the write
+    /// match nothing. The trigger skips the row instead, which the store can't
+    /// tell from that. Specified: the verdict is a refusal. After a real relaunch
+    /// the pickup then judges the report again instead of deleting it.
+    #[farhelm_testtrace::test]
+    async fn grok_build_an_unwritten_rest_is_not_reported_as_noted() {
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let id = launch(&h, cwd, &install_fixture(cwd)).await;
+        let first = write_grok_build_evidence(cwd, FIRST);
+        let second = write_grok_build_evidence(cwd, SECOND);
+        let mut backend = Backend::attach(&h, &id, "fresh").await;
+        for load in [
+            selection(FIRST, 1, Some(&first)),
+            selection(SECOND, 2, Some(&second)),
+        ] {
+            backend.report(&h, &id, load, "acked").await;
+        }
+        let conn = farhelm_supervisor::db::open_private_existing(
+            &h.state.path().join("supervisor.db"),
+            "Grok rest record",
+        )
+        .unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER rest_finds_no_row BEFORE UPDATE OF grok_at_rest ON sessions
+             BEGIN SELECT RAISE(IGNORE); END;",
+        )
+        .unwrap();
+        let stop = |second| {
+            let time = format!("2026-10-01T00:00:{second}Z");
+            recorded("Stop", FIRST, &time, Some(&first))
+        };
+        backend.report(&h, &id, stop("10"), "refused").await;
+        conn.execute_batch("DROP TRIGGER rest_finds_no_row;")
+            .unwrap();
+        backend.report(&h, &id, stop("11"), "acked").await;
+        assert_eq!(last_admission(&h, &id), Some(ReportAdmission::Noted));
+    }
+
+    /// A prompt in the same conversation that lands while Restart is stopping
+    /// Grok doesn't cost the user that Restart. Specified: once the old Grok is
+    /// gone, the stored time of the last selection moves on as the prompt's report
+    /// would move it, and Restart still reopens the conversation.
+    ///
+    /// Why: Restart compares what is stored with what it read before the stop. A
+    /// refusal at that point leaves the session stopped for no reason (R-8G7M0).
+    /// The change is made in the database because no hook can run by then. The
+    /// real interleaving is a report applied between the read and the stop.
+    #[farhelm_testtrace::test]
+    async fn grok_build_restart_survives_a_prompt_while_it_stops_grok() {
+        let target: std::sync::Arc<std::sync::OnceLock<(std::path::PathBuf, String)>> =
+            std::sync::Arc::default();
+        let prompted = target.clone();
+        let (h, _fixtures) = fixture_harness_with_seams(move |seams| {
+            seams.faults.restart_stopped = Some(std::sync::Arc::new(move || {
+                let (db, newer) = prompted.get().expect("set before the Restart");
+                let conn = farhelm_supervisor::db::open_private_existing(db, "Grok selection time")
+                    .unwrap();
+                let changed = conn
+                    .execute("UPDATE sessions SET captured_conversation = ?1", [newer])
+                    .unwrap();
+                assert_eq!(changed, 1);
+            }));
+        })
+        .await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let id = launch(&h, cwd, &install_fixture(cwd)).await;
+        let transcript = write_grok_build_evidence(cwd, FIRST);
+        let mut backend = Backend::attach(&h, &id, "fresh").await;
+        let ready = backend
+            .report(&h, &id, selection(FIRST, 1, Some(&transcript)), "acked")
+            .await;
+        let mut newer = grok_locator(&ready);
+        let seconds = newer["selected_at"]["seconds"].as_i64().unwrap();
+        newer["selected_at"]["seconds"] = json!(seconds + 1);
+        let newer = format!(
+            "{}{newer}",
+            farhelm_proto::conversation::GROK_LOCATOR_PREFIX
+        );
+        target
+            .set((h.state.path().join("supervisor.db"), newer))
+            .unwrap();
+        h.client.restart_session(&id, true).await.unwrap();
+        let after = snapshot_of(&h, &id).await;
+        assert_eq!(after.generation, ready.generation + 1);
+        assert_eq!(resumed_conversation(&after.resume_argv), FIRST);
+        assert_eq!(
+            grok_locator(&after)["selected_at"]["seconds"],
+            json!(seconds + 1)
+        );
+    }
+
+    /// A return to an earlier conversation made while no supervisor runs is
+    /// followed when one starts, although that turn's `Stop` came after it.
+    ///
+    /// On a Mac nothing supervises while the app is closed, and Grok runs on.
+    /// The `Stop` can't select, so if it replaced the waiting prompt, Restart
+    /// would reopen the conversation the user had left. What was at rest before
+    /// the outage has to survive it too, or the prompt could not select.
+    #[farhelm_testtrace::test]
+    async fn grok_build_restart_follows_a_return_made_while_no_supervisor_runs() {
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let id = launch(&h, cwd, &install_fixture(cwd)).await;
+        let first = write_grok_build_evidence(cwd, FIRST);
+        let second = write_grok_build_evidence(cwd, SECOND);
+        let one = Some(first.as_path());
+        let two = Some(second.as_path());
+        let before = restart_targets(
+            &h,
+            &id,
+            &[
+                (
+                    "first stops",
+                    recorded("SessionStart", FIRST, "2027-01-02T05:33:15Z", one),
+                ),
+                (
+                    "second starts",
+                    recorded("SessionStart", SECOND, "2027-01-02T05:33:35Z", two),
+                ),
+            ],
+        )
+        .await;
+        assert_eq!(before[1].1.as_deref(), Some(SECOND));
+        let h = during_outage(
+            h,
+            &id,
+            &[
+                recorded("UserPromptSubmit", FIRST, "2027-01-02T05:34:06Z", one),
+                recorded("Stop", FIRST, "2027-01-02T05:34:11Z", one),
+            ],
+        )
+        .await;
+        let after = snapshot_of(&h, &id).await;
+        let log = hook_log(&h, &id);
+        assert_eq!(after.restart_offer, Resume, "{log}");
+        assert_eq!(resumed_conversation(&after.resume_argv), FIRST, "{log}");
+    }
+
+    /// A queued prompt doesn't move Restart to a conversation the user left
+    /// when its whole story happened while no supervisor ran.
+    ///
+    /// FIRST is at rest when the supervisor stops. Then come the recorded events
+    /// of `grok_build_restart_ignores_a_queued_prompt_in_a_left_conversation`.
+    /// Each report file keeps only its last report, so the queued prompt has
+    /// replaced the one before it, and FIRST's last `Stop` the one that gives the
+    /// queued prompt away. What is left looks just like the user's return.
+    /// Specified: Restart stays on SECOND. Once FIRST has finished another turn,
+    /// the user's next prompt there moves it. Those two carry times after the
+    /// supervisor learned of the loss, since nothing from before that counts. It
+    /// learns of it at the host's current time, so the recorded events are moved
+    /// to just before now, with the distances they had.
+    #[farhelm_testtrace::test]
+    async fn grok_build_restart_ignores_a_queued_prompt_sent_while_no_supervisor_runs() {
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let id = launch(&h, cwd, &install_fixture(cwd)).await;
+        let first = write_grok_build_evidence(cwd, FIRST);
+        let second = write_grok_build_evidence(cwd, SECOND);
+        let one = Some(first.as_path());
+        let two = Some(second.as_path());
+        use farhelm_supervisor::agent_kind::{format_rfc3339, now_unix};
+        let minute = now_unix() - 120;
+        let at = |event, id, seconds, fraction, path| {
+            let whole = format_rfc3339(minute + seconds);
+            let time = format!("{}.{fraction}Z", whole.trim_end_matches('Z'));
+            recorded(event, id, &time, path)
+        };
+        let started = at("SessionStart", FIRST, 0, "704531882", one);
+        let before = restart_targets(&h, &id, &[("first starts", started)]).await;
+        assert_eq!(before[0].1.as_deref(), Some(FIRST));
+        let missed = [
+            at("UserPromptSubmit", FIRST, 2, "250837674", None),
+            at("SessionStart", SECOND, 25, "890507282", None),
+            at("UserPromptSubmit", SECOND, 27, "151360723", two),
+            at("Stop", SECOND, 31, "072865034", two),
+            at("Stop", FIRST, 52, "514616468", one),
+            at("UserPromptSubmit", FIRST, 53, "324553679", one),
+            at("Stop", FIRST, 58, "199560718", one),
+        ];
+        let h = during_outage(h, &id, &missed).await;
+        // SECOND's own `Stop` was replaced too, so Restart has no path for it yet. The selection is what counts.
+        let after = snapshot_of(&h, &id).await;
+        let log = hook_log(&h, &id);
+        assert_eq!(grok_locator(&after)["session_id"], SECOND, "{log}");
+
+        let mut backend = Backend::attach(&h, &id, "fresh").await;
+        let later =
+            |event, seconds| recorded(event, FIRST, &format_rfc3339(now_unix() + seconds), one);
+        let after = backend.report(&h, &id, later("Stop", 60), "acked").await;
+        assert_eq!(grok_locator(&after)["session_id"], SECOND);
+        let after = backend
+            .report(&h, &id, later("UserPromptSubmit", 90), "acked")
+            .await;
+        assert_eq!(resumed_conversation(&after.resume_argv), FIRST);
+    }
+
+    /// Only the pinned process's own, unmarked prompts can return to a
+    /// conversation. FIRST is at rest and its prompt is newer and carries its
+    /// transcript, so only who sent it can refuse it. Specified: a prompt with a
+    /// child marker, one from a process that isn't the session's backend, and
+    /// one from a backend that replaces the dead pinned one each leave Restart
+    /// on SECOND.
+    ///
+    /// Why: a subagent's or a nested Grok's prompt must never decide which
+    /// conversation Restart opens. A replacement backend starts with a
+    /// `SessionStart` of its own.
+    #[farhelm_testtrace::test]
+    async fn grok_build_only_the_pinned_process_returns_by_prompt() {
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let id = launch(&h, cwd, &install_fixture(cwd)).await;
+        let first = write_grok_build_evidence(cwd, FIRST);
+        let second = write_grok_build_evidence(cwd, SECOND);
+        let mut backend = Backend::attach(&h, &id, "fresh").await;
+        for load in [
+            selection(FIRST, 1, Some(&first)),
+            selection(SECOND, 2, Some(&second)),
+        ] {
+            backend.report(&h, &id, load, "acked").await;
+        }
+        let pinned = backend.pid;
+        let prompt = recorded(
+            "UserPromptSubmit",
+            FIRST,
+            "2026-10-01T00:01:00Z",
+            Some(&first),
+        );
+        let mut child = prompt.clone();
+        child["subagentType"] = json!("general-purpose");
+        let after = backend.report(&h, &id, child, "bad-payload").await;
+        assert_eq!(resumed_conversation(&after.resume_argv), SECOND);
+        for phase in ["foreign", "replacement"] {
+            backend.next(&h, phase).await;
+            let after = backend.report(&h, &id, prompt.clone(), "refused").await;
+            assert_eq!(resumed_conversation(&after.resume_argv), SECOND, "{phase}");
+            assert_eq!(pinned_pid(&h, &id), pinned, "{phase}");
+        }
+    }
+
+    /// A backend that took over the dead one's pin with a `Stop` can't return to
+    /// a conversation by prompt until it has sent a `SessionStart`.
+    ///
+    /// A `Stop` for the selected conversation may pin its process, since a
+    /// session carried over an upgrade can have no pin (R-5JY58). It doesn't show that the process has loaded another conversation
+    /// for the user, so that conversation's rest must not count. Specified: after
+    /// that `Stop`, one for FIRST and a prompt there are refused. After a
+    /// `SessionStart` from the same process, the same two events select FIRST.
+    #[farhelm_testtrace::test]
+    async fn grok_build_a_pin_taken_by_a_stop_allows_no_return_by_prompt() {
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let id = launch(&h, cwd, &install_fixture(cwd)).await;
+        let first = write_grok_build_evidence(cwd, FIRST);
+        let second = write_grok_build_evidence(cwd, SECOND);
+        let one = Some(first.as_path());
+        let two = Some(second.as_path());
+        let at = |event, id, second, path| {
+            recorded(event, id, &format!("2026-10-01T00:{second}Z"), path)
+        };
+        let mut backend = Backend::attach(&h, &id, "fresh").await;
+        backend
+            .report(&h, &id, selection(SECOND, 2, two), "acked")
+            .await;
+        backend.next(&h, "foreign").await;
+        backend.next(&h, "replacement").await;
+        backend
+            .report(&h, &id, at("Stop", SECOND, "01:00", two), "acked")
+            .await;
+        assert_eq!(pinned_pid(&h, &id), backend.pid, "the Stop pins");
+        for (event, second) in [("Stop", "01:10"), ("UserPromptSubmit", "01:30")] {
+            let after = backend
+                .report(&h, &id, at(event, FIRST, second, one), "refused")
+                .await;
+            assert_eq!(resumed_conversation(&after.resume_argv), SECOND, "{event}");
+        }
+
+        backend
+            .report(&h, &id, at("SessionStart", SECOND, "02:00", two), "acked")
+            .await;
+        backend
+            .report(&h, &id, at("Stop", FIRST, "02:10", one), "acked")
+            .await;
+        let after = backend
+            .report(
+                &h,
+                &id,
+                at("UserPromptSubmit", FIRST, "02:30", one),
+                "acked",
+            )
+            .await;
+        assert_eq!(resumed_conversation(&after.resume_argv), FIRST);
+    }
+
+    /// A backend that replaces the dead one never inherits which conversations
+    /// that one had at rest, even if the supervisor dies as it takes over.
+    ///
+    /// The trigger fails any change to that record that doesn't come with the
+    /// pin, which is what dying between two writes looks like. If the pin could
+    /// commit alone, trying the report again would find the old record under the
+    /// new pin. Specified: after the takeover, a prompt from the new backend in
+    /// FIRST, which only the old one had loaded, selects nothing.
+    #[farhelm_testtrace::test]
+    async fn grok_build_a_new_pin_never_keeps_the_old_processes_rest() {
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let id = launch(&h, cwd, &install_fixture(cwd)).await;
+        let first = write_grok_build_evidence(cwd, FIRST);
+        let second = write_grok_build_evidence(cwd, SECOND);
+        let mut backend = Backend::attach(&h, &id, "fresh").await;
+        for load in [
+            selection(FIRST, 1, Some(&first)),
+            selection(SECOND, 2, Some(&second)),
+        ] {
+            backend.report(&h, &id, load, "acked").await;
+        }
+        backend.next(&h, "foreign").await;
+        backend.next(&h, "replacement").await;
+        let conn = farhelm_supervisor::db::open_private_existing(
+            &h.state.path().join("supervisor.db"),
+            "Grok rest record",
+        )
+        .unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER rest_without_pin BEFORE UPDATE OF grok_at_rest ON sessions
+             WHEN NEW.codex_report_pin IS OLD.codex_report_pin
+             BEGIN SELECT RAISE(ABORT, 'the supervisor died here'); END;",
+        )
+        .unwrap();
+        backend
+            .deliver(&h, &id, &selection(SECOND, 3, Some(&second)))
+            .await;
+        assert_eq!(pinned_pid(&h, &id), backend.pid);
+        conn.execute_batch("DROP TRIGGER rest_without_pin;")
+            .unwrap();
+        h.sup.reconcile_for_test().await;
+        let prompt = recorded(
+            "UserPromptSubmit",
+            FIRST,
+            "2026-10-01T00:01:00Z",
+            Some(&first),
+        );
+        let after = backend.report(&h, &id, prompt, "acked").await;
+        assert_eq!(resumed_conversation(&after.resume_argv), SECOND);
+        assert_eq!(last_admission(&h, &id), Some(ReportAdmission::Noted));
     }
 
     /// A replacement backend has to prove whose socket it uses, even

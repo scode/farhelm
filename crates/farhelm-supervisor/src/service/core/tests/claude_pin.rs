@@ -161,6 +161,7 @@ fn positional_pin_report(
             }),
     );
     ReportedConversation {
+        event_time: None,
         vendor: case.vendor,
         conversation: conversation.into(),
         source: "startup".into(),

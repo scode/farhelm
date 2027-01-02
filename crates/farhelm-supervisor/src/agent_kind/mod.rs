@@ -488,6 +488,7 @@ pub use screen_reader::{
 };
 #[cfg(test)]
 mod status_line_fixtures;
+pub(crate) use grok::event_precedes as grok_event_precedes;
 #[cfg(feature = "test-seams")]
 pub use grok::test_helper as write_grok_build_evidence;
 pub use grok::{
@@ -3140,7 +3141,7 @@ pub fn unsaved_conversation_check(
 /// relaunches into a conversation nobody was offered. Claude's capture is
 /// rewritten when a turn finishes (R-MY1TD), which can happen while the agent
 /// is being stopped, and that is no such change. For every other kind a
-/// different stored value counts as a different offer.
+/// different stored value is left to [`same_restart_target`].
 #[warn(clippy::wildcard_enum_match_arm)]
 pub fn restates_conversation(kind: AgentKind, was: Option<&str>, now: Option<&str>) -> bool {
     match kind {
@@ -3161,6 +3162,20 @@ pub fn restates_conversation(kind: AgentKind, was: Option<&str>, now: Option<&st
         | AgentKind::Custom
         | AgentKind::Generic => false,
     }
+}
+
+/// Whether the conversation stored `now` still gives Restart the target it had when it read `was`.
+///
+/// This is what lets Restart open the next launch, after it has stopped the agent (R-8G7M0). So it must refuse a target
+/// the user wasn't offered, and must not refuse one that only looks different. Grok stores the time of the last
+/// selection with the conversation, and a prompt in that conversation moves it (R-AZTQ6). Only Grok's stored form
+/// carries such a time, so every other agent's is compared whole. Claude's other form of the same conversation is
+/// handled before this, since Restart has to choose its command by it ([`restates_conversation`]).
+pub(crate) fn same_restart_target(was: Option<&str>, now: Option<&str>) -> bool {
+    was == now
+        || was
+            .zip(now)
+            .is_some_and(|(was, now)| grok::only_selected_again(was, now))
 }
 
 /// Whether Farhelm finds the conversation file at `path`, as
@@ -3240,8 +3255,14 @@ pub fn conversation_report_slot(
     use crate::hook_report::Slot;
     use farhelm_proto::ReportVendor;
     match vendor {
-        ReportVendor::Codex | ReportVendor::Grok => match event {
+        ReportVendor::Codex => match event {
             Some("SessionStart") => Slot::Selection,
+            _ => Slot::Enrichment,
+        },
+        // A Grok prompt can select (R-J5WYD), so the Stop after it must not take its place.
+        ReportVendor::Grok => match event {
+            Some("SessionStart") => Slot::Selection,
+            Some("UserPromptSubmit") => Slot::Prompt,
             _ => Slot::Enrichment,
         },
         ReportVendor::Claude

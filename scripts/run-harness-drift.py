@@ -159,8 +159,7 @@ CATEGORY_BUDGETS = {
     "acp_mid_turn_prompt": 1800,
     # Claude: the startup and seed, its startup capture, then one `/clear` rotation: a settle, the command's two
     # COMMAND_LIMIT (60 s) phases, the wait for the new conversation, a seed and its settle, Restart and the recall,
-    # about 1500 s. Grok Build and Antigravity need about 1410 s and 1320 s. The harnesses with several commands have
-    # their own entries.
+    # about 1500 s. Antigravity needs about 1320 s. The harnesses with more steps have their own entries.
     "conversation_rotation": 1680,
     # The startup, the seed turn and its settle, the native phase (a turn, two settles and the NATIVE_LIMIT witness
     # wait), and the shell-out phase (typing, CHILD_LIMIT 240 s, the reply, a settle and VERDICT_LIMIT 30 s), about
@@ -199,6 +198,10 @@ CASE_BUDGETS = {
     # with its startup and recall, about 2320 s.
     ("conversation_rotation", "codex"): 2580,
     ("conversation_rotation", "muse"): 2580,
+    # Grok Build: one rotation as above, about 1410 s. Then the return inside one process: a settle, `/new`'s two phases
+    # and its 5 s check, a seed and its settle, typing `/resume` and its COMMAND_LIMIT wait, a seed and its settle, and
+    # a Restart with its startup and recall, about 2880 s.
+    ("conversation_rotation", "grok"): 3120,
     # Antigravity's fixed list of modes: YOLO (a startup, 120 s), then two custom modes, each a startup, a turn, a
     # settle and a Restart with its startup (620 s), about 1360 s. The other harnesses' modes need at most about 890 s.
     ("permission_modes", "antigravity"): 1500,

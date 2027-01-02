@@ -4,7 +4,7 @@
 //! generation-fenced row determines which process and file proofs apply.
 
 use super::super::*;
-use crate::agent_kind::grok::GrokLocator;
+use crate::agent_kind::grok::{AtRest, EventTime, GrokLocator};
 use crate::agent_kind::report_pin::{PinDecision, ReportPin};
 use crate::hook_report::ReportAdmission;
 use crate::service::notifications::{
@@ -92,12 +92,18 @@ impl Supervisor {
     /// Admit a Grok callback only after establishing the reporting process's
     /// authority for this launch, including when replacing a dead pin.
     ///
-    /// `SessionStart` is the only selecting event. Its vendor timestamp is
-    /// compared while the capture claim is held, which keeps a delayed old
-    /// callback from restoring a UUID displaced by `/new`, including after a
-    /// supervisor restart. A recorded ancestor's selection has authority over
+    /// `SessionStart` selects. On Grok Build 2.x a prompt does too, when it
+    /// comes from the pinned process, that process has sent a `SessionStart`,
+    /// and its conversation was at rest. Grok reports nothing else when the
+    /// user returns to a conversation with `/resume` (R-J5WYD). The event's own
+    /// timestamp is compared while the capture claim is held, which keeps a
+    /// delayed old callback from restoring a UUID displaced by `/new`,
+    /// including after a supervisor restart. A recorded ancestor's selection has authority over
     /// a child-first choice regardless of timestamps. Enrichment belongs to
-    /// the selected UUID and cannot take over from a pinned child.
+    /// the selected UUID and cannot take over from a pinned child. The pinned
+    /// process's prompt or `Stop` for another conversation is admitted too, but
+    /// only into the record of which ones are at rest
+    /// ([`ReportAdmission::Noted`]).
     ///
     /// Unlike the other vendors' admission, this can fail after it stored the
     /// report: an `Internal` error for conversation files that could not be
@@ -117,6 +123,7 @@ impl Supervisor {
             source,
             transcript_path,
             hook_event_name,
+            event_time,
             ancestry,
             launch_generation: _,
         } = report;
@@ -152,6 +159,16 @@ impl Supervisor {
                 "Grok selection timestamps belong only to SessionStart reports",
             ));
         }
+        // A SessionStart's time is in its locator. The other events' time is no part of the selection unless the
+        // prompt turns out to make one below.
+        let event_at = match incoming.selected_at.clone() {
+            Some(at) => Some(at),
+            None => event_time
+                .as_deref()
+                .map(EventTime::parse)
+                .transpose()
+                .map_err(|error| RequestError::new(ErrorKind::InvalidRequest, error.to_string()))?,
+        };
         let chain = ancestry.ok_or_else(|| {
             RequestError::new(
                 ErrorKind::Conflict,
@@ -231,6 +248,33 @@ impl Supervisor {
                 "the Grok report came from a process other than this launch's pinned emitter",
             ));
         }
+        // Only the process the pin already names can return to a conversation by prompt. The record of its
+        // conversations at rest dies with the pin: another process has its own conversations and its own queue.
+        let pinned = pin
+            .as_ref()
+            .is_some_and(|pin| pin.process == attribution.emitter);
+        let stored_rest = if unified && pinned {
+            self.store.grok_at_rest(id).await.map_err(|_| {
+                RequestError::new(
+                    ErrorKind::Internal,
+                    "could not read which Grok conversations are at rest",
+                )
+            })?
+        } else {
+            None
+        };
+        // Only a `SessionStart` starts a record, and without one no prompt selects. A `Stop` may still take the pin, as
+        // a session carried over an upgrade can have none (R-5JY58), but it says nothing about what its process has
+        // loaded. A damaged record counts as empty: returning to a conversation then takes a second prompt.
+        let mut at_rest = match &stored_rest {
+            Some(stored) => {
+                Some(AtRest::parse(stored).unwrap_or_else(|_| AtRest::new(EventTime::after_now())))
+            }
+            None if unified && event == "SessionStart" => event_at
+                .clone()
+                .map(|at| AtRest::started(&incoming.session_id, at)),
+            None => None,
+        };
         // What an earlier report already proved, for a check below that can't
         // read the files. A row at ownership version 0 never proved who
         // reported it, and this admission writes version 1 over it. A
@@ -251,9 +295,57 @@ impl Supervisor {
             if row.capture_ownership_version == 1 {
                 proven.clone_from(&previous);
             }
-            incoming = GrokLocator::merge_report(previous, incoming, event)
-                .map_err(|error| RequestError::new(ErrorKind::Conflict, error.to_string()))?;
+            if event == "UserPromptSubmit"
+                && let Some(at) = &event_at
+                && GrokLocator::prompt_time_counts(
+                    previous.as_ref(),
+                    at_rest.as_ref(),
+                    &incoming.session_id,
+                    at,
+                )
+            {
+                incoming.selected_at = Some(at.clone());
+            }
+            let reporting = incoming.session_id.clone();
+            let elsewhere = previous
+                .as_ref()
+                .is_some_and(|selected| selected.session_id != reporting);
+            match GrokLocator::merge_report(previous, incoming, event) {
+                Ok(merged) => incoming = merged,
+                Err(error) => {
+                    // A conversation the user left still says when its turns start and end. Without that, a prompt
+                    // left in its queue would pass for the user's return. The process has already proved itself, so
+                    // this is an admitted report that selects nothing, not a refused one (R-3ZMF0).
+                    if event != "SessionStart"
+                        && elsewhere
+                        && let Some(at_rest) = &mut at_rest
+                    {
+                        note_event(at_rest, event, &reporting, event_at.as_ref());
+                        let encoded = encode_at_rest(at_rest)?;
+                        // A relaunch since the reload took the record with it. Nothing was noted then, and the
+                        // refusal makes the pickup judge the report again (`relaunched_since`).
+                        if stored_rest.as_ref() != Some(&encoded)
+                            && !self
+                                .store
+                                .set_grok_at_rest(id, generation, &encoded)
+                                .await
+                                .map_err(|_| at_rest_not_recorded())?
+                        {
+                            return Err(RequestError::new(
+                                ErrorKind::Conflict,
+                                "this session's launch or conversation changed during verification",
+                            ));
+                        }
+                        return Ok(ReportAdmission::Noted);
+                    }
+                    return Err(RequestError::new(ErrorKind::Conflict, error.to_string()));
+                }
+            }
         }
+        if let Some(at_rest) = &mut at_rest {
+            note_event(at_rest, event, &incoming.session_id, event_at.as_ref());
+        }
+        let rest = at_rest.as_ref().map(encode_at_rest).transpose()?;
         // A correcting ancestor verifies its own locator. The child's ordering stamp and path
         // belong to the displaced selection, even if both processes report the same UUID.
         // Missing or invalid records are a verdict and leave the selection not ready.
@@ -292,6 +384,7 @@ impl Supervisor {
             && row.captured_conversation.as_deref() == Some(conversation.as_str())
             && row.capture_ownership_version == 1
             && stored_pin.as_deref() == Some(replacement_pin.as_str())
+            && stored_rest == rest
             && self.retry_failed_report_read(id)
         {
             return Err(unread(error));
@@ -314,8 +407,10 @@ impl Supervisor {
         let written = match injected {
             Some(Err(error)) => Err(error),
             _ => {
+                // The record belongs to the pinned process, so it commits with the pin. Apart, a supervisor that died in
+                // between would leave a new process with what the old one had at rest.
                 self.store
-                    .admit_pinned_conversation(
+                    .admit_pinned_grok_conversation(
                         &row,
                         stored_pin.as_deref(),
                         &conversation,
@@ -329,6 +424,7 @@ impl Supervisor {
                                 OLD_GROK_PIN_CORRECTED_TEXT
                             },
                         )),
+                        rest.as_deref(),
                     )
                     .await
             }
@@ -357,4 +453,59 @@ impl Supervisor {
         }
         Ok(admission)
     }
+
+    /// Treat every conversation of this launch's Grok as busy, because one of its reports was overwritten before
+    /// Farhelm read it. That one may have said that a turn was running, and a prompt judged without it could move
+    /// Restart to a conversation the user left (R-J5WYD).
+    ///
+    /// The record stays, so a `Stop` that happens from now on counts again. Nobody knows when the lost report was made,
+    /// only that it was before now. A launch without a record, of any agent, keeps none.
+    ///
+    /// This runs before the report that replaced the lost one is judged, and holds even if that one is then refused. It
+    /// is the one durable change a refused report can cause, and it can only keep Restart where it is (R-3ZMF0).
+    pub(in crate::service) async fn forget_grok_at_rest(
+        &self,
+        id: &str,
+        generation: i64,
+    ) -> anyhow::Result<()> {
+        let _capture_claim = self.claim_capture_for_report(id).await;
+        let Some(stored) = self.store.grok_at_rest(id).await? else {
+            return Ok(());
+        };
+        let now = EventTime::after_now();
+        let at_rest = match AtRest::parse(&stored) {
+            Ok(mut at_rest) => {
+                at_rest.forget(now);
+                at_rest
+            }
+            Err(_) => AtRest::new(now),
+        };
+        // If a relaunch got in between, it cleared the record, and there is nothing left to forget.
+        self.store
+            .set_grok_at_rest(id, generation, &at_rest.encode()?)
+            .await?;
+        Ok(())
+    }
+}
+
+/// Note one event of the pinned process. Grok's timestamp is optional, and without one the event can't be ordered, so
+/// its conversation counts as busy until a later `Stop`. The report names that conversation, so the others keep theirs.
+fn note_event(at_rest: &mut AtRest, event: &str, session_id: &str, at: Option<&EventTime>) {
+    match at {
+        Some(at) => at_rest.note(event, session_id, at),
+        None => at_rest.note_untimed(session_id, EventTime::after_now()),
+    }
+}
+
+/// Encode the record a report leaves behind. It is stored with the selection, or alone if the report selects nothing.
+fn encode_at_rest(at_rest: &AtRest) -> Result<String, RequestError> {
+    at_rest.encode().map_err(|_| at_rest_not_recorded())
+}
+
+/// `Internal`, so the report is put back rather than leaving a record that misses it.
+fn at_rest_not_recorded() -> RequestError {
+    RequestError::new(
+        ErrorKind::Internal,
+        "could not record which Grok conversations are at rest",
+    )
 }

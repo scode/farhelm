@@ -42,7 +42,9 @@
 //! or an anchor that may still come: the session is not published yet, its
 //! terminal host is there but can't be read, or its launch record can't be
 //! read. An entry a relaunch has already moved past also retries. Put the
-//! report back for a later pass unless a newer one has refilled the slot. A
+//! report back for a later pass unless a newer one has refilled the slot. If
+//! that loses a prompt or `Stop`, a file named under
+//! [`hook_report::LOST_PREFIX`] tells the next pass. A
 //! retry ends that session's pass, so Grok's enrichment is never judged
 //! before its selection.
 //!
@@ -427,6 +429,18 @@ impl Supervisor {
         if row.generation != entry.generation {
             return Disposition::Retry;
         }
+        // Before the report is judged, and whoever sent it: a refused one may have replaced the pinned process's own.
+        // Only Grok rows have a record to forget.
+        if report.replaced_waiting
+            && let Err(error) = self.forget_grok_at_rest(id, row.generation).await
+        {
+            self.note_retry(
+                id,
+                &format!("{error:#}"),
+                "could not note that a conversation report was lost; will retry",
+            );
+            return Disposition::Retry;
+        }
         let about = (report.conversation.clone(), report.source.clone());
         let about = (about.0.as_str(), about.1.as_str());
         let runtime_id = report.acknowledgment_runtime_id();
@@ -525,6 +539,7 @@ impl Supervisor {
                 source,
                 transcript_path: report.transcript_path,
                 hook_event_name: report.hook_event_name,
+                event_time: report.event_time,
                 ancestry: Some(anchored.to_vec()),
                 launch_generation: Some(row.generation),
             },
@@ -619,8 +634,20 @@ pub(crate) fn check_hook_report(
 /// back into their slots (unless a newer report has refilled a slot) and the
 /// pass for this directory ends.
 ///
+/// Grok's prompt and `Stop` are applied in the order they happened when both
+/// wait. A prompt selects only a conversation that was at rest (R-J5WYD), so a
+/// `Stop` that came just before it has to be known first. Otherwise the prompt
+/// goes first, since the `Stop` can belong to the conversation it selects.
+/// If a prompt or `Stop` was lost before any pass applied it, every report of
+/// this pass carries that news, so that no prompt is judged without it. A hook
+/// says so for one it replaced, and the last pass for one it couldn't put back.
+///
 /// All slots are taken before any is applied, and in [`Slot::TAKE_ORDER`],
-/// Grok's enrichment before its selection. That pairs them correctly with a
+/// Grok's prompt before its enrichment. Grok waits for the `Stop` hook before it
+/// submits a prompt queued behind the turn, so once that prompt can be taken,
+/// the `Stop` is in its slot or an earlier pass has it. The other way round, a
+/// pass could look for the `Stop` just too early and then take the prompt. The
+/// selection comes last. That pairs it correctly with a
 /// hook writing at the same time: Grok writes a selection before the
 /// enrichments that follow it, so whatever enrichment this pass takes, the
 /// selection it depends on (or a newer one) is already in its slot when the
@@ -634,7 +661,23 @@ pub(crate) fn check_hook_report(
 ///
 /// Generic over `apply` so the file handling can be tested without a
 /// supervisor, a store, or a terminal.
-pub(crate) async fn drain_session_dir<F, Fut>(dir: &Path, mut apply: F) -> Disposition
+pub(crate) async fn drain_session_dir<F, Fut>(dir: &Path, apply: F) -> Disposition
+where
+    F: FnMut(Result<HookReport, hook_report::ReadError>) -> Fut,
+    Fut: std::future::Future<Output = Disposition>,
+{
+    drain_slots(dir, |_| {}, apply).await
+}
+
+/// [`drain_session_dir`], calling `before_take` just before it looks into each
+/// slot. A hook can write at any of those points, and which report the pass
+/// then misses depends on the order it takes the slots in. A test can't hit
+/// them from outside.
+async fn drain_slots<F, Fut>(
+    dir: &Path,
+    mut before_take: impl FnMut(Slot),
+    mut apply: F,
+) -> Disposition
 where
     F: FnMut(Result<HookReport, hook_report::ReadError>) -> Fut,
     Fut: std::future::Future<Output = Disposition>,
@@ -648,6 +691,9 @@ where
         }
     };
     let mut has_report = names.iter().any(|name| is_report_slot(name));
+    let mut lost = names
+        .iter()
+        .any(|name| name.starts_with(hook_report::LOST_PREFIX));
     for name in &names {
         let path = dir.join(name);
         if let Some(rest) = name.strip_prefix(hook_report::TAKEN_PREFIX) {
@@ -657,7 +703,7 @@ where
             match slot {
                 Some(slot) => {
                     has_report = true;
-                    put_back(&path, &dir.join(slot.file_name())).await;
+                    lost |= put_back(&path, dir, slot).await;
                 }
                 None => {
                     let _ = tokio::fs::remove_file(&path).await;
@@ -682,6 +728,7 @@ where
             slot.name(),
             uuid::Uuid::new_v4()
         ));
+        before_take(slot);
         match tokio::fs::rename(&slot_path, &private).await {
             Ok(()) => taken.push((slot, private)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -691,15 +738,15 @@ where
                 // taken, so everything taken goes back for a later pass.
                 warn!(path = %slot_path.display(), %error, "could not take a waiting conversation report");
                 for (slot, private) in taken {
-                    put_back(&private, &dir.join(slot.file_name())).await;
+                    put_back(&private, dir, slot).await;
                 }
                 return Disposition::Retry;
             }
         }
     }
     taken.sort_by_key(|(slot, _)| Slot::DRAIN_ORDER.iter().position(|order| order == slot));
-    let mut pending = taken.into_iter();
-    while let Some((slot, private)) = pending.next() {
+    let mut waiting = Vec::new();
+    for (slot, private) in taken {
         let read_from = private.clone();
         let report = tokio::task::spawn_blocking(move || hook_report::read_report(&read_from))
             .await
@@ -709,6 +756,29 @@ where
                     "reading it panicked".to_string(),
                 ))
             });
+        waiting.push((slot, private, report));
+    }
+    let at = |wanted| waiting.iter().position(|(slot, ..)| *slot == wanted);
+    if let (Some(prompt), Some(enrichment)) = (at(Slot::Prompt), at(Slot::Enrichment))
+        && let (Ok(prompted), Ok(enriched)) = (&waiting[prompt].2, &waiting[enrichment].2)
+        && enriched.happened_before(prompted)
+    {
+        waiting.swap(prompt, enrichment);
+    }
+    // The first one has to carry it, so that it is known before anything is judged. The others carry it too because the
+    // first may be the `SessionStart` that starts the record, which then has yet to hear of the loss.
+    lost |= waiting
+        .iter()
+        .any(|(.., report)| report.as_ref().is_ok_and(|report| report.replaced_waiting));
+    let mut told = false;
+    for (.., report) in &mut waiting {
+        if let Ok(report) = report {
+            report.replaced_waiting = lost;
+            told = lost;
+        }
+    }
+    let mut pending = waiting.into_iter();
+    while let Some((slot, private, report)) = pending.next() {
         match apply(report).await {
             Disposition::Settled => {
                 if let Err(error) = tokio::fs::remove_file(&private).await {
@@ -716,12 +786,17 @@ where
                 }
             }
             Disposition::Retry => {
-                put_back(&private, &dir.join(slot.file_name())).await;
-                for (slot, private) in pending {
-                    put_back(&private, &dir.join(slot.file_name())).await;
+                put_back(&private, dir, slot).await;
+                for (slot, private, _) in pending {
+                    put_back(&private, dir, slot).await;
                 }
                 return Disposition::Retry;
             }
+        }
+    }
+    if told {
+        for name in Slot::DRAIN_ORDER.map(lost_name) {
+            let _ = tokio::fs::remove_file(dir.join(name)).await;
         }
     }
     Disposition::Settled
@@ -739,7 +814,7 @@ pub(super) async fn reports_settled(dir: &Path) -> bool {
     }
 }
 
-/// Only a rename into a public slot publishes a report. A temporary
+/// Only a file under a public slot's name is a published report. A temporary
 /// file may still be incomplete, or left by a hook that died.
 fn is_report_slot(name: &str) -> bool {
     Slot::TAKE_ORDER
@@ -760,16 +835,35 @@ fn error_kind_word(kind: ErrorKind) -> String {
 /// Return a taken report to its slot, unless a newer report has filled the
 /// slot since, in which case the newer one wins and the taken one goes.
 /// A hard link is the portable "rename unless the target exists".
-async fn put_back(taken: &Path, slot: &Path) {
-    match tokio::fs::hard_link(taken, slot).await {
+///
+/// Returns whether that lost a report whose loss matters
+/// ([`Slot::loss_matters`]). The hook that wrote the newer one found the slot
+/// empty, so it can't say so itself. The taken file then stays under
+/// [`lost_name`] until a pass has acted on it, even in another supervisor.
+async fn put_back(taken: &Path, dir: &Path, slot: Slot) -> bool {
+    let public = dir.join(slot.file_name());
+    match tokio::fs::hard_link(taken, &public).await {
         Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            if slot.loss_matters() {
+                // If this fails, the file is still a taken one, and the next pass tries again.
+                let _ = tokio::fs::rename(taken, dir.join(lost_name(slot))).await;
+                return true;
+            }
+        }
         Err(error) => {
-            warn!(path = %slot.display(), %error, "could not put a conversation report back for a later pass");
-            return;
+            warn!(path = %public.display(), %error, "could not put a conversation report back for a later pass");
+            return false;
         }
     }
     let _ = tokio::fs::remove_file(taken).await;
+    false
+}
+
+/// The one file that says a report for `slot` was lost. Losing another before a pass has acted on it adds nothing, so it
+/// replaces the first, which keeps the directory bounded.
+fn lost_name(slot: Slot) -> String {
+    format!("{}{}", hook_report::LOST_PREFIX, slot.name())
 }
 
 /// Whether a temporary file is old enough that no hook is still writing it.
@@ -926,6 +1020,8 @@ mod tests {
 
     fn report(vendor: ReportVendor, event: Option<&str>, conversation: &str) -> HookReport {
         HookReport {
+            event_time: None,
+            replaced_waiting: false,
             version: hook_report::FORMAT_VERSION,
             vendor,
             conversation: conversation.to_string(),
@@ -982,12 +1078,205 @@ mod tests {
         }
     }
 
+    /// Spec: after the selection, a waiting Grok prompt and `Stop` are applied
+    /// in the order they happened. Without both times the prompt goes first.
+    ///
+    /// Why: a prompt that Grok sends by itself right after a `Stop` must be
+    /// judged with that `Stop` known, or Restart moves to a conversation the
+    /// user left. A `Stop` that ends the prompt's own turn is refused unless
+    /// the prompt selected its conversation first (R-J5WYD).
+    #[farhelm_testtrace::test]
+    async fn a_pass_applies_grok_prompts_and_stops_in_the_order_they_happened() {
+        for (stop_time, prompt_time, expected) in [
+            (
+                Some("2027-01-02T05:46:52.5Z"),
+                Some("2027-01-02T05:46:53.3Z"),
+                ["select", "stop", "prompt"],
+            ),
+            (
+                Some("2027-01-02T05:46:58.2Z"),
+                Some("2027-01-02T05:46:53.3Z"),
+                ["select", "prompt", "stop"],
+            ),
+            (
+                None,
+                Some("2027-01-02T05:46:53.3Z"),
+                ["select", "prompt", "stop"],
+            ),
+        ] {
+            let state = farhelm_teststate::tempdir().expect("state dir");
+            let timed = |event, name, time: Option<&str>| HookReport {
+                event_time: time.map(str::to_owned),
+                ..report(ReportVendor::Grok, Some(event), name)
+            };
+            drop_report(state.path(), &timed("Stop", "stop", stop_time));
+            drop_report(
+                state.path(),
+                &timed("UserPromptSubmit", "prompt", prompt_time),
+            );
+            let dir = drop_report(state.path(), &timed("SessionStart", "select", None));
+            let seen = Mutex::new(Vec::new());
+            drain_session_dir(&dir, |report| {
+                seen.lock()
+                    .unwrap()
+                    .push(report.expect("readable").conversation);
+                async { Disposition::Settled }
+            })
+            .await;
+            assert_eq!(*seen.lock().unwrap(), expected);
+            assert!(names(&dir).is_empty(), "settled reports are deleted");
+        }
+    }
+
+    /// Every report a pass applies says whether a waiting prompt or `Stop` was
+    /// lost, whichever of them replaced it.
+    ///
+    /// Why: a lost `Stop` can make a prompt look like the user's return just as
+    /// a lost prompt can (R-J5WYD), and the prompt may be applied before the
+    /// `Stop` that says so. If the first one is the `SessionStart` that starts
+    /// the record of conversations at rest, only a later one can tell it.
+    #[farhelm_testtrace::test]
+    async fn a_pass_reports_a_lost_prompt_or_stop_first() {
+        for (again, expected) in [
+            (None, [false; 3]),
+            (Some("UserPromptSubmit"), [true; 3]),
+            (Some("Stop"), [true; 3]),
+        ] {
+            let state = farhelm_teststate::tempdir().expect("state dir");
+            let mut dir = None;
+            for event in ["SessionStart", "UserPromptSubmit", "Stop"]
+                .into_iter()
+                .chain(again)
+            {
+                dir = Some(drop_report(
+                    state.path(),
+                    &report(ReportVendor::Grok, Some(event), event),
+                ));
+            }
+            let seen = Mutex::new(Vec::new());
+            drain_session_dir(&dir.expect("a drop directory"), |report| {
+                seen.lock()
+                    .unwrap()
+                    .push(report.expect("readable").replaced_waiting);
+                async { Disposition::Settled }
+            })
+            .await;
+            assert_eq!(*seen.lock().unwrap(), expected, "{again:?}");
+        }
+    }
+
+    /// Two reports written one after the other while a pass takes the slots are
+    /// applied in that order, by this pass or the next. Specified: for a `Stop`
+    /// and then a prompt, and for a `SessionStart` and then either, written
+    /// just before the pass looks into any one of its slots.
+    ///
+    /// Why: Grok sends a queued prompt once the `Stop` before it is written. A
+    /// pass that looked for the `Stop` first could miss it, take the prompt, and
+    /// judge it as if the conversation had long been at rest (R-J5WYD). An
+    /// enrichment applied before its selection is refused and lost.
+    #[farhelm_testtrace::test]
+    async fn a_pass_takes_what_was_written_before_a_report_after_it() {
+        for events in [
+            ["Stop", "UserPromptSubmit"],
+            ["SessionStart", "UserPromptSubmit"],
+            ["SessionStart", "Stop"],
+        ] {
+            for boundary in Slot::TAKE_ORDER {
+                let state = farhelm_teststate::tempdir().expect("state dir");
+                // A pass takes slots only if its listing found a report. This one's slot is none of Grok's.
+                let dir = drop_report(
+                    state.path(),
+                    &report(ReportVendor::Claude, Some("SessionStart"), "waiting"),
+                );
+                let publish = |slot| {
+                    if slot == boundary {
+                        for (event, time) in events.into_iter().zip(["52.5", "53.3"]) {
+                            let report = HookReport {
+                                event_time: Some(format!("2027-01-02T05:46:{time}Z")),
+                                ..report(ReportVendor::Grok, Some(event), event)
+                            };
+                            drop_report(state.path(), &report);
+                        }
+                    }
+                };
+                let seen = Mutex::new(Vec::new());
+                let apply = |report: Result<HookReport, hook_report::ReadError>| {
+                    seen.lock()
+                        .unwrap()
+                        .push(report.expect("readable").conversation);
+                    async { Disposition::Settled }
+                };
+                drain_slots(&dir, publish, apply).await;
+                drain_session_dir(&dir, apply).await;
+                let mut seen = seen.into_inner().unwrap();
+                seen.retain(|name| name != "waiting");
+                assert_eq!(seen, events, "written before {boundary:?}");
+            }
+        }
+    }
+
+    /// A prompt or `Stop` that can't go back into its slot isn't forgotten.
+    /// Specified: a hook fills the slot while a pass holds the report and the
+    /// pass then has to retry; the newer report stays as the hook wrote it,
+    /// unmarked; the next pass hands it over marked, also if that one has to
+    /// retry again; once a pass settles it, the directory is empty and the next
+    /// report is unmarked.
+    ///
+    /// Why: the hook found the slot empty, so only the supervisor knows that a
+    /// report was lost. Were that lost too, a queued prompt could move Restart
+    /// to a conversation the user left (R-J5WYD).
+    #[farhelm_testtrace::test]
+    async fn a_report_that_cannot_go_back_marks_the_next_pass() {
+        for event in ["UserPromptSubmit", "Stop"] {
+            let state = farhelm_teststate::tempdir().expect("state dir");
+            let named = |name| report(ReportVendor::Grok, Some(event), name);
+            let dir = drop_report(state.path(), &named("old"));
+            drain_session_dir(&dir, |_| {
+                drop_report(state.path(), &named("new"));
+                async { Disposition::Retry }
+            })
+            .await;
+            let slot = named("new").slot();
+            let kept = hook_report::read_report(&dir.join(slot.file_name())).expect("readable");
+            assert_eq!(
+                (kept.conversation.as_str(), kept.replaced_waiting),
+                ("new", false)
+            );
+            for (retry, next) in [(true, "new"), (false, "new"), (false, "later")] {
+                if next == "later" {
+                    assert!(names(&dir).is_empty(), "{event}: {:?}", names(&dir));
+                    drop_report(state.path(), &named(next));
+                }
+                let seen = Mutex::new(Vec::new());
+                drain_session_dir(&dir, |report| {
+                    let report = report.expect("readable");
+                    seen.lock()
+                        .unwrap()
+                        .push((report.conversation, report.replaced_waiting));
+                    async move {
+                        if retry {
+                            Disposition::Retry
+                        } else {
+                            Disposition::Settled
+                        }
+                    }
+                })
+                .await;
+                assert_eq!(
+                    *seen.lock().unwrap(),
+                    [(next.to_string(), next == "new")],
+                    "{event}"
+                );
+            }
+        }
+    }
+
     /// Spec: a pass takes every waiting slot before it applies any, so a
     /// slot is already empty when an earlier report of the same pass is
     /// being applied.
     ///
     /// Why: a hook may write a selection and then its enrichment while a
-    /// pass is running. Taking all slots first, enrichment before selection,
+    /// pass is running. Taking all slots first, the selection last,
     /// means any enrichment the pass holds was preceded by a selection the
     /// pass also holds (or a newer one), so the enrichment is never judged
     /// against a stale selection and lost.

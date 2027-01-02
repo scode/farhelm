@@ -570,7 +570,8 @@ fn verdicts(log: &str, parent: &str) -> Verdicts {
                     found.foreign_committed.push(line.to_owned());
                 }
                 Some(ReportAdmission::Ignored) => found.foreign_ignored += 1,
-                None => {}
+                // The parent's own process, about another of its conversations. That is no child's report.
+                Some(ReportAdmission::Noted) | None => {}
             },
             "refused" => {
                 if entry.detail.contains(NOT_MAIN_CONVERSATION) {
@@ -1081,8 +1082,35 @@ async fn shell_out_phase(
     }
 }
 
-/// After both phases: the session must look exactly as Turn 1 left it, and no child's report may have been committed
-/// at any point, even one a later parent report then replaced.
+/// A capture without the one part that the parent's own later turns may move: the time Grok's conversation was last
+/// selected.
+///
+/// The parent is prompted again in every phase, and on Grok Build 2.x each of those prompts renews the selection time of
+/// the conversation it was sent in (R-AZTQ6). Comparing whole captures would therefore fail on the parent's own turns.
+/// Everything that decides what Restart resumes (session ID, transcript path, version, resumability) stays in the
+/// result, and so does a missing time, because no prompt removes one. A capture from any other vendor, or one that
+/// doesn't parse, comes back as it is and is compared exactly.
+fn without_selection_time(capture: &str) -> String {
+    let prefix = farhelm_proto::conversation::GROK_LOCATOR_PREFIX;
+    let Some(json) = capture.strip_prefix(prefix) else {
+        return capture.to_owned();
+    };
+    let Ok(mut locator) = serde_json::from_str::<serde_json::Value>(json) else {
+        return capture.to_owned();
+    };
+    if let Some(fields) = locator.as_object_mut()
+        && fields
+            .get("selected_at")
+            .is_some_and(|time| !time.is_null())
+    {
+        fields.remove("selected_at");
+    }
+    format!("{prefix}{locator}")
+}
+
+/// After both phases: the session must still resume what Turn 1 left it with, and no child's report may have been
+/// committed at any point, even one a later parent report then replaced. The only part of the capture allowed to move is
+/// Grok's selection time ([`without_selection_time`]).
 async fn check_unchanged(
     env: &DriftEnv<'_>,
     id: &str,
@@ -1101,10 +1129,12 @@ async fn check_unchanged(
     }
     // The resume command is compared but never printed: a launch command can carry a credential.
     let resume_changed = snapshot.resume_argv.as_deref() != Some(baseline.resume_argv.as_slice());
-    if snapshot.captured_conversation.as_deref() != Some(baseline.conversation.as_str())
-        || snapshot.restart_offer != RestartOffer::Resume
-        || resume_changed
-    {
+    let capture_changed = snapshot
+        .captured_conversation
+        .as_deref()
+        .map(without_selection_time)
+        != Some(without_selection_time(&baseline.conversation));
+    if capture_changed || snapshot.restart_offer != RestartOffer::Resume || resume_changed {
         return Err(anyhow::anyhow!(
             "the session no longer resumes Turn 1's conversation as it did (offer {:?}, capture {:?}, was {:?}, \
              resume command changed: {resume_changed})\nhook log tail:\n{}",
@@ -1454,6 +1484,32 @@ mod tests {
         let line = "1 acked grok:{\"version\":1, -\tcommitted gen=2 id=parent";
         assert!(verdicts(line, "parent").foreign_committed.is_empty());
         assert_eq!(verdicts(line, "other").foreign_committed.len(), 1);
+    }
+
+    /// The final check must let the parent's own prompts renew Grok's selection time and still catch a child that took
+    /// over the session. Specified: two Grok captures that differ only in `selected_at` compare equal; a different
+    /// session ID, transcript path or resumability, or a lost selection time, does not; another vendor's capture is
+    /// returned unchanged even when it has a field of that name.
+    #[farhelm_testtrace::test]
+    fn only_a_renewed_grok_selection_time_counts_as_unchanged() {
+        let grok = |id: &str, file: &str, seconds: Option<u64>, resumable: bool| {
+            let locator = serde_json::json!({
+                "version": 2,
+                "session_id": id,
+                "session_file": file,
+                "selected_at": seconds.map(|seconds| serde_json::json!({"seconds": seconds, "nanos": 0})),
+                "resumable": resumable,
+            });
+            without_selection_time(&format!("grok:{locator}"))
+        };
+        let before = grok("parent", "/s/parent", Some(1), true);
+        assert_eq!(before, grok("parent", "/s/parent", Some(2), true));
+        assert_ne!(before, grok("child", "/s/parent", Some(1), true));
+        assert_ne!(before, grok("parent", "/s/child", Some(1), true));
+        assert_ne!(before, grok("parent", "/s/parent", Some(1), false));
+        assert_ne!(before, grok("parent", "/s/parent", None, true));
+        let other = r#"omp:{"selected_at":{"seconds":1}}"#;
+        assert_eq!(without_selection_time(other), other);
     }
 
     /// A phase's verdicts must come from that phase's lines alone. Specified: the slice after an unchanged prefix is

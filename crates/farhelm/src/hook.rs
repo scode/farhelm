@@ -543,6 +543,8 @@ fn new_report(
         transcript_path,
         hook_event_name,
         agent_id,
+        event_time: None,
+        replaced_waiting: false,
         ancestry: None,
         ancestry_ended: None,
     }
@@ -852,14 +854,18 @@ fn parse_grok_payload(value: &serde_json::Value) -> Result<HookReport, &'static 
     )
     .map_err(|_| "invalid-grok-evidence")?;
 
-    Ok(new_report(
+    let mut report = new_report(
         ReportVendor::Grok,
         conversation,
         source.unwrap_or_default(),
         None,
         Some(serde_json::Value::String(event.to_string())),
         agent_id,
-    ))
+    );
+    // Only a `SessionStart` may put its time in the locator, where it means a selection. Every event's time also
+    // travels beside it, because the supervisor decides from it whether a prompt selects.
+    report.event_time = timestamp.map(str::to_owned);
+    Ok(report)
 }
 
 /// The one line a run leaves behind.
@@ -1566,11 +1572,19 @@ mod tests {
         .expect("the locator is JSON");
         assert_eq!(locator["selected_at"], serde_json::Value::Null);
 
-        let HookReport { conversation, .. } = parse_payload(
+        let HookReport {
+            conversation,
+            event_time,
+            ..
+        } = parse_payload(
             br#"{"sessionId":"a","hookEventName":"stop","timestamp":"2026-09-22T12:00:00.123456789+00:00","transcriptPath":"/tmp/a/updates.jsonl"}"#,
             ReportVendor::Grok,
         )
-        .expect("enrichment timestamps are validated but not persisted");
+        .expect("a later event's time is validated and kept beside the locator");
+        assert_eq!(
+            event_time.as_deref(),
+            Some("2026-09-22T12:00:00.123456789+00:00")
+        );
         let locator: serde_json::Value = serde_json::from_str(
             conversation
                 .strip_prefix("grok:")
@@ -2201,19 +2215,27 @@ mod tests {
         );
     }
 
-    /// Spec: Grok's `SessionStart` and its later events land in separate
-    /// slots, so a run of enrichments never replaces the selection.
+    /// Spec: Grok's `SessionStart`, prompts and `Stop`s land in separate
+    /// slots, so none of them replaces another kind.
     ///
     /// Why: Grok's enrichment is refused unless its selection is applied
-    /// first; while the supervisor is down, every prompt fires another
-    /// enrichment, and a single slot would lose the selection to them.
+    /// first; while the supervisor is down, every turn fires more events,
+    /// and a single slot would lose the selection to them. A prompt can
+    /// select as well (R-J5WYD), and its own turn's `Stop` always follows it.
     #[farhelm_testtrace::test]
     fn grok_selection_survives_later_enrichments() {
         let dir = tempfile::tempdir().expect("tempdir");
         let selection = br#"{"sessionId":"019a0000-0000-7000-8000-000000000001","hookEventName":"SessionStart","source":"new","timestamp":"2026-10-01T00:00:00Z"}"#;
         let enrichment =
             br#"{"sessionId":"019a0000-0000-7000-8000-000000000001","hookEventName":"Stop"}"#;
-        for payload in [&selection[..], &enrichment[..], &enrichment[..]] {
+        let prompt = br#"{"sessionId":"019a0000-0000-7000-8000-000000000001","hookEventName":"UserPromptSubmit"}"#;
+        for payload in [
+            &selection[..],
+            &prompt[..],
+            &enrichment[..],
+            &prompt[..],
+            &enrichment[..],
+        ] {
             run_with(
                 Some(credential(dir.path())),
                 Cursor::new(payload.to_vec()),
@@ -2228,7 +2250,7 @@ mod tests {
             .map(|entry| entry.expect("entry").file_name().into_string().unwrap())
             .collect();
         names.sort();
-        assert_eq!(names, ["enrichment.json", "selection.json"]);
+        assert_eq!(names, ["enrichment.json", "prompt.json", "selection.json"]);
     }
 
     /// Grok Build 2.x can report a native child's prompt on the same backend
@@ -2269,6 +2291,12 @@ mod tests {
             assert_eq!(child.word, "bad-payload", "{marker}");
             assert_eq!(child.detail, "subagent-report", "{marker}");
             assert_eq!(std::fs::read(&slot).unwrap(), original, "{marker}");
+            assert!(
+                !slot
+                    .with_file_name(hook_report::Slot::Prompt.file_name())
+                    .exists(),
+                "a child's prompt is never written: {marker}"
+            );
         }
     }
 

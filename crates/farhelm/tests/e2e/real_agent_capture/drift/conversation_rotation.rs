@@ -26,6 +26,8 @@
 //! checks are limited to what the standalone audits this category replaced pinned (Claude's report on `/clear` itself,
 //! Codex's `/new` lag until the next prompt, and the `source` each of those reports carries) plus what the harness
 //! rules state (R-PBPAY, R-EFH4B, R-XW9NN, R-YA6QK's Grok `/new` lag until the next prompt).
+//! For Grok Build the case ends with a `/resume` inside one process, which Grok reports only through the next prompt
+//! (R-J5WYD, [`return_by_prompt`]).
 //! For every other rotation the contract is only that the next prompt's turn commits the new conversation and Restart
 //! resumes it.
 //!
@@ -167,6 +169,10 @@ struct RotationSpec {
     busy: &'static [&'static str],
     /// The commands, run in order in one session.
     rotations: &'static [Rotation],
+    /// The command that returns to an earlier conversation by its ID where the vendor reports the return only with the
+    /// next prompt. It runs last, and its conversation has to be one the same process already loaded: Grok does report
+    /// the return to any other one.
+    returns_by_prompt: Option<&'static str>,
 }
 
 /// A rotation whose only contract is the next prompt's report.
@@ -205,6 +211,7 @@ fn rotation_spec(harness: LaunchHarness) -> Option<RotationSpec> {
         overlay: &[],
         busy: &[],
         rotations,
+        returns_by_prompt: None,
     };
     Some(match harness {
         // The replaced audit pinned `startup` at process start and `clear` on the command.
@@ -221,6 +228,7 @@ fn rotation_spec(harness: LaunchHarness) -> Option<RotationSpec> {
                     operation: Operation::Fresh,
                 }]
             },
+            returns_by_prompt: None,
         },
         // Codex reports `startup` again after `/new`, the reason nothing in Farhelm keys on `source`. Its rate-limit
         // notice can cover the composer after a reply; the replaced audit dismissed it the same way.
@@ -252,6 +260,7 @@ fn rotation_spec(harness: LaunchHarness) -> Option<RotationSpec> {
                     },
                 ]
             },
+            returns_by_prompt: None,
         },
         // Both commands show the same description; R-XW9NN defers either one's report to the next prompt. Muse 1.4.25
         // kept "Double checking (… esc to interrupt)" after its reply and its `Stop` on 2026-11-27, refused `/clear`
@@ -267,6 +276,7 @@ fn rotation_spec(harness: LaunchHarness) -> Option<RotationSpec> {
                     fresh("/new", "clear terminal and start a fresh session"),
                 ]
             },
+            returns_by_prompt: None,
         },
         // `/resume` follows `/new` and comes before `/fork`: it needs a second conversation to switch away from, and a
         // fork made earlier would list a row with the first conversation's own opening message beside it (OMP's
@@ -330,14 +340,17 @@ fn rotation_spec(harness: LaunchHarness) -> Option<RotationSpec> {
                 ]
             },
         ),
-        GrokBuild => plain(
-            const {
-                &[Rotation {
-                    before_prompt: OldCaptureStays,
-                    ..fresh("/new", "start a new session")
-                }]
-            },
-        ),
+        GrokBuild => RotationSpec {
+            returns_by_prompt: Some("/resume"),
+            ..plain(
+                const {
+                    &[Rotation {
+                        before_prompt: OldCaptureStays,
+                        ..fresh("/new", "start a new session")
+                    }]
+                },
+            )
+        },
         // `/new` is an alias that the menu resolves to `/clear (new)`; the canonical command is typed.
         Antigravity => {
             plain(const { &[fresh("/clear", "clear conversation and start a new one")] })
@@ -1196,6 +1209,158 @@ async fn rotate(
     }
 }
 
+/// Leave the current conversation with the first rotation's command, take a turn in the new one, return with
+/// `command` and the conversation's ID, and require the next prompt alone to make Restart follow. Restart must still
+/// offer the conversation in between just before that prompt is sent, and the hook log must show a prompt and no
+/// `SessionStart` for the returned one. If either fails, Grok has started to report the return itself, and R-J5WYD's
+/// prompt rule may no longer be needed.
+///
+/// All of it runs in one process, because only the return to a conversation that process has loaded goes unreported.
+/// The rotation's own wait before the seed gives the left conversation more than the five seconds of rest that R-J5WYD
+/// asks for. The prompt seeds a new word, so the recall after Restart can't be answered from an older reply on
+/// the screen or by the conversation in between. If this fails on the capture while the vendor answered, check whether
+/// Grok's `UserPromptSubmit` still carries the transcript path and time.
+#[allow(clippy::too_many_arguments)]
+async fn return_by_prompt(
+    term: &mut Terminal<'_>,
+    env: &DriftEnv<'_>,
+    profile: &Harness,
+    spec: &RotationSpec,
+    hook_witness: HookWitness,
+    id: &str,
+    log: &Path,
+    chain: &Chain,
+    // A reply that the conversation being returned to shows and the one in between doesn't.
+    shown: &str,
+    command: &'static str,
+) -> DriftResult {
+    let home = Capture::of(&chain.current)
+        .selector
+        .expect("a recalled conversation has a resume target");
+    let held = rotate(term, env, id, log, spec, &spec.rotations[0], chain).await?;
+    let between = code_word();
+    let away = seed(
+        term,
+        env,
+        id,
+        log,
+        &between,
+        hook_witness,
+        Some(home),
+        held.as_ref(),
+        true,
+    )
+    .await?;
+    wait_until_settled(term, env.client, id, spec.busy).await?;
+    if reply_on_screen(&term.host.screen_tail(SCREEN_BYTES), shown) {
+        return Err(anyhow::anyhow!(
+            "the left conversation was still on screen before {command}\n{}",
+            term.diagnostics()
+        )
+        .into());
+    }
+    let logged_before = read_log(log).lines().count();
+    let typed = format!("{command} {home}");
+    term.type_text(&typed, true).await?;
+    let deadline = tokio::time::Instant::now() + COMMAND_LIMIT;
+    let mut pressed: Option<tokio::time::Instant> = None;
+    loop {
+        let screen = term.host.screen_tail(SCREEN_BYTES);
+        term.check(&screen.to_lowercase(), true).await?;
+        if pressed.is_some() && reply_on_screen(&screen, shown) {
+            break;
+        }
+        if screen.contains(&typed) && pressed.is_none_or(|at| at.elapsed() >= KEY_RETRY) {
+            term.client.send_keys(term.channel, b"\r".to_vec()).await;
+            pressed = Some(tokio::time::Instant::now());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(anyhow::anyhow!(
+                "{command} never showed the earlier conversation\n{}",
+                term.diagnostics()
+            )
+            .into());
+        }
+        pace().await;
+    }
+    let left = Held {
+        command,
+        runtime: reported_runtime_identity(
+            away.captured_conversation
+                .as_deref()
+                .expect("an accepted turn has a conversation"),
+        ),
+    };
+    let word = code_word();
+    let returned = seed(
+        term,
+        env,
+        id,
+        log,
+        &word,
+        hook_witness,
+        Capture::of(&away).selector,
+        Some(&left),
+        true,
+    )
+    .await?;
+    if !Capture::of(&returned).returned_to(home) {
+        return Err(anyhow::anyhow!(
+            "the prompt after {command} selected a third conversation\nhook log tail:\n{}",
+            log_tail(log)
+        )
+        .into());
+    }
+    wait_until_settled(term, env.client, id, spec.busy).await?;
+    let text = read_log(log);
+    let runtime = reported_runtime_identity(
+        returned
+            .captured_conversation
+            .as_deref()
+            .expect("an accepted turn has a conversation"),
+    );
+    if !only_a_prompt_reported(text.lines().skip(logged_before), &runtime) {
+        return Err(anyhow::anyhow!(
+            "Grok did not report the return after {command} through a prompt alone\nhook log tail:\n{}",
+            tail_of(&text)
+        )
+        .into());
+    }
+    println!("{command}: the next prompt alone made Restart return to the earlier conversation");
+    let recall = Recall {
+        word: &word,
+        prompt: FORK_RECALL_PROMPT,
+    };
+    restart_and_recall(env, profile, id, log, &returned, recall, hook_witness).await?;
+    println!("{command}: Restart resumed the earlier conversation and recalled its newest word");
+    Ok(())
+}
+
+/// Whether the hook reported a prompt and no `SessionStart` for this conversation in these log lines.
+///
+/// The hook names its prompts and `Stop`s on the line, but not Grok's `SessionStart`, which alone carries a source of
+/// `new` or `load`. Without this, a `SessionStart` that Grok holds back until the prompt, as it does after `/new`, would
+/// move Restart and pass for the prompt rule.
+fn only_a_prompt_reported<'l>(lines: impl Iterator<Item = &'l str>, runtime: &str) -> bool {
+    let mut prompted = false;
+    for entry in lines
+        .filter_map(parse_log_line)
+        .filter(|entry| entry.word == "written")
+    {
+        let Some((reported, source)) = entry.about else {
+            continue;
+        };
+        if !hook_log_names_identity(reported, runtime) {
+            continue;
+        }
+        if matches!(source, "new" | "load") {
+            return false;
+        }
+        prompted |= entry.suffix == Some("event=UserPromptSubmit");
+    }
+    prompted
+}
+
 /// After the turn on the new conversation, where a replaced audit pinned it: the `source` of the accepted report that
 /// named the new conversation, judged on `text`, the hook log read right after that turn's capture was accepted.
 fn confirm(rotation: &Rotation, rotated: &SessionSnapshot, text: &str) -> DriftResult {
@@ -1331,6 +1496,7 @@ async fn rotate_session<'a>(
         current: first,
         latest_prompt: seed_prompt(&first_word),
     };
+    let mut newest_word = first_word;
     for rotation in spec.rotations {
         let command = rotation.command;
         let held = rotate(&mut term, env, id, &log, spec, rotation, &chain).await?;
@@ -1379,6 +1545,22 @@ async fn rotate_session<'a>(
         term = resumed_term;
         chain.current = resumed;
         chain.latest_prompt = recall.prompt.to_owned();
+        newest_word = word;
+    }
+    if let Some(command) = spec.returns_by_prompt {
+        return_by_prompt(
+            &mut term,
+            env,
+            profile,
+            spec,
+            hook_witness,
+            id,
+            &log,
+            &chain,
+            &format!("RECALL-{newest_word}"),
+            command,
+        )
+        .await?;
     }
     Ok(())
 }
@@ -1826,6 +2008,40 @@ mod tests {
         assert!(!capture(Some(old), RestartOffer::NotCaptured, None).holds("run-1"));
         assert!(!capture(Some(other), RestartOffer::NotCaptured, None).holds("run-1"));
         assert!(!capture(None, RestartOffer::NotCaptured, None).holds("run-1"));
+    }
+
+    /// The live return case passes only if Grok's prompt was the report that named the conversation. Specified: a written
+    /// prompt for it passes, with or without its `Stop`; a `SessionStart` for it fails, whichever came first; a `Stop`
+    /// alone, a prompt for another conversation and the supervisor's own verdict don't count as the prompt.
+    ///
+    /// Why: with the prompt rule broken, a `SessionStart` sent together with the prompt would still move Restart, and the
+    /// case would keep passing.
+    #[farhelm_testtrace::test]
+    fn only_a_prompt_report_proves_a_return_by_prompt() {
+        let (own, other) = ("019a0000-aaaa", "019a0000-bbbb");
+        let line = |word: &str, id: &str, source: &str, suffix: &str| {
+            format!("1 {word} grok:{{\"version\":1,\"session_id\":\"{id}\" {source}{suffix}")
+        };
+        let prompt = line("written", own, "-", "\tevent=UserPromptSubmit");
+        let stop = line("written", own, "-", "\tevent=Stop");
+        let load = line("written", own, "load", "");
+        let elsewhere = line("written", other, "-", "\tevent=UserPromptSubmit");
+        let other_start = line("written", other, "new", "");
+        let verdict = line("acked", own, "-", "\tcommitted gen=0");
+        for (lines, expected) in [
+            (vec![&prompt], true),
+            (vec![&other_start, &prompt, &verdict, &stop], true),
+            (vec![&load, &prompt, &stop], false),
+            (vec![&prompt, &load], false),
+            (vec![&stop, &elsewhere, &verdict], false),
+            (vec![], false),
+        ] {
+            assert_eq!(
+                only_a_prompt_reported(lines.iter().map(|line| line.as_str()), own),
+                expected,
+                "{lines:?}"
+            );
+        }
     }
 
     /// The hook writes a line for every callback, so only the supervisor's committed acknowledgment proves admission,

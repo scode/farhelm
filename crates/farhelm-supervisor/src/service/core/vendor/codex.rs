@@ -81,6 +81,7 @@ impl Supervisor {
         entry: Option<Arc<SessionEntry>>,
     ) -> Result<ReportAdmission, RequestError> {
         let ReportedConversation {
+            event_time: _,
             vendor: _,
             mut conversation,
             source,
