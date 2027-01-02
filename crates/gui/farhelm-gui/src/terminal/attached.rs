@@ -178,8 +178,9 @@
 //! through the focus coordinator as an element a press focuses ([`OnPress::Focus`]); the session view makes it home and
 //! hands it focus through [`focus::choose_terminal`] and its siblings, with [`AttachedTerminal::focus_handle`]. Keys
 //! reach its listener only after the keymap has had them, so a key some binding takes (an app shortcut that has its
-//! feature) never gets here. For every key that does, the listener asks the keymap whose it is
-//! ([`actions::terminal_key_owner`]) rather than deciding again itself:
+//! feature) never gets here. For every key that does, [`TerminalComposition::key`] asks the keymap whose it is
+//! ([`actions::terminal_key_owner`]). It shares the input method's state with [`TerminalInputHandler`] through
+//! the handler's weak reference to the view.
 //!
 //! - An app shortcut whose feature has no binding yet is dropped, press and repeats alike. It is Farhelm's, so it
 //!   must not reach the program in the meantime either.
@@ -587,13 +588,9 @@ pub struct AttachedTerminal {
     /// The attachment the stream last announced, which input is stamped with. Output, and so liveness, is always the
     /// latest announced attachment's, so this is the attachment the screen shows whenever the terminal is live.
     attachment: Option<Attachment>,
-    /// The input mapping's dead-key state across key presses. Forgotten whenever the terminal does not take input, so
-    /// a dead key pressed before focus moved away cannot change a key pressed after it came back.
-    composition: Composition,
-    /// The length, in UTF-16 units, of the text an input method is composing (its marked text), which is never drawn
-    /// and never sent; `None` while nothing is being composed. Kept beside `composition.marked`, which the input
-    /// mapping reads, through [`AttachedTerminal::set_marked`].
-    marked: Option<usize>,
+    /// The pending dead key and marked range. Forgotten on blur so a key pressed before focus moved away cannot
+    /// change a key pressed after it came back.
+    pub(super) composition: TerminalComposition,
     /// The focus state last reported to the program (mode 1004), for the attachment that is live now; `None` when
     /// nothing has been reported to it, or it is not asking for reports. See [`AttachedTerminal::report_focus`].
     reported_focus: Option<bool>,
@@ -804,12 +801,11 @@ impl AttachedTerminal {
             focus: cx.focus_handle().tab_stop(true),
             text_input: {
                 let owner = cx.weak_entity();
-                cx.new(|_| TerminalInputHandler { owner })
+                cx.new(|_| TerminalInputHandler::new(owner))
             },
             activation: None,
             attachment: None,
-            composition: Composition::default(),
-            marked: None,
+            composition: TerminalComposition::default(),
             reported_focus: None,
             window_focus: false,
             blink: None,
@@ -946,7 +942,7 @@ impl AttachedTerminal {
 
     /// The focused terminal still has a platform composition in progress.
     pub(crate) fn is_composing(&self, window: &Window) -> bool {
-        self.marked.is_some() && self.focus.is_focused(window)
+        self.composition.marked().is_some() && self.focus.is_focused(window)
     }
 
     /// The shown screen's text, as the renderer reads it from its paint cache; `None` before any screen is shown.
@@ -1592,13 +1588,7 @@ impl AttachedTerminal {
         if !self.focus.is_focused(window) {
             return;
         }
-        let route = match actions::terminal_key_owner(event) {
-            KeyOwner::App | KeyOwner::Terminal => KeyRoute::Nothing,
-            KeyOwner::Program => {
-                program_input(event, actions::THIS_PLATFORM, &mut self.composition)
-            }
-        };
-        match route {
+        match self.composition.key(event) {
             KeyRoute::Send(input) => {
                 cx.stop_propagation();
                 // Wait for the mapping above so an input method composing
@@ -2046,7 +2036,7 @@ impl AttachedTerminal {
 
     /// Only the grid itself can start a recording. A composing key belongs to the input method.
     pub(crate) fn voice_focused(&self, window: &Window, _cx: &App) -> bool {
-        self.focus.is_focused(window) && self.marked.is_none()
+        self.focus.is_focused(window) && self.composition.marked().is_none()
     }
 
     /// Only a live agent terminal is a destination. Even the main tab can be a shell, and a retained
@@ -2207,7 +2197,8 @@ impl AttachedTerminal {
             input: self.user_inputs,
             window: window.window_handle(),
             layer: layers::last_focus_layer(window, cx),
-            can_submit: !layers::focus_layer_open(window, cx) && self.marked.is_none(),
+            can_submit: !layers::focus_layer_open(window, cx)
+                && self.composition.marked().is_none(),
         })
     }
 
@@ -2227,7 +2218,7 @@ impl AttachedTerminal {
         // Typing and dialogs since Send leave a changed count or layer for `recording_input` to find. A composition the
         // user abandons before the upload finishes sends no input and leaves nothing, so look for one here too.
         if let attachments::SubmitGuard::Terminal(guard) = &mut guard {
-            guard.can_submit &= self.marked.is_none();
+            guard.can_submit &= self.composition.marked().is_none();
         }
         self.offer(vec![Offered::Recording(id, guard)], cx);
     }
@@ -2270,7 +2261,7 @@ impl AttachedTerminal {
         if may_submit
             && guard.can_submit
             && guard.input == self.user_inputs
-            && self.marked.is_none()
+            && self.composition.marked().is_none()
             && guard
                 .window
                 .update(cx, |_, window, cx| {
@@ -2357,8 +2348,7 @@ impl AttachedTerminal {
         self.window_focus = self.focus_in_active_window(window);
         self.report_focus(self.window_focus, cx);
         if !focused {
-            self.composition = Composition::default();
-            self.marked = None;
+            self.composition = TerminalComposition::default();
         }
         let blinks = focused
             && self.committed.as_ref().is_some_and(|view| {
@@ -2390,13 +2380,6 @@ impl AttachedTerminal {
     /// window coming to the front before that frame would report focus that no later draw of this terminal takes back.
     fn focus_in_active_window(&self, window: &Window) -> bool {
         !self.hidden && self.focus.is_focused(window) && window.is_window_active()
-    }
-
-    /// Record what an input method is composing: `Some(length)` while it composes, `None` once it commits or gives up.
-    /// The input mapping holds a composing key back from the program (`Composition::marked`), so both are set here.
-    fn set_marked(&mut self, marked: Option<usize>) {
-        self.marked = marked;
-        self.composition.marked = marked.is_some();
     }
 
     /// Tell the program that its terminal gained or lost focus, when it asked to hear about it (mode 1004), as the old
@@ -2604,12 +2587,12 @@ fn exit_text(exit: ExitState, row: Option<&SessionRow>) -> String {
 
 /// What becomes of a key that is the program's (see [`program_input`]).
 #[derive(Clone, Debug, PartialEq)]
-enum KeyRoute {
+pub(super) enum KeyRoute {
     /// Send these messages: the key itself, as the input mapping encodes it.
     Send(GridInput),
     /// Leave the key to the platform's text input: the listener lets it propagate, and whatever text it commits (the
     /// character it types, a dead-key composition, an input method's string) arrives once, through the terminal's input
-    /// handler ([`AttachedTerminal::replace_text_in_range`]).
+    /// handler ([`TerminalInputHandler`]).
     TextInput,
     /// Page through the history, -1 up and 1 down: Shift+PageUp or Shift+PageDown with more modifiers held, which the
     /// old app paged on too. The plain chords never get here: their bindings take them first.
@@ -5298,24 +5281,55 @@ impl AttachedTerminal {
 
 // ---- Text input ------------------------------------------------------------------------------------------------------
 
+/// A key and the text it produces can arrive through different callbacks. Keep the input mapping's dead key and
+/// the platform's marked range together so both callbacks see the same composition.
+#[derive(Default)]
+pub(super) struct TerminalComposition {
+    mapping: Composition,
+    marked: Option<usize>,
+}
+
+impl TerminalComposition {
+    /// Route a key after checking focus. Only [`KeyRoute::TextInput`] may keep propagating (see [`program_input`]).
+    pub(super) fn key(&mut self, event: &KeyDownEvent) -> KeyRoute {
+        match actions::terminal_key_owner(event) {
+            KeyOwner::App | KeyOwner::Terminal => KeyRoute::Nothing,
+            KeyOwner::Program => program_input(event, actions::THIS_PLATFORM, &mut self.mapping),
+        }
+    }
+
+    /// The platform measures its marked range in UTF-16 units. The terminal has no use for the text itself.
+    pub(super) fn marked(&self) -> Option<usize> {
+        self.marked
+    }
+
+    /// An empty mark ends the input method's composition. A dead key can still be waiting for its letter.
+    pub(super) fn mark_text(&mut self, text: &str) {
+        self.marked = (!text.is_empty()).then(|| text.encode_utf16().count());
+        self.mapping.marked = self.marked.is_some();
+    }
+
+    /// A commit ends both kinds of composition. Leaving a dead key pending would hold back the next Enter after
+    /// a composed `é`. Even a commit that bypassed key-down during a quick-launch sequence ends the composition,
+    /// though none of its text goes to the program (R-TWPXK).
+    pub(super) fn commit_text(&mut self, text: &str) -> Vec<GridInput> {
+        *self = Self::default();
+        committed_text(text)
+    }
+}
+
 impl AttachedTerminal {
-    /// Text the platform committed: the character a key typed, a finished dead-key sequence, an input method's string.
-    /// It ends any composition and dead-key sequence (left pending, the input mapping would hold back the next key
-    /// that sends a sequence, so Enter after a composed `é` would send nothing). A quick-launch sequence takes keys
-    /// before they reach the terminal, so commits that bypass key-down are dropped here.
+    /// Send the text the platform committed. Even without an attachment a commit ends the composition.
     fn commit_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.set_marked(None);
-        self.composition.dead_pending = false;
-        if !actions::key_capture_armed(cx)
-            && let Some(attachment) = self.attachment
-        {
-            self.send_user(attachment, committed_text(text), cx);
+        let group = self.composition.commit_text(text);
+        if let Some(attachment) = self.attachment {
+            self.send_user(attachment, group, cx);
         }
     }
 
     /// An input method is composing `text` (empty when it gave up): recorded, neither drawn nor sent.
     pub(crate) fn mark_text(&mut self, text: &str) {
-        self.set_marked((!text.is_empty()).then(|| text.encode_utf16().count()));
+        self.composition.mark_text(text);
     }
 
     /// A paste handed to the focused text input by the platform: the same as the app's own Paste
@@ -5330,12 +5344,44 @@ impl AttachedTerminal {
     }
 }
 
+/// The destination named by a frame's input handler. Hold the view weakly (R-R92HH) and ignore callbacks after
+/// that destination goes away. GPUI replaces the handler each frame, so a commit can go to a different
+/// handler from the one that took the mark.
+pub(super) trait TerminalInputTarget: 'static {
+    /// The target's composition while the target exists.
+    fn composition<'a>(&self, cx: &'a App) -> Option<&'a TerminalComposition>;
+    /// Update the marked range, or clear it for an empty string.
+    fn mark_text(&self, text: &str, cx: &mut App);
+    /// Give the commit to [`TerminalComposition::commit_text`] before delivering it.
+    fn commit_text(&self, text: &str, cx: &mut App);
+    /// Platform pastes have the same semantics as the Paste action, even for plain text.
+    fn paste_item(&self, item: &ClipboardItem, cx: &mut App);
+}
+
+impl TerminalInputTarget for WeakEntity<AttachedTerminal> {
+    fn composition<'a>(&self, cx: &'a App) -> Option<&'a TerminalComposition> {
+        Some(&self.upgrade()?.read(cx).composition)
+    }
+
+    fn mark_text(&self, text: &str, cx: &mut App) {
+        let _ = self.update(cx, |owner, _| owner.mark_text(text));
+    }
+
+    fn commit_text(&self, text: &str, cx: &mut App) {
+        let _ = self.update(cx, |owner, cx| owner.commit_text(text, cx));
+    }
+
+    fn paste_item(&self, item: &ClipboardItem, cx: &mut App) {
+        let _ = self.update(cx, |owner, cx| owner.paste_item(item, cx));
+    }
+}
+
 /// The terminal's input handler: where the platform's text input commits text (see "Input" in the module docs).
 ///
 /// A terminal has no document for an input method to edit, so this answers as an empty field with the caret at the
 /// end of whatever is being composed: no text to read back, no position on screen for the candidate window (the old
-/// app left it where the browser put it, too), and committed text goes straight to the program as typed text. Marked
-/// text (an input method's composition, a Mac dead key's accent) is recorded but neither drawn nor sent: showing it
+/// app left it where the browser put it, too), and the target takes commits as typed text. Only the length of marked
+/// text (an input method's composition, a Mac dead key's accent) is recorded. The text isn't drawn or sent. Showing it
 /// at the cursor was left out of the old app as not worth its complexity, and the migration keeps input method work
 /// to what GPUI gives (decided by the maintainer on 2026-11-12).
 ///
@@ -5344,22 +5390,18 @@ impl AttachedTerminal {
 /// terminal that was its own handler outlived its retirement by a frame, and with it its focus handle: focus stayed
 /// on a terminal nobody drew, the focus coordinator's recovery never ran, and the window was left with nothing
 /// focused (`session_pane`'s reset test caught it). Once the terminal is gone, every call here does nothing.
-struct TerminalInputHandler {
-    owner: WeakEntity<AttachedTerminal>,
+pub(super) struct TerminalInputHandler<T = WeakEntity<AttachedTerminal>> {
+    target: T,
 }
 
-impl TerminalInputHandler {
-    /// Run `f` on the terminal, if it still exists.
-    fn on_owner<R>(
-        &self,
-        cx: &mut Context<Self>,
-        f: impl FnOnce(&mut AttachedTerminal, &mut Context<AttachedTerminal>) -> R,
-    ) -> Option<R> {
-        self.owner.update(cx, f).ok()
+impl<T: TerminalInputTarget> TerminalInputHandler<T> {
+    /// Use one handler for the lifetime of the target so its identity is stable across redraws.
+    pub(super) fn new(target: T) -> Self {
+        Self { target }
     }
 }
 
-impl EntityInputHandler for TerminalInputHandler {
+impl<T: TerminalInputTarget> EntityInputHandler for TerminalInputHandler<T> {
     fn text_for_range(
         &mut self,
         _: Range<usize>,
@@ -5376,7 +5418,7 @@ impl EntityInputHandler for TerminalInputHandler {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        let caret = self.owner.upgrade()?.read(cx).marked.unwrap_or(0);
+        let caret = self.target.composition(cx)?.marked().unwrap_or(0);
         Some(UTF16Selection {
             range: caret..caret,
             reversed: false,
@@ -5384,12 +5426,12 @@ impl EntityInputHandler for TerminalInputHandler {
     }
 
     fn marked_text_range(&self, _: &mut Window, cx: &mut Context<Self>) -> Option<Range<usize>> {
-        let marked = self.owner.upgrade()?.read(cx).marked;
+        let marked = self.target.composition(cx)?.marked();
         marked.map(|length| 0..length)
     }
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.on_owner(cx, |owner, _| owner.set_marked(None));
+        self.target.mark_text("", cx);
     }
 
     fn replace_text_in_range(
@@ -5399,7 +5441,14 @@ impl EntityInputHandler for TerminalInputHandler {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.on_owner(cx, |owner, cx| owner.commit_text(text, cx));
+        // A quick-launch sequence takes the keys but can still produce a platform commit. End
+        // the composition on either target without typing that text into a terminal (R-TWPXK).
+        let text = if actions::key_capture_armed(cx) {
+            ""
+        } else {
+            text
+        };
+        self.target.commit_text(text, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -5416,11 +5465,11 @@ impl EntityInputHandler for TerminalInputHandler {
         // that letter only while it sees a mark, and its commit clears the mark.
         let sequence = actions::key_capture_armed(cx) && actions::THIS_PLATFORM == Platform::Linux;
         let text = if sequence { "" } else { new_text };
-        self.on_owner(cx, |owner, _| owner.mark_text(text));
+        self.target.mark_text(text, cx);
     }
 
     fn paste(&mut self, item: ClipboardItem, _: &mut Window, cx: &mut Context<Self>) {
-        self.on_owner(cx, |owner, cx| owner.paste_item(&item, cx));
+        self.target.paste_item(&item, cx);
     }
 
     fn bounds_for_range(
