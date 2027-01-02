@@ -430,6 +430,11 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Code cleanup
 
+- **Keep the session when its agent is replaced.** Switch every kind of Replace, `farhelm agent replace` included, to
+  the operation that keeps the session, its terminal tabs and its draft and swaps only the agent. Remove the old way,
+  which starts a second session and deletes the first. This is the last milestone. Effort:
+  `efforts/replace-agent-in-place.md`. Plan: `plans/queue/keep-session-on-replace.md`.
+
 ### Turning rules into structure
 
 A 2026-10-19 assessment of about 530 recent product fixes found that most were an agent missing a rule, written as prose
