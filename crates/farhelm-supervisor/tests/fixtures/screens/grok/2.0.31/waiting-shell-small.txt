@@ -1,0 +1,24 @@
+
+  /t/f/0/a/waiti… 25k / 256k │ [Dashboard]
+
+
+     ❯ Use your shell tool to    9:47 PM
+       run exactly this
+       command, then stop:
+       sleep 3 && echo
+
+   ◆ Run sleep the…   19s ⇣25.5k [↓][stop]
+
+  ┃  ›  Run sleep then write marker file
+  ┃  │ sleep 3 &&·
+  ┃  ┆ echo capture-done > marker.txt
+  ┃  → narrow scope
+  ┃  2 (●) Yes, proceed
+  ┃  3 (○) No, reject (type to add feedb
+  ┃  4 (○) Never allow: echo
+  ┃    (○) Yes, and don't ask again for
+  ┃        anything (always-approve
+  ┃        mode)
+
+  2/4:select  │  Tab:next option [unified]
+

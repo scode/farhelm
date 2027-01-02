@@ -301,17 +301,17 @@ The `screen_status` category checks the status Farhelm reads from an agent's scr
 reads the screen the way the supervisor's sampler does, and also asks the supervisor for the session's listed status and
 trust flags, so a case checks both what the screen reader concludes and that it reaches the session list. Its harness
 list comes from the supervisor: every agent whose screen reader recognizes its screens, and every one whose
-workspace-trust question it recognizes. A non-ignored unit test fails when the two drift apart. Claude, Codex, Muse and
-Antigravity each start untrusted in a fresh directory, where their trust question must read as a recognized question,
-list the session as Waiting and raise its trust flag (and, for Claude, the Claude-only flag), and keep doing so for ten
-seconds, so that a layout the agent redraws within that time is checked too. The question is never answered. Claude's
-trust lives in a private copy of its configuration, Codex gets a private `CODEX_HOME` and a fresh git repository, Muse
-launches Guarded, and Antigravity gets an empty trusted-workspace list for that process only. Claude, Codex and Muse
-then each start a trusted session. The composer must read as a recognized Idle, and a turn must read as Working, be
-listed as Running, and return to Idle. On Claude and Codex the turn runs a slow shell command that needs approval, and
-the approval dialog must read as Waiting, with no trust flag raised, before the case approves it and the command writes
-its file. Claude then asks a question through `AskUserQuestion`, which must read as Waiting. The case dismisses it
-unanswered.
+workspace-trust question it recognizes. A non-ignored unit test fails when the two drift apart. Claude, Codex, Muse,
+Grok and Antigravity each start untrusted in a fresh directory, where their trust question must read as a recognized
+question, list the session as Waiting and raise its trust flag (and, for Claude, the Claude-only flag), and keep doing
+so for ten seconds, so that a layout the agent redraws within that time is checked too. The question is never answered.
+Claude's trust lives in a private copy of its configuration, Codex gets a private `CODEX_HOME` and a fresh git
+repository, Muse launches Guarded, Grok's private copy of its configuration starts with no trusted folder, and
+Antigravity gets an empty trusted-workspace list for that process only. Claude, Codex and Muse then each start a trusted
+session. The composer must read as a recognized Idle, and a turn must read as Working, be listed as Running, and return
+to Idle. On Claude and Codex the turn runs a slow shell command that needs approval, and the approval dialog must read
+as Waiting, with no trust flag raised, before the case approves it and the command writes its file. Claude then asks a
+question through `AskUserQuestion`, which must read as Waiting. The case dismisses it unanswered.
 
 Muse completes a text turn, asks a question through `request_user_input` and, after the case interrupts the question and
 sees Idle again, asks to run `touch sample.txt`. Both dialogs must read and list as Waiting with neither trust flag
@@ -319,12 +319,17 @@ raised. The case ends there to avoid sending any key to the shell approval. The 
 Muse's model picker. This trusted launch alone uses `--approval-mode untrusted --approval-judge off --disable-sandbox`
 so Muse asks the user and avoids starting its own sandbox inside the test's systemd scope.
 
+Grok answers its trust question in that private copy and starts with `--permission-mode default`, because Guarded would
+let Grok's own reviewer approve the command. It runs the same slow shell command behind an approval, asks a question
+with its question tool, which the case answers with the selected choice, and then plans a one-line file under `/plan`.
+The plan waiting for approval must read as Waiting. The case ends there and leaves the plan unapproved.
+
 Claude opens its transcript view (Ctrl+O) and both Claude and Codex open the model picker. Each must read as a
 recognized overlay while the listed status stays Idle across several samples. Checking overlays last keeps a misread
-overlay from hiding other failures. The trusted sessions spend three turns on Muse, one on Codex and two on Claude. The
-untrusted launches spend none. The supervisor samples every 250 ms in these cases instead of every two seconds, so that
-a short Working state is sampled before it ends. Each case prints every change it sees in the reading and the listed
-status, with the screen's last rows, so a failure shows what came before it.
+overlay from hiding other failures. The trusted sessions spend three turns on Muse and Grok, one on Codex and two on
+Claude. The untrusted launches spend none. The supervisor samples every 250 ms in these cases instead of every two
+seconds, so that a short Working state is sampled before it ends. Each case prints every change it sees in the reading
+and the listed status, with the screen's last rows, so a failure shows what came before it.
 
 The `subagent_rejection` category checks that children of the session's agent cannot take over its conversation, for the
 six agents whose capture accepts reports only from the session's own agent process: Claude, Codex, Muse, OMP, Grok and

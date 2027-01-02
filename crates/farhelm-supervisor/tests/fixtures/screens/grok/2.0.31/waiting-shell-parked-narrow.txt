@@ -1,0 +1,30 @@
+
+  /t/f/0/a/waiting/w2             25k / 256k │ [Dashboard]
+ ┌                                                        ┐
+ │                                                        │
+ │   ❯ Use your shell tool to run exactly this   9:37 PM  │
+ │     command, then stop: sleep 8 && echo                │
+ │     capture-done > marker.txt                          │
+ │                                                        │
+ └                                                        ┘
+
+     ◆ Skill demoskill
+     ◆ Running sleep 8s then write capture-done marker
+
+
+   ◆ Sleep 8s then write capture-d…   47s ⇣25.7k [↓][stop]
+
+  ┃
+  ┃  ›  Sleep 8s then write capture-done marker
+  ┃  │ sleep 8 && echo capture-done > marker.txt
+  ┃  → narrow scope
+  ┃
+  ┃  2 (●) Yes, proceed
+  ┃  3 (○) No, reject (type to add feedback)
+  ┃  4 (○) Never allow: echo
+  ┃    (○) Yes, and don't ask again for anything
+  ┃        (always-approve mode)
+  ┃
+
+  Tab:permission  │  Ctrl+e:collapse thinking    [unified]
+

@@ -1,0 +1,24 @@
+
+  /t/f/0/a/waiti… 25k / 256k │ [Dashboard]
+
+
+     ❯ Use your shell tool to    9:47 PM
+       run exactly this
+       command, then stop:
+       sleep 3 && echo
+
+     I'll run that command       9:47 PM
+     now.
+
+     ◆ Ran sleep 3 && echo capture-done…
+
+     Turn cancelled because a permission
+     prompt was dismissed in 23s.
+
+
+  ╭──────────────────────────────────────╮
+  │ ❯                                    │
+  ╰──────────────────── Grok 4.7 (high) ─╯
+
+  Shift+Tab:mode                 [unified]
+

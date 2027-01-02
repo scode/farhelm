@@ -1,0 +1,42 @@
+
+  /t/f/0/a/waiting/w1                                                                                      29k / 256k │ [Dashboard]
+
+
+       Pick red or blue.
+     ❯ maybe green
+
+
+     Worked for 9.9s
+
+
+     ❯ Create a file hello.txt containing hi. Keep the plan to two lines, ask nothing.                                    9:42 PM
+
+
+     I'll write a two-line plan to create hello.txt with hi.                                                              9:42 PM
+
+     ◆ CreatePlan
+
+     Worked for 6.6s
+
+     Plan approved · plan mode off · active permission mode: ask
+
+     ◆ Searched tools TodoWrite (1 result)
+
+     ◆ Create hello.txt +1
+
+       1  hi
+
+
+   ◆ Running Write `/tmp/farhelm-tmp/00000000-0000-4000-8000-000000000000/agents/waiting/w1/hello.txt` 3.1s      7.9s ⇣29.0k [stop]
+
+  ┃
+  ┃  ›  Allow Edit to /tmp/farhelm-tmp/00000000-0000-4000-8000-000000000000/agents/waiting/w1/hello.txt?
+  ┃
+  ┃  2 (○) Yes, allow edits in w1/ and memory for this session
+  ┃  3 (●) Yes
+  ┃  4 (○) No, reject (type to add feedback)
+  ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+  ┃
+
+  2/4:select  │  Tab:next option  │  Ctrl+c:cancel  │  Esc:scrollback                                                     [unified]
+

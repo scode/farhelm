@@ -48,6 +48,22 @@ capture for that agent, even after the agent has been upgraded. Before taking ne
 publication in any of that agent's version directories, not only the installed version's. The fixture tests refuse a
 version with an unfinished publication or a title without its screen.
 
+## Grok Build screens, captured by hand
+
+The tool does not drive Grok. Its screens under `grok/` were captured with `scripts/agent-tui.py`
+(`.agents/real-agent-tui.md`), and re-capturing them after an upgrade works the same way. What to know before you do:
+
+- Give Grok a private `GROK_HOME`: a copy of your `config.toml`, a symlink to your `auth.json` (a copied login can go
+  stale when Grok refreshes it), and everything else fresh. Grok saves settings and folder trust in that directory.
+- Start it as `grok --no-leader --permission-mode default`. With `auto`, Grok's own reviewer approves most commands and
+  no approval appears.
+- It asks about folder trust only if its home holds a hook, so put any hook file in `hooks/` for that screen.
+- Capture at 133 columns and at a narrow width. Name screens captured at 170 columns `*-sidebar`: Grok shows a list of
+  sessions beside the conversation from about 140 columns, and the repaint test uses that name to pick the width.
+- Cover an approval, a question and a plan approval, each also after Escape or Tab moved the keyboard away from it.
+- The capture tool's `Scrubber` does not know a hand-made run's directory. Grok also clips paths anywhere, so look for
+  partial home paths and names of your own skills by eye.
+
 ## What a run touches
 
 - A few short turns per agent. Claude runs with `--model sonnet` in its default permission mode; Codex runs with its

@@ -24,9 +24,9 @@
 
 use super::screen_reader::{
     Reading, SAMPLE_TAIL_BYTES, SampleCounts, Screen, ScreenState, has_screen_rules_for_test,
-    reader_for, recognizes_trust_prompt_for_test, workspace_trust_prompt,
+    reader_for_harness, recognizes_trust_prompt_for_test, workspace_trust_prompt,
 };
-use farhelm_proto::{AgentKind, LaunchHarness};
+use farhelm_proto::LaunchHarness;
 use farhelm_terminal_emulator::{Collected, Emulator, FeedMode, Size, trim_screen_tail};
 use std::fs::File;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -39,21 +39,18 @@ use std::time::Instant;
 const EXPECTED_STATES: &[&str] = &["working", "waiting", "idle", "unknown"];
 
 /// Harnesses represented by real or explicitly derived screen fixtures.
-const HARNESSES: &[&str] = &["claude", "codex", "muse"];
+const HARNESSES: &[&str] = &["claude", "codex", "grok", "muse"];
 /// These harnesses have anchored Waiting screens without an activity reader
 /// for ordinary output. Their fixtures still go through state and repaint checks.
 const TRUST_ONLY_HARNESSES: &[&str] = &["antigravity"];
 
-/// The agent kind for a directory in either of the fixture harness lists.
-fn agent_kind(harness: &str) -> AgentKind {
-    launch_harness(harness).agent_kind()
-}
-
-/// The launch harness a fixture directory's screens were captured from.
+/// The launch harness a fixture directory's screens were captured from. The
+/// `grok` screens are Grok Build's; the retired Grok has no reader to check.
 fn launch_harness(harness: &str) -> LaunchHarness {
     match harness {
         "claude" => LaunchHarness::Claude,
         "codex" => LaunchHarness::Codex,
+        "grok" => LaunchHarness::GrokBuild,
         "muse" => LaunchHarness::Muse,
         "antigravity" => LaunchHarness::Antigravity,
         other => panic!("no launch harness for harness {other:?}"),
@@ -233,16 +230,16 @@ fn has_activity_contract(fixture: &ScreenFixture) -> bool {
     fixture.harness != "muse" || fixture.version != "1.4.10-R6427.1"
 }
 
-/// What `kind`'s reader concludes from a screen tail and title, asked the way
+/// What a `harness` session's reader concludes from a screen tail and title, asked the way
 /// the sampler asks once a run has history and the screen just changed: the
 /// one way every test here reads a screen, so that they all hold the readers
 /// to the same sampling state.
-fn read_as_sampled(kind: AgentKind, text: &str, title: &str) -> Reading {
+fn read_as_sampled(harness: LaunchHarness, text: &str, title: &str) -> Reading {
     let counts = SampleCounts {
         samples: 9,
         unchanged_streak: 0,
     };
-    reader_for(kind).read(counts, &Screen { text, title })
+    reader_for_harness(harness).read(counts, &Screen { text, title })
 }
 
 /// Whether `text` holds something shaped like an email address: a local part
@@ -449,8 +446,27 @@ fn screen_fixtures_are_well_formed_and_cover_every_live_state() {
     }
 }
 
-/// No committed screen carries an email address, an absolute home path, or
-/// a URL into the capture machine or its private network.
+/// Whether `text` names a place on the capture machine: a home directory, a
+/// directory under `/srv` (where a machine can keep shared agent files), or a
+/// scratch directory of this project whose ID isn't the made-up one captures
+/// use. An agent clips long paths, so the start of one is enough, and whatever
+/// is visible of a scratch ID has to be the start of the made-up one.
+fn contains_local_path(text: &str) -> bool {
+    const MADE_UP_ID: &str = "00000000-0000-4000-8000-000000000000";
+    ["/home/", "/Users/", "/root/", "/srv/"]
+        .iter()
+        .any(|prefix| text.contains(prefix))
+        || text.split("/farhelm-tmp/").skip(1).any(|rest| {
+            let id = rest
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                .next()
+                .unwrap_or_default();
+            !MADE_UP_ID.starts_with(id)
+        })
+}
+
+/// No committed screen carries an email address, a path on the capture
+/// machine, or a URL into it or its private network.
 ///
 /// Why it matters: the repository is public, and agent screens routinely
 /// print account emails, home directories, and custom status lines. The
@@ -471,14 +487,38 @@ fn screen_fixtures_carry_no_personal_data() {
                 "fixture {} contains a URL into the capture machine or its network",
                 fixture.path.display()
             );
-            for prefix in ["/home/", "/Users/", "/root/"] {
-                assert!(
-                    !text.contains(prefix),
-                    "fixture {} contains an absolute home path ({prefix})",
-                    fixture.path.display()
-                );
-            }
+            assert!(
+                !contains_local_path(text),
+                "fixture {} contains a path on the capture machine",
+                fixture.path.display()
+            );
         }
+    }
+}
+
+/// The path detector flags the capture machine's places, also clipped ones,
+/// and leaves their replacements alone.
+///
+/// Why it matters: Grok clips long paths in its title, and captures made by
+/// hand don't go through the capture tool's scrubber. Review once found a
+/// clipped scratch ID and a shared agent directory that the earlier check for
+/// home directories had let through.
+#[test]
+fn screen_fixtures_path_detector_matches_local_places_only() {
+    for local in [
+        "/home/alice/x",
+        "Read `/srv/agents/ski…",
+        "Write `/tmp/farhelm-tmp/3b798… - grok",
+        "Write `/tmp/farhelm-tmp/0abc1… - grok",
+    ] {
+        assert!(contains_local_path(local), "{local}");
+    }
+    for neutral in [
+        "/work/project/.demo/skills",
+        "/tmp/farhelm-tmp/00000000-0000-4000-8000-000000000000/w1",
+        "/tmp/farhelm-tmp/00000…",
+    ] {
+        assert!(!contains_local_path(neutral), "{neutral}");
     }
 }
 
@@ -583,7 +623,7 @@ fn screen_fixtures_email_detector_matches_addresses_only() {
 fn screen_fixtures_read_as_the_state_they_were_captured_in() {
     let mut failures = Vec::new();
     for fixture in load_fixtures().into_iter().filter(has_activity_contract) {
-        let kind = agent_kind(&fixture.harness);
+        let harness = launch_harness(&fixture.harness);
         let expected = match fixture.expected.as_str() {
             "working" => ScreenState::Working,
             "waiting" => ScreenState::Waiting,
@@ -591,7 +631,7 @@ fn screen_fixtures_read_as_the_state_they_were_captured_in() {
             _ => ScreenState::Unknown,
         };
         let text = trim_screen_tail(&fixture.screen, SAMPLE_TAIL_BYTES);
-        let reading = read_as_sampled(kind, text, &fixture.title);
+        let reading = read_as_sampled(harness, text, &fixture.title);
         if reading.state != expected || !reading.anchored {
             failures.push(format!(
                 "{} {} {}-{}: expected {expected:?}, read {:?}{}",
@@ -641,7 +681,7 @@ fn claude_background_wait_screen_becomes_idle_after_the_turn_finishes() {
         "fixture premise: waiting line exists"
     );
     let text = trim_screen_tail(&finished, SAMPLE_TAIL_BYTES);
-    let reading = read_as_sampled(AgentKind::Claude, text, &fixture.title);
+    let reading = read_as_sampled(LaunchHarness::Claude, text, &fixture.title);
     assert_eq!(reading.state, ScreenState::Idle);
     assert!(reading.anchored);
 }
@@ -668,7 +708,7 @@ fn codex_working_widget_alone_reads_real_screens_as_working() {
             continue;
         }
         let text = trim_screen_tail(&fixture.screen, SAMPLE_TAIL_BYTES);
-        let reading = read_as_sampled(AgentKind::Codex, text, "");
+        let reading = read_as_sampled(LaunchHarness::Codex, text, "");
         assert_eq!(
             reading.state,
             ScreenState::Working,
@@ -697,11 +737,15 @@ fn codex_working_widget_alone_reads_real_screens_as_working() {
 // exactly the characters agents draw (box drawing, block elements, spinners,
 // emoji, wide CJK), including whether each row still fits on its row: a row
 // the emulator drew wider than the capture's 133 columns would wrap, and its
-// text would no longer match.
+// text would no longer match. Grok's sidebar screens are the exception: they
+// were captured at 170 columns, because Grok shows no sidebar at 133.
 
 /// The terminal width the capture tool uses (`scripts/capture-agent-screens.py`,
 /// `TERMINAL_COLUMNS`); a screen's height is its number of rows.
 const CAPTURE_COLUMNS: u16 = 133;
+
+/// The width the `*-sidebar` screens were captured at by hand.
+const SIDEBAR_COLUMNS: u16 = 170;
 
 /// The capture tool's stand-in for the host name tmux reported as a pane's
 /// title before a program set one (the screens captured before November
@@ -751,7 +795,11 @@ fn screen_fixtures_read_the_same_from_the_emulator() {
         );
         let rows: Vec<&str> = fixture.screen.lines().collect();
         let size = Size {
-            columns: CAPTURE_COLUMNS,
+            columns: if fixture.scenario.ends_with("-sidebar") {
+                SIDEBAR_COLUMNS
+            } else {
+                CAPTURE_COLUMNS
+            },
             lines: u16::try_from(rows.len()).expect("rows"),
         };
         let mut emulator = Emulator::new(size, 0);
@@ -770,14 +818,14 @@ fn screen_fixtures_read_the_same_from_the_emulator() {
             ));
             continue;
         }
-        let kind = agent_kind(&fixture.harness);
+        let harness = launch_harness(&fixture.harness);
         let captured = read_as_sampled(
-            kind,
+            harness,
             trim_screen_tail(&fixture.screen, SAMPLE_TAIL_BYTES),
             &fixture.title,
         );
         let painted = read_as_sampled(
-            kind,
+            harness,
             &emulator.screen_tail(SAMPLE_TAIL_BYTES),
             emulator.title(),
         );
@@ -801,34 +849,37 @@ fn screen_fixtures_read_the_same_from_the_emulator() {
     );
 }
 
-/// Settings names the agents a waiting-for-answer alert covers from `AgentKind::waiting_alert_support`, and an alert
+/// Settings names the agents a waiting-for-answer alert covers from `LaunchHarness::waiting_alert_support`, and an alert
 /// follows only what the screen readers report as Waiting. This pins that answer to the captured screens the readers
 /// are tested against, so the Settings wording cannot promise alerts the readers never produce, or omit ones they do.
-/// Whether a Waiting screen is the trust question is the kind's own reader's verdict (`trust_prompt`), not the fixture's
-/// file name. A kind with no captured screens counts as none: a reader that learned to read Waiting before any screen
-/// of it was captured would pass here unnoticed until its first capture.
-/// Specified: for every agent kind, a captured Waiting screen its reader does not take for the trust question means
+/// Whether a Waiting screen is the trust question is the harness's own reader's verdict (`trust_prompt`), not the
+/// fixture's file name. A harness with no captured screens counts as none: a reader that learned to read Waiting before
+/// any screen of it was captured would pass here unnoticed until its first capture.
+/// Specified: for every launch harness, a captured Waiting screen its reader does not take for the trust question means
 /// questions and approvals; Waiting screens that are all the trust question mean workspace trust only; no captured
 /// Waiting screen means none; and that is what `waiting_alert_support` answers.
 ///
-/// A direct-integration kind has no screen and so no captured screens: its waits are the permission requests and forms
+/// A direct integration has no screen and so no captured screens: its waits are the permission requests and forms
 /// of its protocol, read exactly rather than by a screen reader, so this pin does not apply to it.
 #[test]
 fn waiting_alert_support_matches_the_captured_waiting_screens() {
     use farhelm_proto::WaitingAlertSupport;
     let fixtures = load_fixtures();
-    for &kind in AgentKind::ALL {
-        match kind.stream_kind() {
+    for &harness in LaunchHarness::ALL {
+        match harness.agent_kind().stream_kind() {
             farhelm_proto::StreamKind::Grid => {}
             farhelm_proto::StreamKind::DirectAgent => continue,
         }
         let waiting: Vec<&ScreenFixture> = fixtures
             .iter()
-            .filter(|fixture| agent_kind(&fixture.harness) == kind && fixture.expected == "waiting")
+            .filter(|fixture| {
+                launch_harness(&fixture.harness) == harness && fixture.expected == "waiting"
+            })
             .collect();
         // The tail the sampler hands the reader, as the other fixture tests read it.
         let trust = |fixture: &&ScreenFixture| {
-            reader_for(kind).trust_prompt(trim_screen_tail(&fixture.screen, SAMPLE_TAIL_BYTES))
+            reader_for_harness(harness)
+                .trust_prompt(trim_screen_tail(&fixture.screen, SAMPLE_TAIL_BYTES))
         };
         let captured = if waiting.iter().any(|fixture| !trust(fixture)) {
             WaitingAlertSupport::QuestionsAndApprovals
@@ -837,7 +888,7 @@ fn waiting_alert_support_matches_the_captured_waiting_screens() {
         } else {
             WaitingAlertSupport::WorkspaceTrustOnly
         };
-        assert_eq!(kind.waiting_alert_support(), captured, "{kind:?}");
+        assert_eq!(harness.waiting_alert_support(), captured, "{harness:?}");
     }
 }
 
@@ -872,7 +923,7 @@ fn trust_prompt_rules_match_the_captured_trust_screens() {
             assert!(
                 workspace_trust_prompt(
                     Some(harness),
-                    reader_for(harness.agent_kind()),
+                    reader_for_harness(harness),
                     trim_screen_tail(&fixture.screen, SAMPLE_TAIL_BYTES),
                 ),
                 "{} is not read as the trust question",
@@ -882,19 +933,21 @@ fn trust_prompt_rules_match_the_captured_trust_screens() {
     }
 }
 
-/// The live drift tests drive an activity session of each harness whose kind `has_screen_rules_for_test` says has screen
+/// The live drift tests drive an activity session of each harness `has_screen_rules_for_test` says has screen
 /// rules, and require its composer, turns and dialogs to read as anchored states. This pins that answer to the captured
 /// activity screens.
 ///
-/// Why it matters: the drift tests take their harness list from this answer, so a kind answered wrongly would either
+/// Why it matters: the drift tests take their harness list from this answer, so a harness answered wrongly would either
 /// get a live check its reader cannot pass, or never have its screens checked against the live agent.
 ///
-/// Specified: for every agent kind, the seam answers true exactly when the kind has a directory of captured activity
-/// screens (`HARNESSES`); kinds with only trust screens, and kinds with none, answer false.
+/// Specified: for every launch harness, the seam answers true exactly when it has a directory of captured activity
+/// screens (`HARNESSES`); harnesses with only trust screens, and those with none, answer false.
 #[test]
 fn screen_rules_match_the_captured_activity_screens() {
-    for &kind in AgentKind::ALL {
-        let captured = HARNESSES.iter().any(|harness| agent_kind(harness) == kind);
-        assert_eq!(has_screen_rules_for_test(kind), captured, "{kind:?}");
+    for &harness in LaunchHarness::ALL {
+        let captured = HARNESSES
+            .iter()
+            .any(|directory| launch_harness(directory) == harness);
+        assert_eq!(has_screen_rules_for_test(harness), captured, "{harness:?}");
     }
 }

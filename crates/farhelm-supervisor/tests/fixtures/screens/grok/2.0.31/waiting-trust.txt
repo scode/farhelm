@@ -1,0 +1,42 @@
+
+  /t/f/0/a/waiting/w5
+
+
+
+
+
+                                                           ⠀⠀⠀⠀⢀⣠⣴⣦⣄⡀⠀⠀⠀⠀
+                                                           ⠀⣀⣤⣶⣿⣿⣿⣿⣿⣿⣶⣤⣀⠀
+                                                           ⠀⣿⣶⣤⣀⠀⠀⠀⠀⠀⠀⢠⣿⠀
+                                                           ⠀⣿⣿⣿⣿⣷⣦⠀⠀⠀⣰⣿⣿⠀
+                                                           ⠀⣿⣿⣿⣿⣿⣿⠀⠀⣰⣿⣿⣿⠀
+                                                           ⠀⠉⠛⠿⣿⣿⣿⠀⣼⣿⠿⠛⠉⠀
+                                                           ⠀⠀⠀⠀⠈⠙⠻⠞⠋⠁⠀⠀⠀⠀
+
+
+                                            Do you trust the contents of this directory?
+                               /tmp/farhelm-tmp/00000000-0000-4000-8000-000000000000/agents/waiting/w5
+
+                                      Grok Build may run or modify contents in this directory,
+                                                       posing security risks.
+
+                                                    Yes, proceed                 y
+                                                    No, quit                     n
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                       Grok Build  2.0.31 [unified]
+

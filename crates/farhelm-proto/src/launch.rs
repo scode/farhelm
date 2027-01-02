@@ -489,6 +489,37 @@ impl LaunchHarness {
         true
     }
 
+    /// Which prompts Settings can list for this agent (R-GY219). The supervisor's
+    /// `agent_kind::screen_fixtures` tests compare this answer with captured waits
+    /// so the list keeps up when a reader learns a new prompt.
+    ///
+    /// Asked of the launch harness, not the integration kind, because Grok Build
+    /// and the retired Grok share a kind and only Grok Build's screens are read.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub const fn waiting_alert_support(self) -> crate::WaitingAlertSupport {
+        use crate::WaitingAlertSupport;
+        match self {
+            // Direct agents report waiting requests over their protocol.
+            Self::Claude
+            | Self::Codex
+            | Self::Muse
+            | Self::GrokBuild
+            | Self::CodexDirect
+            | Self::ClaudeDirect
+            | Self::AntigravityAcp => WaitingAlertSupport::QuestionsAndApprovals,
+            Self::Antigravity => WaitingAlertSupport::WorkspaceTrustOnly,
+            Self::Goose
+            | Self::Grok
+            | Self::Pi
+            | Self::Omp
+            | Self::Cursor
+            | Self::OpenCode
+            | Self::Bash
+            | Self::Zsh
+            | Self::Custom => WaitingAlertSupport::None,
+        }
+    }
+
     /// The supervisor integration a structured launch of this harness runs
     /// under.
     ///

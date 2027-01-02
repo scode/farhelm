@@ -75,8 +75,8 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
   choices and declarations before compilation.
 - R-KAHKF: Bash and Zsh run `bash`/`zsh` from PATH after the ordinary launch setup; their Farhelm argument slot stays
   empty and they get no resume command or agent option.
-- R-EQPCN: Grok's dedicated agent kind keeps its ownership policy across helm and supervisor storage; status comes from
-  the generic classifier and conversation capture from its reporter.
+- R-EQPCN: Grok's dedicated agent kind keeps its ownership policy across helm and supervisor storage; conversation
+  capture comes from its reporter, and the stored launch tells Grok Build from old Grok for reading status (R-R817Q).
 - R-YPZ4N: Antigravity (TUI) launches `agy` with optional `--model`/`--effort`, new requests default to `--mode auto`,
   YOLO is `--dangerously-skip-permissions`, Custom uses the submitted words, and named starts and Restart use
   `--conversation`.

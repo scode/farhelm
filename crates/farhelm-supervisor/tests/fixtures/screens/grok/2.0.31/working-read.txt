@@ -1,0 +1,42 @@
+
+  /t/f/0/a/waiting/w1                                                                                        0 / 256k │ [Dashboard]
+
+
+     ❯ Use your shell tool to run exactly this command, then stop: sleep 8 && echo capture-done > marker.txt              9:37 PM
+
+
+     I'll load the session skill, then run the exact command you specified.                                               9:37 PM
+
+     ◆ Skill demoskill
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   ⠸ Running Read `/work/project/.demo/skills/demoskill/SKILL.md` 0.1s                                                   14s [stop]
+
+  ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯                                                                                                                             │
+  ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────── Grok 4.7 (high) ─╯
+
+  Shift+Tab:mode  │  Ctrl+c:cancel  │  Ctrl+x:shortcuts                                                                   [unified]
+

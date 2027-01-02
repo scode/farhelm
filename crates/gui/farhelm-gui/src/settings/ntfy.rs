@@ -337,7 +337,7 @@ fn waiting_coverage(lead: &str) -> String {
     let named = |support: WaitingAlertSupport| -> Vec<&'static str> {
         LaunchHarness::BUILT_INS
             .iter()
-            .filter(|harness| harness.agent_kind().waiting_alert_support() == support)
+            .filter(|harness| harness.waiting_alert_support() == support)
             .map(|harness| harness.display_name())
             .collect()
     };
@@ -392,7 +392,7 @@ pub(super) fn waiting_search_synonyms() -> Vec<&'static str> {
     waiting_terms(
         LaunchHarness::BUILT_INS
             .iter()
-            .map(|harness| harness.agent_kind().waiting_alert_support()),
+            .map(|harness| harness.waiting_alert_support()),
     )
 }
 
@@ -1692,11 +1692,11 @@ mod tests {
     }
 
     /// The prompt list all three surfaces should show, independent of their wording for blocked reports.
-    const DETECTED_PROMPTS: &str = "questions and approvals in Codex, Codex (Farhelm), Claude Code, Claude (Farhelm), Muse Code and Antigravity (Farhelm). \
+    const DETECTED_PROMPTS: &str = "questions and approvals in Codex, Codex (Farhelm), Claude Code, Claude (Farhelm), Muse Code, Grok Build 2.x and Antigravity (Farhelm). \
                                    In Antigravity, only folder-trust prompts.";
 
     /// Pin the switch's exact wording so adding a built-in or changing its coverage requires a deliberate
-    /// review of what Settings promises. Both Codex and Claude agents, Muse Code and Antigravity (Farhelm) appear in
+    /// review of what Settings promises. Both Codex and Claude agents, Muse Code, Grok Build 2.x and Antigravity (Farhelm) appear in
     /// `LaunchHarness::BUILT_INS` order for questions and approvals. Only the terminal version of Antigravity
     /// appears for folder trust alone. Even an unnamed agent can report itself blocked, which shows as
     /// waiting but has its own alert switch.

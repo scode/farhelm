@@ -1,0 +1,45 @@
+                                       │
+  + New Agent                  [Hide]  │  /t/f/0/a/waiting/w3                                                                                                 31k / 256k
+                                       │
+  Projects                        [+]  │
+  No Projects yet                      │     ❯ Use your shell tool to run exactly this command, then stop: sleep 8 && echo capture-done > marker.txt           9:37 PM
+                                       │
+  Sessions                             │
+  Today                                │     I'll load the session skill, then run the command you specified.                                                  9:37 PM
+ ▏: Use your shell tool to r… bg  now  │
+                                       │     ◈ Explored SKILL.md, ran 1 command
+                                       │
+                                       │     The command finished with exit code 0.                                                                            9:40 PM
+                                       │
+                                       │     Worked for 2m43s
+                                       │
+                                       │
+                                       │     ❯ Start this command in the background with your shell tool and finish your turn right away without waiting:      9:41 PM
+                                       │       sleep 45
+                                       │
+                                       │
+                                       │     Starting sleep 45 in the background and ending the turn immediately.                                              9:41 PM
+                                       │
+                                       │     ◈ Explored SKILL.md, ran 1 command
+                                       │
+                                       │     sleep 45 is running in the background.                                                                            9:41 PM
+                                       │
+                                       │     Worked for 18s
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │   ▾ Tasks 1
+                                       │   : Run Background sleep for 45 seconds                                                                                      3s
+                                       │
+                                       │  ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+                                       │  │ ❯                                                                                                                          │
+                                       │  ╰───────────────────────────────────────────────────────────────────────────────────────── Grok 4.7 (high) · always-approve ─╯
+                                       │
+  Search Ctrl + r                      │  Shift+Tab:mode  │  Ctrl+x:shortcuts                                                                                  [unified]
+                                       │
