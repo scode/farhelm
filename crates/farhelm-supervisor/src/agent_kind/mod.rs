@@ -53,14 +53,16 @@
 //!   `LaunchHarness::require_offered` to check new requests. Existing Cursor
 //!   sessions, OpenCode, Bash and Zsh all run as `AgentKind::Generic`.
 //!   Grok Build 2.x and old Grok share `AgentKind::Grok`. The stored
-//!   launch distinguishes the two for report admission, Restart and the
-//!   silent-hook warning. See the helm's `agent_requests::agent_label`
+//!   launch distinguishes the two for report admission, Restart, the
+//!   silent-hook warning and the screen reader (`reader_for_launch`): only
+//!   Grok Build's work, rest, folder trust, approvals, questions and plan
+//!   approvals are recognized. See the helm's `agent_requests::agent_label`
 //!   (R-Y95TV) for how a listing distinguishes launches that share an
 //!   integration.
 //!   Muse shares Claude's positional capture and has its own screen reader
 //!   for work, rest, workspace trust, questions, shell approvals and the
-//!   model picker. `AgentKind::waiting_alert_support` in the proto crate
-//!   tells Settings which waits each integration can report.
+//!   model picker. `LaunchHarness::waiting_alert_support` in the proto crate
+//!   tells Settings which waits each agent can report.
 //! - **When Restart becomes available.** `AgentKind::display_name` and
 //!   `AgentKind::restart_readiness` in the `farhelm-proto` crate root: the
 //!   agent's name for people and the moment it normally reports a

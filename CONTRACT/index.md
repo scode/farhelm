@@ -202,6 +202,12 @@ paths = ["crates/farhelm-supervisor/src/agent_kind/grok.rs","crates/farhelm-supe
 open = ["crates/farhelm-supervisor/src/service/capture/INTERNALS.md"]
 
 [[trigger]]
+name = "screen-reader-choice"
+question = "Does a session still get the screen reader its stored launch calls for, and does the reading still mean what the status rules say?"
+paths = ["crates/farhelm-supervisor/src/agent_kind/screen_reader.rs"]
+open = ["crates/farhelm-supervisor/src/service/status/CONTRACT.md","crates/farhelm-supervisor/src/service/status/INTERNALS.md"]
+
+[[trigger]]
 name = "running-sessions"
 question = "Could a session started by an older farhelm, or a resumed conversation, hand this build something it no longer accepts, or reach a path this change moves or deletes?"
 paths = ["crates/farhelm/src/**","crates/farhelm-supervisor/src/launch.rs","crates/farhelm-supervisor/src/agent_kind/**","crates/farhelm-supervisor/src/procs.rs","crates/farhelm-supervisor/src/procs/**","crates/farhelm-supervisor/src/pi_extension.rs","crates/farhelm-supervisor/assets/**","crates/farhelm-supervisor/src/hook_report.rs","crates/farhelm-supervisor/src/version_lock.rs","crates/farhelm-supervisor/src/session_hold.rs","crates/farhelm-supervisor/src/app_bundle.rs","crates/farhelm-supervisor/src/service/core/host_restart.rs","crates/farhelm-supervisor/src/service/core/host_handover.rs","crates/farhelm-supervisor/src/service/core/host_reclaim.rs","crates/farhelm-supervisor/src/hosts/terminal.rs","crates/farhelm-helm/src/units.rs","crates/farhelm-helm/units/**","scripts/install.sh","crates/terminal-host/**","crates/agent-host/**","crates/farhelm-supervisor/src/direct_agent/**","crates/farhelm-supervisor/src/service/core/direct_agents.rs","crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/**"]
@@ -256,6 +262,11 @@ reason = "R-DMFXM distinguishes the original clipboard size from the terminal's 
 file = "CONTRACT/attachments.md"
 kind = "summary"
 reason = "when an uploaded path is shown and not typed, in the summary wording the maintainer approved for R-FSQB0, R-PGWZB and R-ZQQ17, takes the part just past the 5.0 KB summary cap"
+
+[[allowance]]
+file = "CONTRACT/harness-grok.md"
+kind = "summary"
+reason = "two Grok generations in one part, with Grok Build's Waiting rule and accepted Restart gaps in the summary, take it just past the 5.0 KB summary cap"
 
 [[allowance]]
 file = "CONTRACT/keyboard-focus.md"

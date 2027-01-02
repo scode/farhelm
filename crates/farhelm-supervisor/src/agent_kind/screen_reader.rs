@@ -8,7 +8,7 @@
 //! unseen — is derived from what a [`ScreenReader`] concluded about those
 //! captures. The shared layer consumes readings and nothing else: it holds
 //! no per-harness knowledge, and a harness differs from another only in
-//! which reader [`reader_for`] hands out.
+//! which reader [`reader_for_launch`] hands out.
 //!
 //! Two kinds of evidence exist, and a [`Reading`] records which one it
 //! rests on:
@@ -58,6 +58,7 @@
 
 use super::{codex_working, is_codex_composer_padding};
 use farhelm_proto::AgentKind;
+use unicode_width::UnicodeWidthChar as _;
 
 /// Read only a vendor's permission footer, never its transcript or slash-command output.
 ///
@@ -155,7 +156,7 @@ pub fn status_line_yolo_for_test(
     )
 }
 
-/// Read workspace trust for an explicitly declared launch or its activity kind.
+/// Read workspace trust for an explicitly declared launch or its session's own reader.
 ///
 /// The launch-harness route preserves hints for existing Muse launches. Command
 /// and legacy launches retain their kind's reader; unrelated Generic command
@@ -502,27 +503,80 @@ pub(crate) fn reader_for(kind: AgentKind) -> &'static dyn ScreenReader {
         | AgentKind::Goose
         | AgentKind::Pi
         | AgentKind::Omp
+        // Two different programs share this kind, so the kind alone cannot pick
+        // a reader: Grok Build gets its own in `reader_for_launch`.
         | AgentKind::Grok
         | AgentKind::Custom
         | AgentKind::Generic => &GenericReader,
     }
 }
 
+/// The reader for one session, which is what the sampler uses.
+///
+/// Usually that is its kind's reader ([`reader_for`]). Grok is why the stored
+/// launch has a say: Grok Build 2.x and the retired Grok 1.x share
+/// `AgentKind::Grok` but are different programs with different screens. The
+/// rules were written against Grok Build, so only a session known to run it
+/// gets them. Old Grok, and a Grok session whose stored launch does not say
+/// which one it runs, stay on change counting.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn reader_for_launch(
+    harness: Option<farhelm_proto::LaunchHarness>,
+    kind: AgentKind,
+) -> &'static dyn ScreenReader {
+    use farhelm_proto::LaunchHarness;
+    match harness {
+        Some(LaunchHarness::GrokBuild) => &GrokBuildReader,
+        Some(
+            LaunchHarness::Claude
+            | LaunchHarness::ClaudeDirect
+            | LaunchHarness::Codex
+            | LaunchHarness::CodexDirect
+            | LaunchHarness::Goose
+            | LaunchHarness::Grok
+            | LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp
+            | LaunchHarness::Muse
+            | LaunchHarness::Pi
+            | LaunchHarness::Omp
+            | LaunchHarness::Cursor
+            | LaunchHarness::OpenCode
+            | LaunchHarness::Bash
+            | LaunchHarness::Zsh
+            | LaunchHarness::Custom,
+        )
+        | None => reader_for(kind),
+    }
+}
+
+/// The reader a new launch of `harness` gets, for tests that start from the
+/// harness rather than from a stored session.
+#[cfg(any(test, feature = "test-seams"))]
+pub(crate) fn reader_for_harness(
+    harness: farhelm_proto::LaunchHarness,
+) -> &'static dyn ScreenReader {
+    reader_for_launch(Some(harness), harness.agent_kind())
+}
+
 // ---------------------------------------------------------------------
 // Test seams: the readers as the drift tests see them
 // ---------------------------------------------------------------------
 
-/// What `kind`'s reader concludes from a live screen, read the way the supervisor's ticker reads it: the last
-/// [`SAMPLE_TAIL_BYTES`] of `raw_screen` after trailing whitespace is trimmed, and the title only when the reader asks
-/// for one ([`ScreenReader::wants_title`]). For the live drift tests, which capture a real agent's whole screen and need
+/// What the reader for a `harness` session concludes from a live screen, read the way the supervisor's ticker reads
+/// it: the last [`SAMPLE_TAIL_BYTES`] of `raw_screen` after trailing whitespace is trimmed, and the title only when
+/// the reader asks for one ([`ScreenReader::wants_title`]). For the live drift tests, which capture a real agent's whole screen and need
 /// what the session listing cannot show them: whether the reading rests on recognized content (`anchored`), and the
 /// [`ScreenState::Unknown`] a menu or viewer reads as, which the sampler drops instead of storing.
 ///
 /// The counts are a run's first sample (no history, no comparison yet), so an unanchored answer is change counting's
 /// conservative working reading. A test that cares about change counting reads the wire status instead.
 #[cfg(any(test, feature = "test-seams"))]
-pub fn read_screen_for_test(kind: AgentKind, raw_screen: &str, title: &str) -> Reading {
-    read_as_ticker(reader_for(kind), raw_screen, title)
+pub fn read_screen_for_test(
+    harness: farhelm_proto::LaunchHarness,
+    raw_screen: &str,
+    title: &str,
+) -> Reading {
+    read_as_ticker(reader_for_harness(harness), raw_screen, title)
 }
 
 /// [`read_screen_for_test`] for any reader, so the unit tests can show the title gating with a reader built to make it
@@ -538,11 +592,11 @@ fn read_as_ticker(reader: &dyn ScreenReader, raw_screen: &str, title: &str) -> R
     reader.read(first_sample, &Screen { text, title })
 }
 
-/// Whether `kind`'s reader recognizes its agent's screens ([`ScreenReader::has_screen_rules`]): the kinds whose live
-/// screens the drift tests expect to read anchored as working and idle.
+/// Whether a `harness` session's reader recognizes its agent's screens ([`ScreenReader::has_screen_rules`]): the
+/// harnesses whose live screens the drift tests expect to read anchored as working and idle.
 #[cfg(any(test, feature = "test-seams"))]
-pub fn has_screen_rules_for_test(kind: AgentKind) -> bool {
-    reader_for(kind).has_screen_rules()
+pub fn has_screen_rules_for_test(harness: farhelm_proto::LaunchHarness) -> bool {
+    reader_for_harness(harness).has_screen_rules()
 }
 
 /// Whether the sampler can recognize a workspace-trust question on a session launched with `harness`: the harnesses
@@ -551,7 +605,7 @@ pub fn has_screen_rules_for_test(kind: AgentKind) -> bool {
 /// Mirrors [`workspace_trust_prompt`]'s dispatch rather than asking the kind's reader alone, since that dispatch is
 /// what the sampler runs: Muse has its own rule, plain shells, custom commands and directly integrated agents never
 /// carry the hint (a directly integrated agent has no screen; its questions arrive as protocol events), and every other
-/// harness goes through its kind's reader.
+/// harness goes through the reader its sessions get ([`reader_for_launch`]).
 #[cfg(any(test, feature = "test-seams"))]
 #[warn(clippy::wildcard_enum_match_arm)]
 pub fn recognizes_trust_prompt_for_test(harness: farhelm_proto::LaunchHarness) -> bool {
@@ -567,7 +621,7 @@ pub fn recognizes_trust_prompt_for_test(harness: farhelm_proto::LaunchHarness) -
         | LaunchHarness::Pi
         | LaunchHarness::Omp
         | LaunchHarness::Cursor
-        | LaunchHarness::OpenCode => reader_for(harness.agent_kind()).has_trust_prompt_rules(),
+        | LaunchHarness::OpenCode => reader_for_harness(harness).has_trust_prompt_rules(),
         LaunchHarness::Bash
         | LaunchHarness::Zsh
         | LaunchHarness::Custom
@@ -606,7 +660,7 @@ fn any_contains(lines: &[&str], needle: &str) -> bool {
 // Change counting alone
 // ---------------------------------------------------------------------
 
-/// Change counting alone: every kind without a dedicated reader.
+/// Change counting alone: every session without a dedicated reader.
 struct GenericReader;
 
 impl ScreenReader for GenericReader {}
@@ -1314,9 +1368,344 @@ fn codex_has_composer(lines: &[&str]) -> bool {
         .all(|line| line.starts_with(char::is_whitespace) || is_codex_composer_padding(line))
 }
 
+// ---------------------------------------------------------------------
+// Grok Build (observed on 2.0.31)
+// ---------------------------------------------------------------------
+
+/// Grok Build's reader.
+///
+/// Grok asks in three shapes, and each one takes over the bottom of the
+/// screen:
+///
+/// - A tool approval or a question is a card, a block of rows that start with
+///   a heavy bar (`┃`), drawn where the composer normally is with only the
+///   key-hint footer below it. It stays there when the user moves the keyboard
+///   to the transcript, so which keys the footer names says nothing about it.
+/// - A plan waiting for approval fills the pane, and the composer under it says
+///   `plan approval` in its bottom border.
+/// - The folder-trust question is a startup screen with neither composer nor
+///   card.
+///
+/// At every other time the composer is the last thing above the footer. That
+/// is what keeps a quoted card from reading as a question: Grok draws the
+/// transcript above the composer, never below it, and a draft stays inside the
+/// composer's box.
+///
+/// The title leads with a Braille spinner while a turn runs. It does so while a
+/// question is open too, which is why the cards are checked first. Grok also
+/// puts `⚠ Action required - ` in front of it for an approval (not for a
+/// question), but that is deliberately not waiting evidence: in a terminal
+/// without focus Grok blinks those words on and off about twice a second, and
+/// the other half of the blink looks exactly like work. A session read from
+/// them would flip between waiting and running, and each flip would count as a
+/// new question. They only stop a screen with no recognized card from reading
+/// idle.
+///
+/// The user can reorder or empty Grok's title, so the status row above the
+/// composer (`⠙ Waiting for response… 0.3s … [stop]`) is a second working sign.
+///
+/// Accepted gaps: Grok's minimal mode, a form an MCP server asks for and the
+/// panel for cancelling a turn were never captured. They read as whatever is
+/// at the bottom of the screen, or by change counting when that is nothing
+/// known.
+struct GrokBuildReader;
+
+/// The label a plan waiting for approval puts at the end of the composer's
+/// bottom border. The same border names the model and the permission mode.
+const GROK_PLAN_APPROVAL_BORDER: &str = " · plan approval ─╯";
+
+/// How far a card's bar may sit from the left edge of the conversation pane.
+/// Grok 2.0.31 draws it 2 columns in and the transcript's text 5 columns in, so
+/// a card copied into a reply does not qualify.
+const GROK_CARD_INDENT: usize = 2;
+
+/// The indent of the rows Grok keeps directly above the composer: a turn's
+/// status row and the list of background tasks. Transcript text starts further
+/// in, so a reply that repeats such a row does not count as one.
+const GROK_STATUS_INDENT: usize = 3;
+
+impl ScreenReader for GrokBuildReader {
+    /// The folder-trust question, which Grok 2.0.31 shows before its composer
+    /// when it starts in a folder it does not know and hooks are in play.
+    ///
+    /// It names the folder, warns, offers two choices and ends the screen with
+    /// the product's version. Every part is required, in that order, with
+    /// nothing below, so a reply about the prompt cannot pass and the question
+    /// is over as soon as anything else is drawn. In a narrow terminal Grok
+    /// clips the sentences at the right edge instead of wrapping them, so a row
+    /// may hold only the start of one. Which choice is selected shows in color
+    /// alone and does not matter here.
+    fn trust_prompt(&self, text: &str) -> bool {
+        const QUESTION: &str = "Do you trust the contents of this directory?";
+        const QUESTION_STEM: &str = "Do you trust the contents";
+        let lines = content_lines(text);
+        let [above @ .., yes, no, version] = lines.as_slice() else {
+            return false;
+        };
+        let is_choice = |line: &str, words: [&str; 3]| line.split_whitespace().eq(words);
+        let Some(question) = above.iter().rposition(|line| {
+            let line = line.trim();
+            line.starts_with(QUESTION_STEM) && QUESTION.starts_with(line)
+        }) else {
+            return false;
+        };
+        is_choice(yes, ["Yes,", "proceed", "y"])
+            && is_choice(no, ["No,", "quit", "n"])
+            && version
+                .trim_start()
+                .strip_prefix("Grok Build")
+                .is_some_and(|rest| rest.trim_start().starts_with(|c: char| c.is_ascii_digit()))
+            && above[question + 1..].iter().any(|line| {
+                line.trim_start()
+                    .starts_with("Grok Build may run or modify")
+            })
+    }
+
+    fn wants_title(&self) -> bool {
+        true
+    }
+
+    fn has_screen_rules(&self) -> bool {
+        true
+    }
+
+    #[cfg(any(test, feature = "test-seams"))]
+    fn has_trust_prompt_rules(&self) -> bool {
+        true
+    }
+
+    fn read(&self, counts: SampleCounts, screen: &Screen<'_>) -> Reading {
+        if self.trust_prompt(screen.text) {
+            return Reading::anchored(ScreenState::Waiting);
+        }
+        let lines = grok_conversation_pane(screen.text);
+        let asks_for_plan = grok_composer_border(&lines)
+            .is_some_and(|border| border.ends_with(GROK_PLAN_APPROVAL_BORDER));
+        if asks_for_plan || grok_card_waits(&lines, screen.title) {
+            return Reading::anchored(ScreenState::Waiting);
+        }
+        if screen.title.starts_with("⚠ Action required") {
+            // Grok says it needs the user, on a screen these rules don't know.
+            return generic_reading(counts);
+        }
+        if screen
+            .title
+            .starts_with(|c: char| ('\u{2800}'..='\u{28ff}').contains(&c))
+        {
+            return Reading::anchored(ScreenState::Working);
+        }
+        let Some(above) = grok_above_composer(&lines) else {
+            return generic_reading(counts);
+        };
+        let turn_runs = above.last().is_some_and(|line| is_grok_status_row(line));
+        if turn_runs || grok_background_task_runs(above) {
+            return Reading::anchored(ScreenState::Working);
+        }
+        Reading::anchored(ScreenState::Idle)
+    }
+}
+
+/// The conversation pane's non-blank rows, without Grok's session sidebar.
+///
+/// From about 140 columns Grok puts a list of sessions beside the
+/// conversation, so every row of the screen starts with a sidebar column and a
+/// `│`. Nothing below could find a card or a composer through that. The sidebar
+/// is recognized by its bar being on every single row, blank ones included:
+/// without it, the blank rows, the composer's borders and the footer leave rows
+/// with no bar at all. The first row is not asked, since the sampler's tail can
+/// start in the middle of it.
+///
+/// A session's name can hold a bar of its own, so a row's first bar need not be
+/// the divider. Most sidebar rows hold no name though, so the column where most
+/// rows have their first bar is the divider. Each row is cut at its bar nearest
+/// to that column. Nearest rather than equal, because [`bars`] can count a name
+/// with emoji in it wider than the terminal draws it. That miscount is also why
+/// the rightmost first bar would be the wrong choice.
+fn grok_conversation_pane(text: &str) -> Vec<&str> {
+    let first_bars: Option<Vec<usize>> = text
+        .lines()
+        .skip(1)
+        .map(|line| bars(line).next().map(|(column, _)| column))
+        .collect();
+    let divider = first_bars.and_then(|columns| {
+        columns
+            .iter()
+            .copied()
+            .max_by_key(|column| columns.iter().filter(|other| *other == column).count())
+    });
+    text.lines()
+        .map(|line| {
+            divider
+                .and_then(|divider| bars(line).min_by_key(|(column, _)| column.abs_diff(divider)))
+                .map_or(line, |(_, pane)| pane)
+        })
+        .map(str::trim_end)
+        .filter(|line| !line.trim().is_empty())
+        .collect()
+}
+
+/// Every `│` in `line`, as its terminal column and the text after it. Wide
+/// characters take two columns. The column is an estimate: the emulator can
+/// narrow or widen an emoji by the variation selector after it, which isn't
+/// counted here.
+fn bars(line: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut column = 0;
+    line.char_indices().filter_map(move |(at, c)| {
+        let start = column;
+        column += c.width().unwrap_or(0);
+        (c == '│').then(|| (start, &line[at + c.len_utf8()..]))
+    })
+}
+
+/// How many spaces `line` starts with.
+fn indent(line: &str) -> usize {
+    line.chars().take_while(|&c| c == ' ').count()
+}
+
+/// The composer's bottom border, which is the row above the footer whenever
+/// Grok shows a composer.
+fn grok_composer_border<'a>(lines: &[&'a str]) -> Option<&'a str> {
+    let [.., border, _footer] = lines else {
+        return None;
+    };
+    (border.trim_start().starts_with('╰') && border.ends_with('╯')).then_some(*border)
+}
+
+/// Everything above the current composer, or `None` when the screen does not
+/// end in one.
+///
+/// The composer is a box: its bottom border, the draft's rows between `│` bars,
+/// and its top border. A draft long enough to fill the sampled tail pushes the
+/// top border out of it, and then nothing is left above.
+fn grok_above_composer<'a, 'b>(lines: &'b [&'a str]) -> Option<&'b [&'a str]> {
+    grok_composer_border(lines)?;
+    let body = &lines[..lines.len() - 2];
+    let draft_rows = body
+        .iter()
+        .rev()
+        .take_while(|line| line.trim_start().starts_with('│'))
+        .count();
+    let above = &body[..body.len() - draft_rows];
+    match above {
+        [] => Some(above),
+        [rest @ .., top] if top.trim_start().starts_with('╭') => Some(rest),
+        _ => None,
+    }
+}
+
+/// Whether the card at the bottom of the screen asks the user for something.
+///
+/// The card has to sit directly on the key-hint footer, which is where Grok puts
+/// it in place of the composer, and then look like one of the two kinds seen:
+///
+/// - An approval offers a `Yes` next to a refusal. The refusal may be missing
+///   from the text while the user types feedback into it, so the `›` that heads
+///   the request counts as well.
+/// - A question has answers or the hint for moving between them, and Grok says
+///   it is waiting for answers in its status row or its title. Without that it
+///   would be a form the user opened.
+fn grok_card_waits(lines: &[&str], title: &str) -> bool {
+    let Some((footer, body)) = lines.split_last() else {
+        return false;
+    };
+    if !is_grok_key_footer(footer) {
+        return false;
+    }
+    let card_rows = body
+        .iter()
+        .rev()
+        .take_while(|line| indent(line) <= GROK_CARD_INDENT && line.trim_start().starts_with('┃'))
+        .count();
+    if card_rows == 0 {
+        return false;
+    }
+    let (above, card) = body.split_at(body.len() - card_rows);
+    let rows: Vec<&str> = card
+        .iter()
+        .map(|line| line.trim_start().trim_start_matches('┃').trim())
+        .collect();
+    let options: Vec<&str> = rows.iter().filter_map(|row| grok_option(row)).collect();
+
+    let offers = |label: &str| options.iter().any(|option| option.starts_with(label));
+    let is_request = rows.iter().any(|row| row.starts_with('›'));
+    if options.len() >= 2 && offers("Yes") && (offers("No, reject") || is_request) {
+        return true;
+    }
+    let says_waiting = |text: &str| text.contains("Waiting for answers:");
+    let asks = above
+        .last()
+        .is_some_and(|line| is_grok_status_row(line) && says_waiting(line))
+        || says_waiting(title);
+    asks && (!options.is_empty() || rows.iter().any(|row| row.contains("↑/↓ navigate")))
+}
+
+/// Whether `line` is the footer Grok draws under a card: no further in than the
+/// card, starting with a key hint such as `2/4:select` or `Tab:question`, and
+/// with a `│` between its hints. The bar is what output like `exit:ok` lacks.
+///
+/// Every captured card has one, with the keyboard in the card, in its text field
+/// or in the transcript. Without it, a card with a line of output below it would
+/// still read as a live question. The hints are not listed here, because they
+/// change with what has the keyboard and get clipped in a narrow terminal.
+fn is_grok_key_footer(line: &str) -> bool {
+    indent(line) <= GROK_CARD_INDENT
+        && line.contains('│')
+        && line
+            .split_whitespace()
+            .next()
+            .and_then(|hint| hint.split_once(':'))
+            .is_some_and(|(key, action)| !key.is_empty() && action.starts_with(char::is_alphabetic))
+}
+
+/// The label of an answer row in a card: an optional one-character shortcut, a
+/// radio mark, then the label (`2 (●) Yes, proceed`).
+fn grok_option(row: &str) -> Option<&str> {
+    let after_shortcut = row
+        .split_once(' ')
+        .filter(|(shortcut, _)| shortcut.chars().count() == 1)
+        .map_or(row, |(_, rest)| rest.trim_start());
+    after_shortcut
+        .strip_prefix("(●) ")
+        .or_else(|| after_shortcut.strip_prefix("(○) "))
+}
+
+/// Whether `line` is the row Grok keeps above the composer, or above a card,
+/// while a turn runs. Its `[stop]` button is the anchor: the glyph animates and
+/// the words name whatever Grok is doing.
+fn is_grok_status_row(line: &str) -> bool {
+    indent(line) == GROK_STATUS_INDENT && line.ends_with("[stop]")
+}
+
+/// Whether the task list above the composer shows background work still running.
+///
+/// A command or agent that Grok moved to the background outlives its turn, and
+/// Grok lists it with a running timer (`▾ Tasks 1`, then
+/// `⁙ Run Background sleep   14s`) until it ends. That session is not finished:
+/// Grok starts another turn by itself when the work is done, and restarting it
+/// would kill the work.
+fn grok_background_task_runs(above_composer: &[&str]) -> bool {
+    let dock_rows = above_composer
+        .iter()
+        .rev()
+        .take_while(|line| indent(line) == GROK_STATUS_INDENT)
+        .count();
+    let dock = &above_composer[above_composer.len() - dock_rows..];
+    let is_timer = |word: &str| {
+        word.starts_with(|c: char| c.is_ascii_digit()) && word.ends_with(['s', 'm', 'h'])
+    };
+    dock.iter()
+        .position(|line| line.trim_start().starts_with("▾ Tasks "))
+        .is_some_and(|header| {
+            dock[header + 1..]
+                .iter()
+                .any(|line| line.split_whitespace().last().is_some_and(is_timer))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use farhelm_proto::LaunchHarness;
 
     /// Trust must be visible to status and the discovery hint while either
     /// answer is selected. Wrapping keeps the same menu, but quoted text or
@@ -2006,6 +2395,385 @@ mod tests {
         }
     }
 
+    /// One captured Grok Build screen, from the fixture directory of the version
+    /// the rules were written against.
+    macro_rules! grok {
+        ($name:literal) => {
+            include_str!(concat!(
+                "../../tests/fixtures/screens/grok/2.0.31/",
+                $name,
+                ".txt"
+            ))
+        };
+    }
+
+    /// Read a screen of a session stored as Grok Build, whose title says
+    /// nothing unless the test gives one.
+    fn read_grok(text: &str, title: &str) -> Reading {
+        reader_for_harness(LaunchHarness::GrokBuild).read(counts(9, 0), &Screen { text, title })
+    }
+
+    /// The captured screens where Grok Build is asking for something other than
+    /// folder trust, at each width and with the keyboard in the card, in its
+    /// text field, or parked in the transcript.
+    const GROK_ASKING: [&str; 13] = [
+        grok!("waiting-shell"),
+        grok!("waiting-shell-moved"),
+        grok!("waiting-shell-narrow"),
+        grok!("waiting-shell-parked-narrow"),
+        grok!("waiting-shell-small"),
+        grok!("waiting-shell-sidebar"),
+        grok!("waiting-edit"),
+        grok!("waiting-question"),
+        grok!("waiting-question-typing"),
+        grok!("waiting-question-narrow"),
+        grok!("waiting-question-parked-narrow"),
+        grok!("waiting-plan"),
+        grok!("waiting-plan-narrow"),
+    ];
+
+    /// Only a session known to run Grok Build gets its reader. The retired Grok
+    /// shares the kind but draws other screens, and a stored Grok session
+    /// without a launch choice could be either, so both keep change counting
+    /// even on a real Grok Build approval.
+    #[test]
+    fn grok_screen_rules_apply_only_to_grok_build_launches() {
+        let approval = grok!("waiting-shell");
+        assert_eq!(
+            reader_for_launch(Some(LaunchHarness::GrokBuild), AgentKind::Grok).read(
+                counts(9, 0),
+                &Screen {
+                    text: approval,
+                    title: ""
+                }
+            ),
+            Reading::anchored(ScreenState::Waiting)
+        );
+        for harness in [Some(LaunchHarness::Grok), None] {
+            let reader = reader_for_launch(harness, AgentKind::Grok);
+            assert!(
+                !reader.has_screen_rules() && !reader.wants_title(),
+                "{harness:?}"
+            );
+            assert!(!reader.trust_prompt(grok!("waiting-trust")), "{harness:?}");
+            assert_eq!(
+                reader.read(
+                    counts(9, 0),
+                    &Screen {
+                        text: approval,
+                        title: ""
+                    }
+                ),
+                generic_reading(counts(9, 0)),
+                "{harness:?}"
+            );
+        }
+    }
+
+    /// A Grok card reads waiting whatever the title says. During a question the
+    /// title is an ordinary spinner. During an approval in an unfocused terminal
+    /// it alternates between "Action required" and a plain spinner. The user can
+    /// also turn the title off. None of that may make the session look busy or
+    /// flip it back and forth, since each flip would start a new wait.
+    #[test]
+    fn grok_cards_wait_through_every_title() {
+        for screen in GROK_ASKING {
+            for title in [
+                "⚠ Action required - ⠧ - Sleep 8s… - grok",
+                "⠧ - Sleep 8s… - grok",
+                "grok",
+                "",
+            ] {
+                assert_eq!(
+                    read_grok(screen, title),
+                    Reading::anchored(ScreenState::Waiting),
+                    "title {title:?} on:\n{screen}"
+                );
+            }
+        }
+    }
+
+    /// Grok's blinking "Action required" title is not waiting evidence by
+    /// itself: with no card it only keeps an unfamiliar screen from reading
+    /// idle. Reading it as waiting would flip the session with every blink.
+    #[test]
+    fn grok_action_required_title_alone_is_not_waiting() {
+        let title = "⚠ Action required - ⠧ - Something new… - grok";
+        for screen in ["A request screen not yet captured", grok!("idle-finished")] {
+            assert_eq!(read_grok(screen, title), generic_reading(counts(9, 0)));
+        }
+    }
+
+    /// Card text in the conversation or in an unsent draft is not a question.
+    ///
+    /// Why it matters: people paste Grok's own prompts into Grok, and a false
+    /// waiting alert is worse than a missed one. Both copies are taken whole
+    /// from the real screens, with their original indentation, so only their
+    /// place on the screen tells them apart from a live card.
+    #[test]
+    fn grok_cards_above_or_inside_the_composer_are_not_waiting() {
+        let idle = grok!("idle-finished");
+        let (above, composer) = idle.split_once("\n  ╭").expect("composer top");
+        let (top, draft_and_rest) = composer.split_once("\n  │ ❯").expect("draft row");
+        for screen in [
+            grok!("waiting-shell"),
+            grok!("waiting-edit"),
+            grok!("waiting-question"),
+        ] {
+            let card: Vec<&str> = screen.lines().filter(|line| line.contains('┃')).collect();
+            assert!(card.len() > 5, "fixture premise: the card is there");
+            let quoted = format!("{above}\n{}\n\n  ╭{composer}", card.join("\n"));
+            let drafted: String = card
+                .iter()
+                .map(|line| format!("\n  │   {:<124}│", line.trim()))
+                .collect();
+            let (first_row, rest) = draft_and_rest.split_once('\n').expect("footer follows");
+            let drafted = format!("{above}\n  ╭{top}\n  │ ❯{first_row}{drafted}\n{rest}");
+            for text in [quoted, drafted] {
+                assert_eq!(
+                    read_grok(&text, "grok"),
+                    Reading::anchored(ScreenState::Idle),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    /// A card counts only while it sits on Grok's key-hint footer. Once anything
+    /// is drawn below it, it is history, also when that is the screen's last row
+    /// and so stands where the footer would be.
+    #[test]
+    fn grok_card_with_output_below_it_is_not_waiting() {
+        let approval = grok!("waiting-shell").trim_end();
+        let (card, footer) = approval.rsplit_once('\n').expect("footer row");
+        for below in [
+            &format!("     The command ran.\n\n{footer}"),
+            "     The command ran.",
+            "  Done: the command ran.",
+            "     exit:ok",
+            "  exit:ok",
+        ] {
+            let answered = format!("{card}\n{below}");
+            assert_eq!(
+                read_grok(&answered, "grok"),
+                generic_reading(counts(9, 0)),
+                "{answered}"
+            );
+        }
+    }
+
+    /// A form on the footer is not a question from the agent unless Grok says
+    /// it is waiting for answers. Without the status row and the title, the
+    /// same card falls back to change counting, because a form the user opened
+    /// must not send an alert.
+    #[test]
+    fn grok_question_form_needs_grok_to_say_it_waits_for_answers() {
+        let question = grok!("waiting-question");
+        let unasked = question.replace("Waiting for answers:", "Collecting notes:");
+        assert_ne!(unasked, question);
+        assert_eq!(read_grok(&unasked, "grok"), generic_reading(counts(9, 0)));
+        assert_eq!(
+            read_grok(
+                &unasked,
+                "⠧ - Waiting for answers: Pick red or blue.… - grok"
+            ),
+            Reading::anchored(ScreenState::Waiting),
+            "a card tall enough to push out the status row still has the title"
+        );
+    }
+
+    /// The trust question is recognized from the startup screen alone, also
+    /// where a narrow terminal clips it, and raises the session's trust flag. An
+    /// approval does not raise it. The question is over when anything follows
+    /// it, and prose about it is not the question.
+    #[test]
+    fn grok_trust_prompt_matches_only_the_current_startup_screen() {
+        let reader = reader_for_harness(LaunchHarness::GrokBuild);
+        let asks = |text: &str| {
+            workspace_trust_prompt(Some(LaunchHarness::GrokBuild), reader, text.trim_end())
+        };
+        for trust in [grok!("waiting-trust"), grok!("waiting-trust-narrow")] {
+            assert!(asks(trust), "{trust}");
+            assert!(!reader.claude_trust_prompt(trust));
+            let moved_on = format!("{}\n     Loading the workspace.", trust.trim_end());
+            assert!(!asks(&moved_on));
+            assert!(!asks(&trust.replace("No, quit", "No, later")));
+            let quoted = format!("{}\n{}", trust.trim_end(), grok!("idle-finished"));
+            assert!(!asks(&quoted));
+            assert_eq!(
+                read_grok(&quoted, "grok"),
+                Reading::anchored(ScreenState::Idle)
+            );
+        }
+        for screen in GROK_ASKING {
+            assert!(!asks(screen), "{screen}");
+        }
+    }
+
+    /// Work shows in the title, in the status row above the composer, or as a
+    /// running background task, and any one of them is enough. Grok's title is
+    /// configurable, so without the status row a session with a custom title
+    /// would read idle during its turns.
+    #[test]
+    fn grok_work_is_read_from_the_title_or_the_rows_above_the_composer() {
+        for screen in [
+            grok!("working-response"),
+            grok!("working-read-narrow"),
+            grok!("working-command-sidebar"),
+            grok!("working-background-sidebar"),
+        ] {
+            assert_eq!(
+                read_grok(screen, "my session"),
+                Reading::anchored(ScreenState::Working),
+                "{screen}"
+            );
+        }
+        let idle = grok!("idle-finished");
+        assert_eq!(
+            read_grok(idle, "⠙ - Waiting for response… - grok"),
+            Reading::anchored(ScreenState::Working)
+        );
+        assert_eq!(
+            read_grok(idle, "my session"),
+            Reading::anchored(ScreenState::Idle)
+        );
+    }
+
+    /// The same words elsewhere are not work: a status row repeated in a reply
+    /// is indented like the rest of the transcript, one in a draft is inside the
+    /// box, and a task list with no running timer has nothing left to wait for.
+    #[test]
+    fn grok_work_rows_in_the_transcript_or_draft_are_not_work() {
+        let working = grok!("working-response");
+        let status = working
+            .lines()
+            .find(|line| line.ends_with("[stop]"))
+            .expect("status row");
+        let reply = working.replace(status, &format!("  {status}"));
+        let draft = working
+            .replace(status, "")
+            .replace("│ ❯  ", &format!("│ ❯ {}", status.trim()));
+        assert!(draft.contains("│ ❯ ⠦ Waiting"), "premise: drafted");
+        let tasks = grok!("working-background-sidebar");
+        let finished = tasks.replace("       3s\n", "     done\n");
+        assert_ne!(finished, tasks);
+        for text in [&reply, &draft, &finished] {
+            assert_eq!(
+                read_grok(text, "grok"),
+                Reading::anchored(ScreenState::Idle),
+                "{text}"
+            );
+        }
+    }
+
+    /// The sidebar is taken off whatever its rows hold. The names there are
+    /// sessions the user or Grok named, and the card is lost if one of its rows is
+    /// cut in the wrong place. Wide characters move the divider to another
+    /// character position, and a name with a bar in it puts one before the
+    /// divider. Both are put beside the answers, the rows the approval is
+    /// recognized by, on a real screen whose sidebar is 39 columns wide.
+    #[test]
+    fn grok_sidebar_is_removed_whatever_the_session_names_hold() {
+        let approval = grok!("waiting-shell-sidebar");
+        let blank = " ".repeat(39);
+        for (name, columns) in [
+            ("Build │ CI", 10),
+            ("実行するコマンドの確認中", 24),
+            ("実行 │ 確認中", 13),
+            ("│ │ │", 5),
+        ] {
+            let sidebar = format!("   {name}{}│", " ".repeat(39 - 3 - columns));
+            for row in [
+                "  ┃  2 (●) Yes, proceed",
+                "  ┃  3 (○) No, reject",
+                "  ┃  ›  Sleep 8s",
+            ] {
+                let plain = format!("{blank}│{row}");
+                assert!(approval.contains(&plain), "premise: {row:?} has no name");
+                let named = approval.replace(&plain, &format!("{sidebar}{row}"));
+                assert_eq!(
+                    read_grok(&named, ""),
+                    Reading::anchored(ScreenState::Waiting),
+                    "{named}"
+                );
+            }
+        }
+    }
+
+    /// One session name the emulator draws narrower than [`bars`] counts it must
+    /// not move the divider for the whole screen: the composer would be cut at its
+    /// own border and the background task missed, so a working session would go
+    /// Idle. The screen goes through the real emulator, because its widths are
+    /// what the count disagrees with.
+    #[test]
+    fn grok_sidebar_survives_a_name_the_emulator_draws_narrower() {
+        use farhelm_terminal_emulator::{Collected, Emulator, FeedMode, Size};
+        let tasks = grok!("working-background-sidebar");
+        let blank = format!("{}│", " ".repeat(39));
+        let named = tasks
+            .lines()
+            .position(|line| line == blank)
+            .expect("premise: a sidebar row without a name");
+        let mut output = String::new();
+        for (row, line) in tasks.lines().enumerate() {
+            output += &format!("\x1b[{};1H{line}", row + 1);
+        }
+        output += &format!(
+            "\x1b[{0};4H⌚\u{fe0e}⌚\u{fe0e}⌚\u{fe0e}\x1b[{0};40H│",
+            named + 1
+        );
+        let mut emulator = Emulator::new(
+            Size {
+                columns: 200,
+                lines: u16::try_from(tasks.lines().count()).expect("a screen's rows"),
+            },
+            0,
+        );
+        emulator.feed(
+            output.as_bytes(),
+            std::time::Instant::now(),
+            FeedMode::Live,
+            &mut Collected::default(),
+        );
+        let screen = emulator.screen_text();
+        let row = screen.lines().nth(named).expect("the named row");
+        assert_eq!(
+            bars(row).next().map(|(column, _)| column),
+            Some(42),
+            "premise: counted three columns too wide: {row:?}"
+        );
+        assert_eq!(
+            read_grok(&screen, "grok"),
+            Reading::anchored(ScreenState::Working),
+            "{screen}"
+        );
+    }
+
+    /// Screens no rule knows keep ordinary change counting, and no cut of a real
+    /// screen makes the reader panic: the sampler's tail can begin anywhere.
+    #[test]
+    fn grok_unrecognized_screens_keep_generic_history() {
+        for history in [counts(1, 0), counts(9, QUIET_SAMPLES_BEFORE_IDLE)] {
+            assert_eq!(
+                reader_for_harness(LaunchHarness::GrokBuild).read(
+                    history,
+                    &Screen {
+                        text: "A vendor screen not yet captured",
+                        title: "grok"
+                    }
+                ),
+                generic_reading(history)
+            );
+        }
+        for screen in GROK_ASKING {
+            let rows: Vec<&str> = screen.lines().collect();
+            for start in 0..=rows.len() {
+                read_grok(&rows[start..].join("\n"), "");
+                read_grok(&rows[..start].join("\n"), "");
+            }
+        }
+    }
+
     /// The generic rule's two edges: idle needs both a comparison and a
     /// full quiet streak, and nothing about it is anchored.
     ///
@@ -2032,7 +2800,8 @@ mod tests {
 
     /// Kinds without a dedicated reader ignore what their screen shows,
     /// even a screen Claude's reader would read as waiting, and ask for no
-    /// title.
+    /// title. Grok's kind is one of them: only the stored launch picks Grok
+    /// Build's reader (`reader_for_launch`).
     ///
     /// Why it matters: per-harness knowledge must be reached only through
     /// that harness's reader, or a generic session would inherit another
@@ -2410,12 +3179,12 @@ mod tests {
         let menu = "› 1. Model A   Fast.\n  2. Model B   Thorough.\n\n  enter select · esc back";
         let near = format!("  Select Model and Effort\n\n{menu}");
         assert_eq!(
-            read_screen_for_test(AgentKind::Codex, &near, "codex"),
+            read_screen_for_test(LaunchHarness::Codex, &near, "codex"),
             Reading::anchored(ScreenState::Unknown)
         );
         let padded = format!("{near}{}", "\n".repeat(SAMPLE_TAIL_BYTES));
         assert_eq!(
-            read_screen_for_test(AgentKind::Codex, &padded, "codex"),
+            read_screen_for_test(LaunchHarness::Codex, &padded, "codex"),
             Reading::anchored(ScreenState::Unknown)
         );
 
@@ -2431,7 +3200,7 @@ mod tests {
             Reading::anchored(ScreenState::Unknown)
         );
         assert_ne!(
-            read_screen_for_test(AgentKind::Codex, &far, "codex").state,
+            read_screen_for_test(LaunchHarness::Codex, &far, "codex").state,
             ScreenState::Unknown
         );
     }
@@ -2479,15 +3248,15 @@ mod tests {
 
         let composer = "• Done.\n› Ask Codex to do anything\n  footer\n  ? for shortcuts";
         assert_eq!(
-            read_screen_for_test(AgentKind::Codex, composer, spinner),
+            read_screen_for_test(LaunchHarness::Codex, composer, spinner),
             Reading::anchored(ScreenState::Working)
         );
         assert_eq!(
-            read_screen_for_test(AgentKind::Codex, composer, "codex"),
+            read_screen_for_test(LaunchHarness::Codex, composer, "codex"),
             Reading::anchored(ScreenState::Idle)
         );
         assert_eq!(
-            read_screen_for_test(AgentKind::Generic, screen, spinner),
+            read_screen_for_test(LaunchHarness::Custom, screen, spinner),
             Reading {
                 state: ScreenState::Working,
                 anchored: false,

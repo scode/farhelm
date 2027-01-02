@@ -1,0 +1,42 @@
+
+  /t/f/0/a/waiting/w1                                                                                      25k / 256k │ [Dashboard]
+
+
+     ❯ Use your shell tool to run exactly this command, then stop: sleep 8 && echo capture-done > marker.txt              9:37 PM
+
+
+     I'll load the session skill, then run the exact command you specified.                                               9:37 PM
+
+     ◆ Skill demoskill
+     ◆ Running sleep 8s then write marker.txt
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+   ◆ Sleep 8s then write marker.txt… 50s                                                                      1m6s ⇣25.6k [↓][stop]
+
+  ┃
+  ┃  ›  Sleep 8s then write marker.txt
+  ┃  │ sleep 8 && echo capture-done > marker.txt
+  ┃  → narrow scope
+  ┃
+  ┃  2 (○) Yes, proceed
+  ┃  3 (○) No, reject (type to add feedback)
+  ┃  4 (●) Never allow: echo
+  ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+  ┃
+
+  2/4:select  │  Tab:next option  │  →:scope  │  Ctrl+c:cancel  │  Esc:scrollback                                         [unified]
+

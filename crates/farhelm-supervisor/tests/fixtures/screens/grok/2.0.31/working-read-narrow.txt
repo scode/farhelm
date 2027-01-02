@@ -1,0 +1,30 @@
+
+  /t/f/0/a/waiting/w2             25k / 256k │ [Dashboard]
+
+
+     ❯ Use your shell tool to run exactly this   9:37 PM
+       command, then stop: sleep 8 && echo
+       capture-done > marker.txt
+
+
+     I'll load the session skill, then run the   9:37 PM
+     exact command you asked for.
+
+     ◆ Skill demoskill
+
+
+
+
+
+
+
+
+
+   ⠦ Running Read `/work/project/.dem…   11s ⇣25.7k [stop]
+
+  ╭──────────────────────────────────────────────────────╮
+  │ ❯                                                    │
+  ╰──────────────────────────────────── Grok 4.7 (high) ─╯
+
+  Shift+Tab:mode  │  Ctrl+c:cancel               [unified]
+

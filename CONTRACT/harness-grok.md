@@ -37,7 +37,8 @@ Antigravity) is in the agent-integration part; the cross-harness Restart promise
   passing the private backend option when required.
 - R-VCH5M: A generated Grok resume keeps the permission flags before the unified CLI's exact conversation selector.
   Resume requires a verified capture and passes only its UUID as one literal selector value.
-- R-R817Q: Grok uses generic activity status.
+- R-R817Q: Grok Build 2.x reads Waiting from recognized trust questions, approvals, questions and plan approvals, with
+  or without hooks. Unfamiliar screens and old Grok use generic activity status.
 
 **Hook files**
 
@@ -128,9 +129,32 @@ test:crates/farhelm-supervisor/src/procs.rs::grok_build_requires_both_option_set
 enforced_by: test:crates/farhelm-helm/src/launches.rs::grok_compiles_native_launch_and_resume_template,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::grok_resume_argv_fills_only_the_verified_uuid
 
-### R-R817Q: Generic status
+### R-R817Q: What Grok's status is read from
 
-enforced_by: review
+Farhelm reads Grok Build's screen and terminal title. An open question wins over the signs of work that Grok keeps
+showing beside it, also after the user moves the keyboard to the transcript. Text that quotes a question, in the
+conversation or in an unsent draft, is not a wait. A command or agent still running in the background after a turn
+counts as Running, because Grok starts another turn when it ends and a Restart would stop it. Unfamiliar screens use
+generic activity status.
+
+Only a session launched or declared as Grok Build 2.x is read this way. Old Grok, and a stored Grok session that doesn't
+say which version it runs, keep generic activity status.
+
+Why: Farhelm's Grok hooks are opt-in, so waits reported through them would be missed in most sessions.
+
+Known gap: the layouts come from Grok Build 2.0.31. Its minimal mode, a form an MCP server asks for and the panel for
+canceling a turn were not captured. Such a screen can read Running or Idle while Grok waits.
+
+Known gap: an agent read from its screen has one status, and the question wins. Farhelm then can't confirm a command or
+agent still running in the background, as with any agent in its own terminal (R-ZHVGQ covers weak activity detection).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_screen_rules_apply_only_to_grok_build_launches,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_cards_wait_through_every_title,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_cards_above_or_inside_the_composer_are_not_waiting,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_work_is_read_from_the_title_or_the_rows_above_the_composer,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::grok_unrecognized_screens_keep_generic_history,
+test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in
 
 ### R-HR0F4: Hook files Farhelm owns
 

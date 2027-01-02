@@ -64,6 +64,13 @@ where a later entry describes one of those decisions at more length, it repeats 
   chat's history can't be read. When Farhelm can't tell whether the agent runs, replacement needs explicit consent even
   with confirmations skipped. It still has to establish that the old agent stopped before starting another.
 
+## Grok Build's questions show as waiting
+
+- 2027-01-01 (R-FN3KM, R-R817Q, R-9PXZ6, R-E7RV8) The maintainer asked for Grok Build's approval prompts to show the
+  session as waiting ("For number one, let's just fix it"). That ends the settled decision to keep Grok on generic
+  activity, for Grok Build 2.x only. The screen is read rather than Grok's `Notification` hook because Farhelm's hooks
+  are opt-in, and most sessions would stay uncovered.
+
 ## Restoring a session whose agent changed
 
 - 2026-12-31 (R-6BT3F) The maintainer limited the 2026-12-24 decision to later launches of the same agent. If the

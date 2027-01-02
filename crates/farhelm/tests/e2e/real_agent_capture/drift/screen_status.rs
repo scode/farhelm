@@ -6,8 +6,9 @@
 //! anchored Waiting, list the session as Waiting and raise the session's trust flag; the question is never answered.
 //! Each harness whose reader recognizes its agent's screens also gets a trusted session in which the composer reads as
 //! anchored Idle, a turn reads as anchored Working (listed Running) and back to Idle, and a shell approval reads as
-//! Waiting. Claude and Muse also ask a question. On Claude and Codex a model picker or transcript view must read
-//! Unknown, which leaves the listed Idle in place. Muse ends at the shell approval so no key goes to that prompt.
+//! Waiting. Claude, Muse and Grok Build also ask a question, and Grok Build a plan approval. On Claude and Codex a
+//! model picker or transcript view must read Unknown, which leaves the listed Idle in place. Muse ends at the shell
+//! approval so no key goes to that prompt.
 //! The supervisor's captured screens cover Muse's model picker.
 //!
 //! The readings come from [`read_screen_for_test`], which reads the live screen the way the sampler does, and the
@@ -107,6 +108,9 @@ enum UntrustedLaunch {
     /// Antigravity's `--settings` replaces its saved trusted-workspace list for this process only (R-QVD9Y), so an
     /// empty list makes it ask without changing any saved setting.
     AntigravityEmptyTrustList,
+    /// Grok keeps trust in a file of its own, which starts empty in the private `GROK_HOME` every Grok case runs in
+    /// (`private_config`). It asks because that home also holds Farhelm's hooks, as a consented launch leaves them.
+    GrokPrivateHome,
 }
 
 /// The untrusted launch for each harness whose trust question the sampler recognizes. Exhaustive, so that a harness
@@ -119,9 +123,10 @@ fn untrusted_launch(harness: LaunchHarness) -> Option<UntrustedLaunch> {
         Codex => Some(UntrustedLaunch::CodexPrivateHome),
         Muse => Some(UntrustedLaunch::MuseGuarded),
         Antigravity => Some(UntrustedLaunch::AntigravityEmptyTrustList),
+        GrokBuild => Some(UntrustedLaunch::GrokPrivateHome),
         // A directly integrated agent has no screen, so no trust question to read on one.
         AntigravityAcp | ClaudeDirect | CodexDirect => None,
-        Goose | GrokBuild | Grok | Pi | Omp | Cursor | OpenCode | Bash | Zsh | Custom => None,
+        Goose | Grok | Pi | Omp | Cursor | OpenCode | Bash | Zsh | Custom => None,
     }
 }
 
@@ -170,7 +175,9 @@ async fn check_untrusted(
             selection.effort = None;
             codex_home = Some(home);
         }
-        UntrustedLaunch::MuseGuarded => selection.permissions = Some(LaunchPermission::Guarded),
+        UntrustedLaunch::MuseGuarded | UntrustedLaunch::GrokPrivateHome => {
+            selection.permissions = Some(LaunchPermission::Guarded);
+        }
         UntrustedLaunch::AntigravityEmptyTrustList => {
             selection.permissions = Some(LaunchPermission::Custom);
             selection.permission_flags = Some(
@@ -202,6 +209,7 @@ async fn check_untrusted(
                 }
                 UntrustedLaunch::ClaudePrivateConfig
                 | UntrustedLaunch::MuseGuarded
+                | UntrustedLaunch::GrokPrivateHome
                 | UntrustedLaunch::AntigravityEmptyTrustList => env.in_work(env.work),
             };
             env.with_session(
@@ -246,6 +254,8 @@ enum Activity {
     CodexDialogs,
     /// Idle, a text turn as Working, then a `request_user_input` question and a shell approval as Waiting.
     MusePrompts,
+    /// Idle, a shell-command approval as Waiting, its run as Working, then a question and a plan approval as Waiting.
+    GrokPrompts,
 }
 
 /// The activity checks for each harness whose reader recognizes its agent's screens. Exhaustive for the same reason as
@@ -257,8 +267,9 @@ fn activity(harness: LaunchHarness) -> Option<Activity> {
         Claude => Some(Activity::ClaudeDialogs),
         Codex => Some(Activity::CodexDialogs),
         Muse => Some(Activity::MusePrompts),
-        Antigravity | AntigravityAcp | ClaudeDirect | CodexDirect | Goose | GrokBuild | Grok
-        | Pi | Omp | Cursor | OpenCode | Bash | Zsh | Custom => None,
+        GrokBuild => Some(Activity::GrokPrompts),
+        Antigravity | AntigravityAcp | ClaudeDirect | CodexDirect | Goose | Grok | Pi | Omp
+        | Cursor | OpenCode | Bash | Zsh | Custom => None,
     }
 }
 
@@ -282,6 +293,25 @@ impl Activity {
                 "off",
                 "--disable-sandbox",
             ],
+            // Guarded lets Grok's own reviewer approve the command, and no approval would appear.
+            Activity::GrokPrompts => &["--permission-mode", "default"],
+        }
+    }
+
+    /// Whether the session must open without a trust question, or may have one answered first.
+    ///
+    /// Grok is the exception. This category does not ask for a trusted Grok launch, and the answer goes to the private
+    /// home's own trust file, which is discarded, so answering is harmless there. For the others the answer could land
+    /// in the user's configuration.
+    fn trust_policy(self, composer: &'static [&'static str]) -> TrustPolicy<'static> {
+        match self {
+            Activity::ClaudeDialogs | Activity::CodexDialogs | Activity::MusePrompts => {
+                TrustPolicy::FailOnPrompt {
+                    composer,
+                    extra_prompt: None,
+                }
+            }
+            Activity::GrokPrompts => TrustPolicy::AutoAnswer,
         }
     }
 }
@@ -291,14 +321,14 @@ impl Activity {
 /// Trusted so that no trust question stands in front of the composer, and without writing the trust into any saved
 /// configuration: Claude records it in a private copy of its configuration, Muse takes it as a launch argument, and
 /// Codex reads it from Farhelm's temporary per-session profile in its home, which the session's Delete unlinks
-/// (R-T7RS3).
+/// (R-T7RS3). Grok's question is answered instead, into a private file ([`Activity::trust_policy`]).
 async fn check_activity(
     harness: LaunchHarness,
     profile: &Harness,
     activity: Activity,
 ) -> DriftResult {
     let mut selection = ordinary_selection(harness, profile);
-    selection.workspace_trust = Some(true);
+    selection.workspace_trust = harness.offers_workspace_trust().then_some(true);
     selection.permissions = Some(LaunchPermission::Custom);
     let flags = activity.permission_flags();
     selection.permission_flags = Some(flags.iter().map(|word| (*word).to_owned()).collect());
@@ -306,7 +336,7 @@ async fn check_activity(
         Activity::ClaudeDialogs => {
             Some(private_config::PrivateConfig::prepare_claude_trust as ExtraPrivateConfig)
         }
-        Activity::CodexDialogs | Activity::MusePrompts => None,
+        Activity::CodexDialogs | Activity::MusePrompts | Activity::GrokPrompts => None,
     };
     with_drift_supervisor_using(
         profile,
@@ -319,14 +349,7 @@ async fn check_activity(
                 // A trusted launch must not ask; failing on the question also keeps the case from answering it into
                 // the user's own configuration.
                 terminal
-                    .ready(
-                        profile,
-                        TrustPolicy::FailOnPrompt {
-                            composer: profile.composer,
-                            extra_prompt: None,
-                        },
-                        false,
-                    )
+                    .ready(profile, activity.trust_policy(profile.composer), false)
                     .await?;
                 let mut session = Session::new(terminal, id, harness, env.work);
                 session.idle("the composer").await?;
@@ -334,6 +357,7 @@ async fn check_activity(
                     Activity::ClaudeDialogs => claude_dialogs(&mut session).await,
                     Activity::CodexDialogs => codex_dialogs(&mut session).await,
                     Activity::MusePrompts => muse_dialogs(&mut session).await,
+                    Activity::GrokPrompts => grok_dialogs(&mut session).await,
                 }
             })
             .await
@@ -444,6 +468,95 @@ async fn muse_dialogs(session: &mut Session<'_, '_>) -> DriftResult {
         .await
 }
 
+/// Grok Build's reader: a shell approval reads Waiting, its run Working, and the end Idle; a question from its question
+/// tool and a plan waiting for approval read Waiting.
+///
+/// Together these are the three places Grok asks for something during a conversation, and each is drawn differently.
+/// The plan comes last and is left unapproved: nothing needs the file it describes, and the session is deleted with the
+/// question still open.
+async fn grok_dialogs(session: &mut Session<'_, '_>) -> DriftResult {
+    let command = "sleep 10 && echo capture-done > marker.txt";
+    session
+        .approved_command_when(
+            "Use your shell tool to run exactly this command, then stop: ",
+            command,
+            |seen| grok_card_approves(&seen.original, command),
+        )
+        .await?;
+
+    session
+        .submit_once("Use your question tool to ask me to pick red or blue. Do nothing else.")
+        .await?;
+    session
+        .dialog("Grok's question", |screen| {
+            let card = grok_open_card(screen);
+            ["red", "blue"].iter().all(|color| {
+                card.iter().any(|row| {
+                    row.ends_with(&format!("(○) {color}")) || row.ends_with(&format!("(●) {color}"))
+                })
+            })
+        })
+        .await?;
+    // Enter takes the answer that is already selected.
+    session.keys(b"\r").await;
+    session.idle_after(None, None).await?;
+
+    session
+        .submit_once(
+            "/plan Create a file hello.txt containing hi. Keep the plan to two lines, ask nothing.",
+        )
+        .await?;
+    session
+        .dialog("Grok's plan approval", |screen| {
+            screen.contains("a approve")
+        })
+        .await
+}
+
+/// The rows of the card Grok has open, top to bottom and without its bar; empty when there is none.
+///
+/// Before answering, the case has to know what it is answering. The rest of the screen cannot tell: the transcript also
+/// names the command Grok was asked to run, whatever the open card is about. An open card is the block of `┃` rows
+/// directly above the footer.
+fn grok_open_card(screen: &str) -> Vec<&str> {
+    let mut rows: Vec<&str> = screen
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .rev()
+        .skip(1)
+        .map_while(|line| line.trim().strip_prefix('┃'))
+        .map(str::trim)
+        .collect();
+    rows.reverse();
+    rows
+}
+
+/// Whether Enter would approve exactly `command` on this screen, which must be in its original case: two commands can
+/// differ only in case.
+///
+/// The open card must show the command on its only command row (Grok continues a wrapped one on a `┆` row), plain
+/// approval must be the only selected answer, and the footer must offer the card's answer keys. The footer matters
+/// because a card keeps its selection when the focus moves to the transcript. Anything else is refused, so a change in
+/// how Grok draws the card fails the case without an answer.
+fn grok_card_approves(screen: &str, command: &str) -> bool {
+    let card = grok_open_card(screen);
+    let commands: Vec<&str> = card
+        .iter()
+        .copied()
+        .filter(|row| row.starts_with(['│', '┆']))
+        .collect();
+    let selected: Vec<&str> = card
+        .iter()
+        .copied()
+        .filter(|row| row.contains("(●)"))
+        .collect();
+    let focused = screen
+        .lines()
+        .rfind(|line| !line.trim().is_empty())
+        .is_some_and(|footer| footer.trim_start().starts_with("2/4:select "));
+    commands == [format!("│ {command}")] && selected == ["2 (●) Yes, proceed"] && focused
+}
+
 // ---------------------------------------------------------------------
 // Observing a session
 // ---------------------------------------------------------------------
@@ -474,6 +587,8 @@ struct Observation {
     claude_trust_prompt: bool,
     /// The live screen, lowercased, for checks of what a dialog is about.
     screen: String,
+    /// The same screen as the agent drew it, for a check where case matters.
+    original: String,
 }
 
 impl Observation {
@@ -534,7 +649,7 @@ impl Trace {
 struct Session<'t, 'c> {
     terminal: Terminal<'c>,
     id: &'t str,
-    kind: farhelm_proto::AgentKind,
+    harness: LaunchHarness,
     /// The session's workspace, where an approved command writes [`MARKER`].
     work: &'t Path,
     /// Whether a turn has completed, which decides whether a login screen is COULD NOT RUN or a failure (`refusal`).
@@ -548,7 +663,7 @@ impl<'t, 'c> Session<'t, 'c> {
         Session {
             terminal,
             id,
-            kind: harness.agent_kind(),
+            harness,
             work,
             turned: false,
             trace: Trace::default(),
@@ -632,7 +747,7 @@ impl<'t, 'c> Session<'t, 'c> {
         let screen = self.terminal.host.screen_tail(SCREEN_BYTES);
         let lowered = screen.to_lowercase();
         self.terminal.check(&lowered, self.turned).await?;
-        let reading = read_screen_for_test(self.kind, &screen, &self.terminal.host.title());
+        let reading = read_screen_for_test(self.harness, &screen, &self.terminal.host.title());
         let listing = self.terminal.client.list_sessions().await?;
         let session = listing
             .sessions
@@ -647,6 +762,7 @@ impl<'t, 'c> Session<'t, 'c> {
             workspace_trust_prompt: session.workspace_trust_prompt,
             claude_trust_prompt: session.claude_trust_prompt,
             screen: lowered,
+            original: screen,
         };
         self.trace.note(&seen);
         Ok(seen)
@@ -777,6 +893,15 @@ impl<'t, 'c> Session<'t, 'c> {
     /// A dialog asking the user something: an anchored Waiting reading, listed Waiting, with neither trust flag raised,
     /// on a screen `about` recognizes as the dialog the test asked for.
     async fn dialog(&mut self, what: &str, about: impl Fn(&str) -> bool) -> DriftResult {
+        self.dialog_when(what, |seen| about(&seen.screen)).await
+    }
+
+    /// [`Self::dialog`] for a check that needs more than the lowercased screen.
+    async fn dialog_when(
+        &mut self,
+        what: &str,
+        about: impl Fn(&Observation) -> bool,
+    ) -> DriftResult {
         self.wait_for(
             TURN_LIMIT,
             &format!("{what} read as Waiting and listed Waiting"),
@@ -785,7 +910,7 @@ impl<'t, 'c> Session<'t, 'c> {
                     && seen.status == SessionStatus::Waiting
                     && !seen.workspace_trust_prompt
                     && !seen.claude_trust_prompt
-                    && about(&seen.screen)
+                    && about(seen)
             },
         )
         .await?;
@@ -801,18 +926,30 @@ impl<'t, 'c> Session<'t, 'c> {
     /// something else first (Codex once asked to read one of the user's skill files), and approving that would not run
     /// the command.
     async fn approved_command(&mut self, request: &str, command: &str) -> DriftResult {
+        let echo = request.trim_end().to_lowercase();
+        self.approved_command_when(request, command, |seen| {
+            seen.screen
+                .lines()
+                .any(|line| line.contains(command) && !line.contains(&echo))
+        })
+        .await
+    }
+
+    /// [`Self::approved_command`] for an agent whose open dialog the case can tell apart from the transcript: `asks`
+    /// decides whether Enter would approve the command. If it never does, the case fails without answering.
+    async fn approved_command_when(
+        &mut self,
+        request: &str,
+        command: &str,
+        asks: impl Fn(&Observation) -> bool,
+    ) -> DriftResult {
         let marker = self.work.join(MARKER);
         if marker.exists() {
             return Err(anyhow::anyhow!("{MARKER} existed before the command was approved").into());
         }
         self.submit(&format!("{request}{command}")).await?;
-        let echo = request.trim_end().to_lowercase();
-        self.dialog("the shell command's approval", |screen| {
-            screen
-                .lines()
-                .any(|line| line.contains(command) && !line.contains(&echo))
-        })
-        .await?;
+        self.dialog_when("the shell command's approval", asks)
+            .await?;
         self.keys(b"\r").await;
         self.working(|_| marker.exists()).await?;
         self.idle_after(None, Some(&marker)).await?;
@@ -874,20 +1011,21 @@ drift_cases! {
     drift_codex => Codex,
     drift_muse => Muse,
     drift_antigravity => Antigravity,
+    drift_grok => GrokBuild,
 }
 
 /// Which agents this category covers is the supervisor's answer, not a list kept here: every built-in harness whose
-/// kind's reader recognizes its screens gets the activity check, and every one whose trust question the sampler
+/// reader recognizes its screens gets the activity check, and every one whose trust question the sampler
 /// recognizes gets the untrusted check. A reader that gains rules without a case here, or a case left behind after its
 /// reader lost them, fails this test rather than going unchecked against the live agent.
 ///
 /// Specified: for every built-in harness, it has a case exactly when it has screen or trust-prompt rules, an activity
-/// exactly when its kind's reader has screen rules, and an untrusted launch exactly when the sampler recognizes its
+/// exactly when its reader has screen rules, and an untrusted launch exactly when the sampler recognizes its
 /// trust question.
 #[farhelm_testtrace::test]
 fn screen_status_covers_every_harness_with_screen_or_trust_rules() {
     for &harness in LaunchHarness::BUILT_INS {
-        let screen_rules = has_screen_rules_for_test(harness.agent_kind());
+        let screen_rules = has_screen_rules_for_test(harness);
         let trust_rules = recognizes_trust_prompt_for_test(harness);
         assert_eq!(
             HARNESSES.contains(&harness),
@@ -905,6 +1043,64 @@ fn screen_status_covers_every_harness_with_screen_or_trust_rules() {
     assert!(!HARNESSES.is_empty());
 }
 
+/// Enter on the wrong card would let the live case approve whatever Grok asked for, on the maintainer's machine.
+///
+/// Specified: the card must be open at the bottom of the screen with its answer keys in the footer, show exactly the
+/// expected command, and have plain approval as its one selected answer. Every other screen here is that screen with one
+/// thing changed, and is refused.
+#[farhelm_testtrace::test]
+fn grok_approval_is_answered_only_for_the_command_on_the_open_card() {
+    let command = "sleep 10 && echo hi > marker.txt";
+    let good = "  ❯ run this\n\n  ┃\n  ┃  ›  Some title\n  ┃  │ sleep 10 && echo hi > marker.txt\n  \
+                ┃  → narrow scope\n  ┃\n  ┃  2 (●) Yes, proceed\n  ┃  3 (○) No, reject\n  ┃  4 (○) Never allow: echo\n  \
+                ┃\n\n  2/4:select  │  Tab:next option  │  Esc:scrollback   [unified]\n";
+    assert!(grok_card_approves(good, command));
+    for (what, old, new) in [
+        (
+            "other command, ours in the transcript",
+            "  ┃\n  ┃  ›  Some title\n  ┃  │ sleep 10 && echo hi > marker.txt",
+            "  │ sleep 10 && echo hi > marker.txt\n\n  ┃\n  ┃  ›  Some title\n  ┃  │ rm -r build",
+        ),
+        (
+            "longer command",
+            "marker.txt\n",
+            "marker.txt && rm -r build\n",
+        ),
+        (
+            "wrapped command",
+            "marker.txt\n",
+            "marker.txt\n  ┃  ┆ && rm -r build\n",
+        ),
+        ("other case", "echo hi", "echo HI"),
+        ("other answer", "2 (●) Yes, proceed", "2 (○) Yes, proceed"),
+        (
+            "other answer, ours in the title",
+            "title\n",
+            "title\n  ┃     2 (●) Yes, proceed\n",
+        ),
+        ("longer answer", "Yes, proceed", "Yes, proceed always"),
+        (
+            "focus elsewhere",
+            "2/4:select  │  Tab:next option",
+            "Tab:permission",
+        ),
+        (
+            "output below the card",
+            "\n\n  2/4:select",
+            "\n\n  Done.\n  2/4:select",
+        ),
+    ] {
+        let mut changed = good.replacen(old, new, 1);
+        if what == "other answer, ours in the title" {
+            changed = changed
+                .replace("  ┃  2 (●)", "  ┃  2 (○)")
+                .replace("4 (○)", "4 (●)");
+        }
+        assert_ne!(changed, good, "premise: {what}");
+        assert!(!grok_card_approves(&changed, command), "{what}\n{changed}");
+    }
+}
+
 /// The end-of-turn check once lacked the trust flags the plain idle check refuses, so a trust prompt flagged after a
 /// turn could pass as the turn's end. Specified: an anchored Idle reading listed Idle is at rest only with neither
 /// trust flag raised; a Waiting listing or an unanchored reading is not at rest.
@@ -917,6 +1113,7 @@ fn rest_requires_both_trust_flags_down() {
             workspace_trust_prompt: workspace,
             claude_trust_prompt: claude,
             screen: String::new(),
+            original: String::new(),
         };
     let idle = || anchored(ScreenState::Idle);
     assert!(seen(idle(), SessionStatus::Idle, false, false).is_idle());

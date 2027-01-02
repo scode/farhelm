@@ -1,0 +1,45 @@
+                                       │
+  + New Agent                  [Hide]  │  /t/f/0/a/waiting/w3                                                                                                 25k / 256k
+                                       │
+  Projects                        [+]  │
+  No Projects yet                      │     ❯ Use your shell tool to run exactly this command, then stop: sleep 8 && echo capture-done > marker.txt           9:37 PM
+                                       │
+  Sessions                             │
+  Today                                │     I'll load the session skill, then run the command you specified.                                                  9:37 PM
+ ▏◆ Use your shell tool to run …  now  │
+                                       │     ◆ Skill demoskill
+                                       │     ◆ Running sleep 8s then write marker.txt
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │
+                                       │   ◆ Sleep 8s then write marker.txt… 2.4s                                                                   14s ⇣25.9k [↓][stop]
+                                       │
+                                       │  ┃
+                                       │  ┃  ›  Sleep 8s then write marker.txt
+                                       │  ┃  │ sleep 8 && echo capture-done > marker.txt
+                                       │  ┃  → narrow scope
+                                       │  ┃
+                                       │  ┃  2 (●) Yes, proceed
+                                       │  ┃  3 (○) No, reject (type to add feedback)
+                                       │  ┃  4 (○) Never allow: echo
+                                       │  ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+                                       │  ┃
+                                       │
+  Search Ctrl + r                      │  2/4:select  │  Tab:next option  │  →:scope  │  Ctrl+c:cancel  │  Esc:scrollback                                      [unified]
+                                       │

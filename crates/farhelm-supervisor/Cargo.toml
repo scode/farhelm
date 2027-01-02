@@ -56,6 +56,9 @@ terminal-host.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+# Terminal columns in Grok Build's screens
+# (`agent_kind::screen_reader`).
+unicode-width = "0.2"
 uuid.workspace = true
 
 [dev-dependencies]
