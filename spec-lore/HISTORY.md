@@ -7,6 +7,18 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## States that only tampering or an unknown bug can produce
+
+- 2026-12-20 (R-YNHM8): confirmed with the maintainer during the review of Tensorlake step 1b that states reachable only
+  by penetrating Farhelm's abstractions or acting behind Farhelm's back outside supported workflows are unsupported and
+  ignored, with no complexity, workarounds or review findings spent on them. Running separate Farhelm instances against
+  one Tensorlake account remains supported normal operation. The rule was written that day but didn't reach the spec
+  until January.
+- 2027-01-02 (R-YNHM8): the maintainer extended it to states that need a bug nobody has found or a random ID collision.
+  A review had asked whether Delete should guard against a launch record that names another session's terminal, which
+  nothing else could cause. Restart had just been given such a guard
+  ([#7633](https://github.com/scode/farhelm/pull/7633/changes)), which stays.
+
 ## Antigravity (Farhelm) sets up a new conversation before switching
 
 - 2027-01-02 (R-ATSYP, R-QHC43, R-0STE1, R-X3YRS): The maintainer decided that Antigravity (Farhelm) opens the new
