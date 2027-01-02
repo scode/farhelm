@@ -4569,3 +4569,13 @@ and to extend and run the local Podman mock-server Claude driver test (`scripts/
 a `/compact` and context-summary step. Leave the rare Codex Stop-turn overlap as landed. Separately capture a Near-term
 TODO to reassess how that opt-in local Claude driver test runs (not known to the maintainer, not run by agents, and not
 run automatically in CI). The effort stays open as is (`Leave as is`).
+
+## Review of compact-estimate-followups
+
+[#7590](https://github.com/scode/farhelm/pull/7590/changes), [#7591](https://github.com/scode/farhelm/pull/7591/changes)
+
+`/compact` in a Codex (Farhelm) chat refreshes the context meter on Codex 0.180.0 and every later version. Before, the
+exact version check meant that updating to 0.180.1 was enough to make the meter go blank. The local Claude driver test
+now also compacts, before and after a `/clear`, against the real Claude program with a stand-in for the model.
+
+Approved 2027-01-02. Nothing was left over. The effort goes on with nothing new scheduled.

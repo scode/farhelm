@@ -7,8 +7,9 @@ in it is swapped. Today Replace creates a second session and deletes the first. 
 stops the agent running in a session and starts another in its place, used by Restart, Restart with, Replace, Replace
 with and bulk Replace, and by `farhelm agent replace`. What differs between them is decided before that code runs.
 
-NOTE: This brief is not a spec and doesn't change a rule. The design below was settled by reading code. Nothing in it
-has been built, and no test was run for it. Expect details to be wrong, and check them against main when planning.
+NOTE: This brief is not a spec and doesn't change a rule. The design below was settled by reading code, before any of it
+was built. Milestones 1 to 5 have landed since, and the "After milestone" sections say where they differ from it. Expect
+details to be wrong, and check them against main when planning.
 
 NOTE: The design was settled on 2026-12-31. On 2027-01-01, after agents became able to replace sessions, this brief was
 checked against main again. That work changed neither of the supervisor's two Restarts. "Agents replacing sessions"
@@ -107,6 +108,9 @@ Settled with the maintainer on 2026-12-31, except where another date is given:
   because the session is gone. A Restart keeps the card valid, as confirmed before (R-1K60C). One exception: a Stop card
   that couldn't show what was running, because the host was too slow, goes ahead as today, also after a Replace. Do it
   in milestone 6.
+- **Replace keeps what the user typed in a tab that is still opening** (2027-01-02), as Restart does, because the tab
+  now survives. [#7632](https://github.com/scode/farhelm/pull/7632/changes) discards it on a Replace, which was right
+  while Replace closed the tabs. Do it in milestone 6, whose plan already says so.
 - **One milestone is planned at a time,** and the effort is reassessed after each. See "Planning and order".
 
 Two more came out of the design review. The maintainer saw the first in the design but was asked about neither:
@@ -926,6 +930,18 @@ with made-up data on Linux only. Nobody has run it on a Mac yet, where chats wit
 
 Approved 2027-01-01. The bug it found in Restart, where a damaged launch record that names an open tab takes away that
 tab's connection, is an immediate TODO of its own. Milestone 5 only keeps Replace from having it. The effort goes on.
+
+## Review of replace-agent-in-supervisor
+
+[#7610](https://github.com/scode/farhelm/pull/7610/changes),
+[#7612](https://github.com/scode/farhelm/pull/7612/changes),
+[#7613](https://github.com/scode/farhelm/pull/7613/changes), [#7620](https://github.com/scode/farhelm/pull/7620/changes)
+
+The supervisor can replace a session's agent and keep the session, its tabs and its attachments. Nothing users see has
+changed, because only tests call it. "After milestone 5" says what this means for milestone 6.
+
+Approved 2027-01-02. Milestone 6 was already planned and picked up by then, so the review adds no work. The effort goes
+on.
 
 ## Earlier work that points the other way
 
