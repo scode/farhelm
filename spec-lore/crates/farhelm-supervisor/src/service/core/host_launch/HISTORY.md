@@ -160,3 +160,7 @@ retired: R-72YG4
 - 2026-12-26 (R-KTME5): A failed Restart can leave no runtime or one that never reads its host. Neither has a new
   account of the user's messages, so the supervisor still owes the previous one. This preserves the recall decision of
   2026-12-24 across repeated failures. Source: plan `chat-reconnect-and-reload-warnings`.
+
+- 2027-01-01 (R-5S878): The maintainer confirmed that a chat's Restart should keep opening a new connection to check the
+  old host's tag before shutting it down, even when the runtime identified the process. The old rule described the
+  terminal path for both. Source: `efforts/replace-agent-in-place.md`, "What was decided".

@@ -48,7 +48,7 @@ CONTRACT.
 - R-PDDWJ: Beyond R-TK73X, the new launch starts in a new host through the create's start, at the previous size, seeded
   (when there is a seed) with the old history fitted to `MAX_SNAPSHOT` by dropping the oldest.
 - R-5S878: Once the new launch is published, Restart ends the old host and, once its end is confirmed, removes its
-  launch records; an unconfirmed end is logged, and the host and its records are left to Delete and the next start.
+  launch records. Restart logs an unconfirmed end and leaves the host and its records for later cleanup (R-SC37A).
 - R-YDY4Q: A restarted agent's runtime is published only before an orderly stop gathers the host terminals, as a
   create's is.
 - R-Z1G1R: While Restart has the session off the map, its tab cell is held beside the map under the stop flag's lock, so
@@ -312,14 +312,23 @@ test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_starts_a_new_host_th
 
 ### R-5S878: Ending the old host
 
-Published means confirmed, or published as launching when only the confirmation's write failed. The old host is ended
-through its runtime's `Shutdown`, else by the verified signal to the process the runtime adopted. Only on a platform
-that named no peer (so no process was adopted) is a host at its socket whose tag names this session shut down over a new
-connection. A host whose transcript Restart read has no runtime
-(`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832): it is shut down over a new connection that checks
-its tag again, else by the verified signal to the process it was read from. Once the old host is confirmed ended, every
-launch record of the session naming its socket is removed. A host that cannot be confirmed ended is logged and left,
-with its records, to the session's Delete, which finds it by its record, and to the next start.
+Published means confirmed, or published as launching when only the confirmation's write failed.
+
+For a terminal, Restart ends the old host through its runtime's `Shutdown`, falling back to a verified signal to the
+process the runtime adopted. Only on a platform that named no peer (so no process was adopted) does Restart open a new
+connection and shut down the host at that socket if its tag names this session. Once the host is confirmed ended,
+Restart removes every launch record of the session naming its socket.
+
+For a directly integrated agent, Restart opens a new connection and checks the tag even when the runtime adopted the
+process. If the host belongs to this session but `Shutdown` fails or the host lingers, the verified signal goes to the
+process behind that connection. If the host gives no usable answer, the fallback is the process the runtime adopted, or,
+for a host whose transcript Restart read without a runtime (R-BQ832), the process it read from. A host whose tag is
+unreadable or belongs to another session is left alone. Once the host is confirmed ended, Restart removes the record of
+the launch the runtime drove or the transcript came from.
+
+Restart logs an unconfirmed end and leaves the host and its records for Delete. The next supervisor start can also end a
+superseded terminal host (R-SC37A). For a directly integrated agent's host, the next Restart retries the cleanup
+(R-BQ832).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_chat_restart_leaves_an_unconfirmed_old_host_for_the_next_restart,

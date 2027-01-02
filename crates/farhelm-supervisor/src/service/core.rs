@@ -46,7 +46,6 @@ pub(super) use host_tabs::{TerminalRequest, names_tab};
 /// Restarting a host agent into a new terminal host that keeps the old
 /// one's history (see its own docs).
 mod host_restart;
-pub use host_restart::{HostRestartFault, HostRestartStage};
 
 /// The startup reclaim of orphaned terminal hosts: ending the hosts whose
 /// tags name sessions and tabs nothing in the state directory knows, and
@@ -60,6 +59,7 @@ pub use host_reclaim::ORPHAN_RECLAIM_BUDGET;
 mod direct_agents;
 
 mod relaunch;
+pub use relaunch::{HostRestartFault, HostRestartStage};
 // Keep the tracing filter for warnings moved out of Supervisor::relaunch.
 const RESTART_LOG_TARGET: &str = module_path!();
 #[cfg(test)]
@@ -810,13 +810,14 @@ pub type AgentReclaimGate = BoundaryGate;
 /// cannot be completed reclaims nothing. Production installs none.
 pub type ReclaimListingFault = Arc<dyn Fn(Option<&str>) -> bool + Send + Sync>;
 
-/// A hook awaited in Restart just after the session is taken off the session
-/// map for its relaunch, before the previous run's terminal is detached.
+/// Restart waits here after recording the launch, preparing the old
+/// agent's listing and saving any dropped-conversation notice.
 ///
-/// A listing that lands inside that window must still show the session (see
-/// [`Supervisor::restarting_rows`]). The window lasts as long as detaching the
-/// previous terminal and relaunching, which a test cannot time a listing into, so a
-/// test holds it open here. Production installs none.
+/// A terminal session is off the map and its viewer has yet to be
+/// detached. A test holds that window open to check the listing still
+/// shows the session ([`Supervisor::restarting_rows`]). A chat stays on
+/// the map and closing its input already detached the viewer.
+/// Production installs none.
 pub type RestartWindowGate = BoundaryGate;
 
 /// An interruption of a create's host start at the moment a supervisor
@@ -4251,6 +4252,38 @@ pub(super) fn require_active_launch(launch: &SessionLaunch) -> Result<(), Reques
     Ok(())
 }
 
+/// A launch can still be readable for an existing session but retired for
+/// new starts. Check this before Create resolves a destination or Restart
+/// with applies its byte limit, so the retirement refusal takes precedence.
+fn require_supported_launch(launch: &SessionLaunch) -> Result<(), RequestError> {
+    require_active_launch(launch)?;
+    launch
+        .require_start_supported()
+        .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))
+}
+
+/// Check the settings we would store and return the command for this start.
+/// A named conversation can change both the command and whether the agent
+/// accepts a first message. The stored launch stays the same either way.
+///
+/// Callers check support and the request's byte budget separately. Keep the
+/// command itself out of errors sent to the helm. It can contain credentials.
+fn validate_launch_start(
+    launch: &SessionLaunch,
+    prompt: Option<&str>,
+    named: Option<&farhelm_proto::NamedConversationStart>,
+    fresh_checkout: bool,
+) -> Result<Vec<String>, RequestError> {
+    let invalid = |message: String| RequestError::new(ErrorKind::InvalidRequest, message);
+    launch.validate_new().map_err(invalid)?;
+    launch
+        .validate_initial_prompt(prompt, named.is_some())
+        .map_err(invalid)?;
+    let argv = create_start_argv(launch, named, fresh_checkout).map_err(invalid)?;
+    crate::agent_kind::ensure_executable_argv("command", &argv).map_err(invalid)?;
+    Ok(argv)
+}
+
 /// Hold Restart with's replacement launch to create's input checks, before
 /// the session is looked up or anything is stopped (R-VE4WN: the
 /// replacement launch is validated exactly as create validates it, before
@@ -4264,8 +4297,7 @@ pub(super) fn require_active_launch(launch: &SessionLaunch) -> Result<(), Reques
 /// session and is checked once it has been read.
 fn validate_restart_with(launch: &SessionLaunch) -> Result<(), RequestError> {
     let invalid = |message: String| RequestError::new(ErrorKind::InvalidRequest, message);
-    require_active_launch(launch)?;
-    launch.require_start_supported().map_err(invalid)?;
+    require_supported_launch(launch)?;
     // Create's byte bound, applied to the one field Restart with changes:
     // the launch is stored on success and echoed in every listing, which
     // is the reply growth `CREATE_FIELD_CAP` exists to keep bounded.
@@ -4276,9 +4308,9 @@ fn validate_restart_with(launch: &SessionLaunch) -> Result<(), RequestError> {
             "the launch is {bytes} bytes, exceeding the {cap}-byte limit"
         )));
     }
-    launch.validate_new().map_err(invalid)?;
-    let argv = launch.start_argv().map_err(invalid)?;
-    crate::agent_kind::ensure_executable_argv("command", &argv).map_err(invalid)?;
+    // Even a named Restart with checks the ordinary start and resume
+    // commands first. Its caller checks the named command afterwards.
+    validate_launch_start(launch, None, None, false)?;
     if let Some(resume) = launch.resume_argv().map_err(invalid)? {
         launch
             .check_command_length("resume command", &resume)
@@ -5841,7 +5873,7 @@ pub struct Supervisor {
     pub(crate) sessions: Mutex<HashMap<String, Arc<SessionEntry>>>,
     /// The listing rows the restart path shows in place of sessions it has
     /// taken off [`Self::sessions`] for the length of their relaunch (see
-    /// `host_restart::TerminalRestart::prepare`).
+    /// `host_restart::OldTerminal::prepare`).
     ///
     /// A listing that simply omitted such a session made every client that
     /// had it open deselect it, and nothing selected it again when it came
@@ -11088,6 +11120,24 @@ impl Supervisor {
         }
     }
 
+    /// Check home expansion on the command returned by [`validate_launch_start`]
+    /// and the resume template on the ordinary launch. Do this before allocating
+    /// a checkout or stopping an agent. A bad template would keep the entire
+    /// session list from loading the next time the supervisor starts.
+    fn validate_start_program(
+        &self,
+        launch: &SessionLaunch,
+        argv: &[String],
+    ) -> anyhow::Result<IntegrationSnapshot> {
+        self.expand_custom_program(launch.agent_selection(), argv)?;
+        let snapshot = IntegrationSnapshot::of(launch);
+        if let Some(template) = snapshot.resume_template.as_deref() {
+            crate::agent_kind::ensure_resume_template(template)
+                .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?;
+        }
+        Ok(snapshot)
+    }
+
     /// Prepare a launch before checkout allocation or session recording: the
     /// working directory is usable, the invocation parses into an argv, the
     /// integration snapshot resolves, and the title is resolved — refused
@@ -11101,35 +11151,13 @@ impl Supervisor {
     /// function's docs on ordering) and then apply it to only the branches
     /// that are about to launch something.
     ///
-    /// The snapshot resolution belongs HERE rather than at the launch for
-    /// two reasons. It can fail — PLAN_M3.md item 7's one validation
-    /// invariant — and every refusal in this function is one a keyed create
-    /// records against its intent key and replays verbatim, which is the
-    /// contract acceptance 7 states without a validation exception. And it
-    /// needs the parsed `argv`: the first token determines the kind, while
-    /// the complete vector supplies the default resume template without
-    /// reconstructing shell text or losing launch arguments.
-    ///
-    /// The parsed argv and any resume-template override are additionally
-    /// held to the shared executable-argv rule
-    /// (`agent_kind::ensure_executable_argv`,
-    /// `agent_kind::ensure_resume_template`). A raw create is otherwise the
-    /// door through which a
-    /// command line that names no program — `''` splits into a one-element
-    /// argv holding the empty string — reaches a terminal. An additional check
-    /// refuses a `{cwd}` placeholder as the program
-    /// (`agent_kind::ensure_no_cwd_program`): a raw create's argv is caller
-    /// data that reaches a terminal, so the shape of the argv is checked here
-    /// rather than at whichever door it came through.
-    ///
-    /// One validation and snapshot path serves raw creates and derived
-    /// spawn bundles alike.
+    /// A keyed create records every refusal here against its intent key
+    /// and replays it verbatim. That includes failures checking the start
+    /// command and the resume template, even for an inherited launch.
+    /// The snapshot always comes from the ordinary launch, even when the
+    /// caller supplied a separate command to open a named conversation.
     async fn validate_create(&self, inputs: CreateInputs<'_>) -> anyhow::Result<LaunchRequest> {
-        require_active_launch(&inputs.launch)?;
-        inputs
-            .launch
-            .require_start_supported()
-            .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?;
+        require_supported_launch(&inputs.launch)?;
         let CreateInputs {
             setup_persistent_hooks,
             synthetic_prompt,
@@ -11183,33 +11211,14 @@ impl Supervisor {
         // the placeholder counts of an agent launch) were checked where the
         // request was decoded; they are checked again here because this is
         // the refusal recorded against the intent key, and because an
-        // inherited launch was read from a row rather than a request. The
-        // command itself stays out of the error: it may carry credentials
-        // (`--api-key ...`), and this message travels into the HTTP error
-        // body and the helm's stderr/journal.
-        launch
-            .validate_new()
-            .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?;
-        launch
-            .validate_initial_prompt(prompt.as_deref(), named_start.is_some())
-            .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?;
-        let argv = create_start_argv(&launch, named_start.as_ref(), github_checkout.is_some())
-            .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?;
-        // The SHARED executable-argv rule, beyond the shape check above: it
-        // also refuses a NUL byte, which would truncate an argument
-        // silently rather than fail.
-        crate::agent_kind::ensure_executable_argv("command", &argv)
-            .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?;
-        self.expand_custom_program(launch.agent_selection(), &argv)?;
-        // The resume command becomes what every Restart runs, so it is held
-        // to the restart rule here rather than at the restart that would
-        // otherwise discover it; `decode_session_row` refuses at load what
-        // this lets through, and a load fails as a whole on one bad row.
-        let snapshot = IntegrationSnapshot::of(&launch);
-        if let Some(template) = snapshot.resume_template.as_deref() {
-            crate::agent_kind::ensure_resume_template(template)
-                .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?;
-        }
+        // inherited launch was read from a row rather than a request.
+        let argv = validate_launch_start(
+            &launch,
+            prompt.as_deref(),
+            named_start.as_ref(),
+            github_checkout.is_some(),
+        )?;
+        let snapshot = self.validate_start_program(&launch, &argv)?;
         // ## Titles must stay printable on one line
         //
         // A title is durable metadata that this supervisor echoes verbatim
@@ -15372,7 +15381,7 @@ impl Supervisor {
         };
         {
             // The held tab cells are dropped in the same lock scope the entry
-            // comes back in (see `host_restart::TerminalRestart::prepare`).
+            // comes back in (see `host_restart::OldTerminal::prepare`).
             let mut sessions = self.sessions.lock().await;
             // A new host runtime is published only before an orderly stop
             // gathers the host terminals it closes, as a create's is
@@ -15416,12 +15425,7 @@ impl Supervisor {
                 .expect("activity mutex poisoned")
                 .restart_settling = true;
             sessions.insert(entry.info.id.clone(), published);
-            // The held row still names the previous terminal until
-            // TerminalRestart::end_old. Listings prefer this new entry.
-            self.restarting_tabs
-                .lock()
-                .expect("restarting-tabs mutex poisoned")
-                .remove(&entry.info.id);
+            self.release_relaunch_tabs(&entry.info.id);
             // The tabs come back with the session cells the new entry
             // shares; after an orderly stop began they are stopped as the
             // new agent runtime is (`Self::publishable`).
