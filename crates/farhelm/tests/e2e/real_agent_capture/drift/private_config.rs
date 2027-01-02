@@ -24,6 +24,10 @@
 //! Adding a kind with persistent hooks needs nothing here as long as its paths lie under the home or Grok's home;
 //! the guard test below fails for one that does not, and for one without a drift profile.
 //!
+//! Grok also saves settings and folder trust in that directory, by renaming a new file into place, so a case that
+//! answered its trust question would have that answer copied back into the maintainer's own. Its `config.toml` is a
+//! private copy and its trust list starts empty ([`Root::own_files`]); both are discarded.
+//!
 //! Claude's trust test has an explicit mirror. Farhelm canonicalizes the selected config before editing it, so each
 //! of Claude's possible trust files needs its own regular-file copy. Those copies are discarded with the test.
 
@@ -82,6 +86,21 @@ impl Root {
                 .filter(|root| !root.is_empty())
                 .map(PathBuf::from)
                 .context("CLAUDE_CONFIG_DIR is not set"),
+        }
+    }
+
+    /// The vendor's own files an ordinary case must neither write nor copy back: those to start from a private copy,
+    /// and those to start without.
+    ///
+    /// Only Grok has any. The trust list starts empty rather than copied, so that whether a case meets the trust
+    /// question does not depend on what the maintainer trusted before.
+    fn own_files(self) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        match self {
+            Root::GrokHome => (
+                vec!["config.toml".into()],
+                vec!["trusted_folders.toml".into()],
+            ),
+            Root::Home | Root::ClaudeConfigDir => (Vec::new(), Vec::new()),
         }
     }
 
@@ -159,6 +178,22 @@ impl Mirror {
     /// directories is a symlink to the real entry. A real directory that does not exist yet mirrors as empty.
     fn build(root: Root, real: &Path, private: &Path, leaves: &[PathBuf]) -> anyhow::Result<Self> {
         Self::build_with_copies(root, real, private, leaves, &[], &[], &BTreeSet::new())
+    }
+
+    /// The mirror an ordinary case of an agent with persistent hooks runs in: [`Mirror::build`], with the vendor files
+    /// named by [`Root::own_files`] kept private too.
+    fn build_for_hooks(
+        root: Root,
+        real: &Path,
+        private: &Path,
+        leaves: &[PathBuf],
+    ) -> anyhow::Result<Self> {
+        let (copies, fresh) = root.own_files();
+        let protected = copies
+            .iter()
+            .filter_map(|name| regular_file_identity(&real.join(name)))
+            .collect();
+        Self::build_with_copies(root, real, private, leaves, &copies, &fresh, &protected)
     }
 
     /// Build directories above both kinds of protected leaf. Copy a vendor config's bytes into a distinct inode,
@@ -501,6 +536,16 @@ impl PrivateConfig {
     /// `None` for an agent without persistent hooks. Otherwise plans the setup's paths in scratch directories under
     /// `scratch` and builds one mirror per root those paths use, also under `scratch`.
     pub(super) async fn prepare(kind: AgentKind, scratch: &Path) -> anyhow::Result<Option<Self>> {
+        Self::prepare_from(kind, scratch, Root::real).await
+    }
+
+    /// [`PrivateConfig::prepare`] with the lookup of the maintainer's directories passed in, so that a unit test can
+    /// run the setup every live case gets against scratch directories.
+    async fn prepare_from(
+        kind: AgentKind,
+        scratch: &Path,
+        real: impl Fn(Root) -> anyhow::Result<PathBuf>,
+    ) -> anyhow::Result<Option<Self>> {
         if !kind.offers_persistent_hooks() {
             return Ok(None);
         }
@@ -516,7 +561,12 @@ impl PrivateConfig {
         let mut mirrors = Vec::new();
         for (root, leaves) in by_root {
             let private = scratch.join(format!("private-{}", root.variable().to_ascii_lowercase()));
-            mirrors.push(Mirror::build(root, &root.real()?, &private, &leaves)?);
+            mirrors.push(Mirror::build_for_hooks(
+                root,
+                &real(root)?,
+                &private,
+                &leaves,
+            )?);
         }
         Ok(Some(Self {
             mirrors,
@@ -900,6 +950,60 @@ mod tests {
 
         fs::write(real.join(&leaf), "changed").unwrap();
         assert!(mirror.real_leaves_unchanged().is_err());
+    }
+
+    /// A case may answer Grok's trust question or change a setting, and neither may reach the maintainer's own files,
+    /// while a login Grok refreshed during the case must still be kept. The test goes through the setup a live case
+    /// uses, since a mirror built any other way would say nothing about those. Specified: `config.toml` starts as a
+    /// private copy and the trust list starts empty; what Grok saves stays out of the real directory, whether it writes
+    /// `config.toml` in place or renames a new file over either; and a replaced `auth.json` is copied back after a
+    /// confirmed cleanup.
+    #[farhelm_testtrace::test]
+    async fn grok_settings_and_trust_answers_stay_in_the_mirror() {
+        let scratch = farhelm_teststate::tempdir().unwrap();
+        let (real, case) = (scratch.path().join("real"), scratch.path().join("case"));
+        fs::create_dir(&case).unwrap();
+        real_tree(&real);
+        fs::write(real.join("config.toml"), "theme = 1").unwrap();
+        fs::write(real.join("trusted_folders.toml"), "mine").unwrap();
+        let config = PrivateConfig::prepare_from(AgentKind::Grok, &case, |root| {
+            assert_eq!(root, Root::GrokHome);
+            Ok(real.clone())
+        })
+        .await
+        .unwrap()
+        .expect("Grok has persistent hooks");
+        let private = config.mirrors[0].private.clone();
+        assert_eq!(
+            fs::read_to_string(private.join("config.toml")).unwrap(),
+            "theme = 1"
+        );
+        assert!(fs::symlink_metadata(private.join("trusted_folders.toml")).is_err());
+
+        // Before the renames below, which would replace a link and hide that the file was one.
+        fs::write(private.join("config.toml"), "theme = 3").unwrap();
+        assert_eq!(
+            fs::read_to_string(real.join("config.toml")).unwrap(),
+            "theme = 1"
+        );
+
+        for (name, content) in [
+            ("auth.json", "token-2"),
+            ("config.toml", "theme = 2"),
+            ("trusted_folders.toml", "the case's folder"),
+        ] {
+            let staged = private.join(format!("{name}.new"));
+            fs::write(&staged, content).unwrap();
+            fs::rename(&staged, private.join(name)).unwrap();
+        }
+        assert!(config.finish(true).unwrap().is_empty());
+        for (name, content) in [
+            ("auth.json", "token-2"),
+            ("config.toml", "theme = 1"),
+            ("trusted_folders.toml", "mine"),
+        ] {
+            assert_eq!(fs::read_to_string(real.join(name)).unwrap(), content);
+        }
     }
 
     /// A vendor that saves by rename replaces the link. Wait for confirmed shutdown before copying the new file
