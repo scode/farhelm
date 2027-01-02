@@ -339,16 +339,17 @@ fn render(agent: &Command, spawn: &Command) -> String {
          host permission covers it. Save the new id from stdout and report any cleanup\n\
          warning on stderr. Stop if a failure leaves or might leave both sessions.\n\
          If a failed launch left a new session, inspect it and keep the original.\n\
-         If a replacement started, do not run replace again. Check farhelm agent sessions\n\
-         and use farhelm agent delete on the old id only if it's still there. After a lost\n\
-         reply or an unconfirmed launch, check farhelm agent sessions for a replacement in\n\
-         the same folder. Look for the new title if you or a template changed it. The new\n\
-         session's folder is listed by its real path, which differs if the old path goes\n\
-         through a symlink. The replacement finished only if the old id is gone and a\n\
-         replacement is listed there. Otherwise stop, tell the user what is listed, and\n\
-         never replace other sessions, retry replace, or delete the old session on your\n\
-         own. Seeing only the old session does not prove nothing started, and a second\n\
-         session can come from a failed launch. Replace has no retry key.\n\
+         If a replacement started, do not run replace again. Use farhelm agent delete on\n\
+         the old id only if replace's own message tells you to, and only as it says.\n\
+         Otherwise leave that session alone, even if the old id is still listed. After a\n\
+         lost reply or an unconfirmed launch, check farhelm agent sessions for a\n\
+         replacement in the same folder. Look for the new title if you or a template\n\
+         changed it. The new session's folder is listed by its real path, which differs\n\
+         if the old path goes through a symlink. The replacement finished only if the old\n\
+         id is gone and a replacement is listed there. Otherwise stop, tell the user what\n\
+         is listed, and never replace other sessions, retry replace, or delete the old\n\
+         session on your own. Seeing only the old session does not prove nothing started,\n\
+         and a second session can come from a failed launch. Replace has no retry key.\n\
          \n\
          To start a session on this host, use farhelm spawn. To reuse this session's\n\
          launch, run farhelm spawn --inherit-agent --cwd DIR. Otherwise use the same\n\
@@ -742,6 +743,12 @@ mod tests {
     /// A replacement described with flags loses whatever the agent leaves out.
     /// Teach it to reuse the saved choices and ask about the ones it can't
     /// reproduce. A lost reply can also leave a new session beside the old one.
+    ///
+    /// Only replace's own failure message knows whether the old session is a
+    /// leftover. An old id that is still listed doesn't show that, and agents
+    /// remember this text across updates, so it must not teach them to delete
+    /// on that evidence. Once Replace keeps the session and its id, doing so
+    /// would delete the new agent.
     #[farhelm_testtrace::test]
     fn replace_advice_preserves_permissions_and_avoids_a_second_launch() {
         let manual = text().split_whitespace().collect::<Vec<_>>().join(" ");
@@ -762,6 +769,8 @@ mod tests {
             "Never choose weaker permissions than the user asked for, even after a YOLO refusal",
             "Never substitute farhelm agent create for replace",
             "Stop if a failure leaves or might leave both sessions",
+            "Use farhelm agent delete on the old id only if replace's own message tells you to, and only as it says",
+            "Otherwise leave that session alone, even if the old id is still listed",
             "After a lost reply or an unconfirmed launch, check farhelm agent sessions for a replacement in the same folder",
             "The new session's folder is listed by its real path",
             "The replacement finished only if the old id is gone and a replacement is listed there",
@@ -769,6 +778,9 @@ mod tests {
         ] {
             assert!(manual.contains(advice), "missing {advice:?}");
         }
+        assert!(
+            !manual.contains("use farhelm agent delete on the old id only if it's still there")
+        );
         assert!(
             !manual.contains(
                 "look in farhelm agent sessions for a second session with the same title and folder before trying again"
