@@ -651,6 +651,13 @@ impl PrivateConfig {
                     seams
                         .launch_env
                         .push(("GROK_DISABLE_AUTOUPDATER".into(), "1".into()));
+                    // Grok Build 2.0.31 opens a sidebar at 140 columns or wider. It shares every screen row with the
+                    // conversation, so a correct reply no longer starts a line and the reply checks miss it. This
+                    // overlay lasts for the process and leaves the user's own config.toml alone.
+                    seams.launch_env.push((
+                        "GROK_CONFIG".into(),
+                        r#"{"features":{"sidebar":false}}"#.into(),
+                    ));
                 }
                 Root::ClaudeConfigDir => {}
             }

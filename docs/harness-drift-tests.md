@@ -372,7 +372,8 @@ how Claude's busy check fails.
 
 An agent may save a trust choice for the temporary directory. To keep the installed version under test, the cases
 disable automatic updates with an environment variable for Claude, Grok Build and Muse and a temporary configuration
-overlay for OMP.
+overlay for OMP. Grok's cases also turn off its sidebar through `GROK_CONFIG`. Grok opens the sidebar on terminals 140
+columns or wider, where it takes up the start of each line that the reply checks read.
 
 ## Upgrading the agents first
 
