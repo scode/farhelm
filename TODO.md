@@ -403,6 +403,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   gap. Using the tool's own `running` check instead looks like the fix. The tool itself isn't affected. Evidence and run
   ids are in `FLAKES.md`, 2026-12-26.
 
+- **A test that runs several supervisors after each other can start one before the last is really gone.**
+  `service::core::host_restart::tests::a_deleted_restarts_scope_is_retried_at_startup_after_its_host_is_gone` in
+  `crates/farhelm-supervisor/src/service/core/host_restart.rs` is then told that Farhelm is already running. It has
+  failed that way at least five times since 2026-12-14, each time in a large run. The stopped supervisor's last
+  connection probably still holds it. Waiting until nothing does, as tests in `connection.rs` already do, looks like the
+  fix. Farhelm itself isn't affected. Evidence and run ids are in `FLAKES.md`, 2027-01-01.
+
 ### Difficult deflake
 
 - **A test about a session whose terminal program refuses to start can get another reason than the refusal.**

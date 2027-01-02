@@ -195,3 +195,42 @@ AssertionError: '36035969' is not None : the compositor's child must be stopped
 Class: peer-lifecycle
 
 Cause: established
+
+## 2027-01-01 — `service::core::host_restart::tests::a_deleted_restarts_scope_is_retried_at_startup_after_its_host_is_gone` in `crates/farhelm-supervisor/src/service/core/host_restart.rs`
+
+This unit test failed alone in a run of 3755 tests. It runs three supervisors after each other in one process, on the
+same state directory, and the third was refused because Farhelm was "already running". The second had been told to stop
+just before. At least four earlier runs failed the same way, and none was recorded here. The right to serve a directory
+belongs to a claim that all supervisors for it in one process share, and nobody gives it back before the last of them is
+gone. The test stops the second supervisor's serving task and drops its own reference, but doesn't wait until nothing
+else holds that supervisor. The likely holder is the task that serves the connection with which `serve_until_answering`
+(`crates/farhelm-supervisor/src/service/core.rs`) checked that it was up, because stopping the serving task doesn't stop
+that one. Only tests run two supervisors in one process, so a user can't meet this.
+
+```text
+thread 'service::core::host_restart::tests::a_deleted_restarts_scope_is_retried_at_startup_after_its_host_is_gone' panicked at crates/farhelm-supervisor/src/service/core.rs:30902:13:
+serve ended early: Ok(Err(Farhelm is already running on this machine (<state dir>), so there is nothing to start. If this host shows as unreachable, check its connection in the Farhelm app.))
+```
+
+- Failing run `f8b4bfad-faea-4d77-ab30-dd8c8b4322cc`: the supervisor's whole suite and the end-to-end tests of its
+  hosts, four nextest slots, zero retries, Linux x86-64, Ubuntu kernel 6.8.0-163, 18 CPUs, locale C.UTF-8. It was test
+  2186 of the run and failed after 0.6 seconds. The machine was also used by other agents, with a load average of about
+  10. The tree was a clean landing stack (5cb058bf, pull request #7603) that doesn't change how a supervisor claims its
+  directory.
+- Earlier failures with the same message, all in code that the change under test didn't touch: `b355cc88` (2026-12-14),
+  `12abd2cf-4555-40cd-af06-128035525848` (2026-12-24, on a loaded machine), `30a3d914` with 1104 tests (2026-12-28) and
+  `0dff166d-8623-449c-a3c7-3ec596e24a0e` with 4612 tests (2026-12-31).
+- It did not fail again alone: 1 of 1 on the same tree (`f5f93060-758c-4a1d-b4e7-6e89f9b6b79c`) and 20 of 20 after two
+  wording changes (batch `70d74a51-bf24-44d2-b169-607da993cbb2`), in 1.0 to 2.2 seconds each. After the failure of
+  2026-12-31 it passed 10 of 10 (batch `01f3503a-91e1-49dc-ac45-3fc258cf72f7`).
+- Ruled out: the race that `StateDirOwnership::claim` documents, in which the lock file is not closed yet. A supervisor
+  that loses that one logs that it starts read-only, and the failing run's trace, which lost no events, has no such
+  line. The third supervisor therefore shared the second one's claim.
+- Not tried: waiting until nothing else holds a supervisor before dropping it, as `connection.rs` beside it already does
+  with `while Arc::strong_count(&sup) > 1`. That should fix it.
+- The test came with #4625 on 2026-11-22. The retained runs are private to the machines that made them.
+- Disposition: open.
+
+Class: peer-lifecycle
+
+Cause: hypothesis
