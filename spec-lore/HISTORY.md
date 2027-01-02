@@ -7,6 +7,14 @@ removing a cited rule; nothing here is a current rule.
 The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
 where a later entry describes one of those decisions at more length, it repeats the date.
 
+## Which agent an approval covers
+
+- 2027-01-02 (R-1K60C, R-5PPQY, R-6P0SX, R-YART0, R-QK3AE) In plan `keep-session-on-replace` the maintainer narrowed the
+  Stop decisions of 2026-12-24 and 2026-12-27. An approval for Stop, Restart, Delete or Replace still covers a new run
+  of the same agent. If another agent took its place while the card waited, Allow leaves it alone and the asking agent
+  is told to check the session again. The exception is a Stop card that couldn't describe its target in time. It can
+  still stop whatever runs. The checks on the connection and open tabs stand.
+
 ## Antigravity (Farhelm) sets up a new conversation before switching
 
 - 2027-01-02 (R-ATSYP, R-QHC43, R-0STE1, R-X3YRS): The maintainer decided that Antigravity (Farhelm) opens the new

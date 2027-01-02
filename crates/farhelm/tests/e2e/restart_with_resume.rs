@@ -823,7 +823,7 @@ async fn restart_with_refuses_a_non_resume_offer_without_changing_settings() {
 /// only a reply to request 1 answers the restart. All frames share one deadline.
 async fn raw_restart_with(
     sup: &Arc<Supervisor>,
-    session_id: &str,
+    session: &SessionInfo,
     launch: farhelm_proto::SessionLaunch,
 ) -> ControlMsg {
     let (client_side, server_side) = tokio::io::duplex(1 << 20);
@@ -845,10 +845,11 @@ async fn raw_restart_with(
             setup_persistent_hooks: Default::default(),
             named_start: None,
             req_id: 1,
-            session_id: session_id.to_string(),
+            session_id: session.id.clone(),
             stop_if_running: true,
             with: Some(launch),
             expected_launch: None,
+            expected_agent_instance: session.agent_instance.clone(),
         })
         .await
         .expect("write restart-with");
@@ -915,7 +916,7 @@ async fn restart_with_refuses_a_bundle_loading_would_refuse_and_stops_nothing() 
             start,
             resume: Some(resume),
         };
-        match raw_restart_with(&h.sup, &session.id, launch).await {
+        match raw_restart_with(&h.sup, &session, launch).await {
             ControlMsg::Error { kind, message, .. } => {
                 assert_eq!(kind, ErrorKind::InvalidRequest, "{label}: {message}");
                 assert!(

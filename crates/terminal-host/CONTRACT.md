@@ -35,8 +35,9 @@ memory, and serves the journal, input and resizes to one client over a unix sock
 **Older supervisors and downgrades**
 
 - R-X6EM7: A supervisor that cannot read a host, client tag or snapshot leaves the host running and its terminal
-  unavailable, never gone. With consent to stop the agent whatever its state, a user's Delete or an in-place Replace can
-  still end the agent's host through its known process (R-JTD92).
+  unavailable, never gone. With consent to stop the agent whatever its state, a user's Delete can still end the agent's
+  host through its known process (R-JTD92). So can an in-place Replace with consent to end an agent Farhelm can't judge
+  (R-FWBYQ).
 - R-AY60M: Beyond R-DKVDX, supervisor downgrades across host terminals are fenced by the database: schemas 32 and 33
   make every build that could misread a host row refuse the database.
 
@@ -107,8 +108,8 @@ enforced_by: review
 This covers an older supervisor after a downgrade meeting a newer host, tag or snapshot: the host keeps running and its
 terminal shows as unavailable; it is never treated as gone.
 
-With consent to stop the agent whatever its state, a user's Delete or an in-place Replace can still end the agent's host
-through its known process (R-JTD92).
+With consent to stop the agent whatever its state, a user's Delete can still end the agent's host through its known
+process (R-JTD92). So can an in-place Replace with consent to end an agent Farhelm can't judge (R-FWBYQ).
 
 enforced_by: test:crates/farhelm-supervisor/src/hosts/tag.rs::an_unknown_version_is_unreadable,
 test:crates/farhelm-supervisor/src/service/core/tests/replace_lost.rs::replace_ends_a_terminal_with_an_unreadable_tag,

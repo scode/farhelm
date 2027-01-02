@@ -446,6 +446,8 @@ pub struct LaunchDraft {
     /// Replace with and Restart with can outlive their source's row. Keep its opening title for that case
     /// (R-H800G), separate from the editable replacement name and from the mode used to match waiting forms.
     pub source_title: Option<HostText>,
+    /// Replace with and Restart with must still address the displayed agent if a filter hides the row.
+    pub(crate) source_agent: Option<String>,
     pub tab: Tab,
     pub agent: AgentChoices,
     pub command: CommandChoices,
@@ -626,6 +628,7 @@ impl LaunchDraft {
             origins: TextOrigins::default(),
             mode: Mode::New,
             source_title: None,
+            source_agent: None,
             tab: Tab::Agent,
             agent: AgentChoices {
                 permissions: remembered,
@@ -742,6 +745,7 @@ impl LaunchDraft {
     fn seeded(mode: Mode, session: &SessionInfo, host: Option<i64>) -> LaunchDraft {
         LaunchDraft {
             origins: TextOrigins::default(),
+            source_agent: session.agent_instance.clone(),
             source_title: (matches!(mode, Mode::ReplaceWith { .. } | Mode::RestartWith(_))
                 && !session.title.is_empty())
             .then(|| HostText::from_host(session.title.as_str())),

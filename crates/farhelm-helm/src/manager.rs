@@ -1991,7 +1991,7 @@ impl Drop for AbortOnDrop {
 
 /// An identity-less host has no durable cache to merge a fresh list into.
 /// Apply the same rule (R-PR742) against its last in-memory list so that a
-/// provisional `Unknown` loses neither the status nor its restart flag.
+/// provisional `Unknown` keeps the status and restart flag of the same agent.
 fn retain_unknown_list_status(previous: &[SessionInfo], incoming: &mut [crate::store::CachedRow]) {
     let sessions: HashMap<_, _> = previous
         .iter()
@@ -3375,7 +3375,7 @@ impl ConnectionManager {
                         .unwrap_or_default();
                     // Same merge rule as the durable path, applied where
                     // this path's "previous value" lives. A provisional
-                    // `Unknown` preserves the prior status (R-PR742), and
+                    // `Unknown` keeps the same agent's status (R-PR742), and
                     // `last_activity_at` may not walk backwards. See
                     // `merge_cached_session`. Two call sites, one
                     // predicate, so the two storage shapes cannot come to
@@ -7823,8 +7823,9 @@ impl HostActor {
                     }
                     // A spell that ended withdraws its alert if it is still in
                     // the grace period: the session no longer waits for the user.
-                    for id in alert_policy.take_ended() {
-                        self.ntfy.cancel_waiting(&SessionKey::new(self.id, id));
+                    for (id, agent) in alert_policy.take_ended() {
+                        self.ntfy
+                            .cancel_waiting(&SessionKey::new(self.id, id), agent);
                     }
                 }
                 current
@@ -7951,7 +7952,7 @@ impl HostActor {
     }
 
     /// Clear the blocked mark of every session on this host that the listing
-    /// just read says is over: it ended, or the host no longer lists it
+    /// just read says is over: its agent ended, was replaced, or the host no longer lists it
     /// (R-KAMR0). An agent that exited, or a session deleted outside
     /// this helm, is not blocked on anything any more.
     ///
@@ -7983,16 +7984,20 @@ impl HostActor {
             .map(|observation| (observation.id.as_str(), observation))
             .collect();
         for session_id in blocked {
-            let finished = match listed.get(session_id.as_str()) {
-                Some(observation) => observation.has_ended(),
-                None => !truncated,
+            // Compare the launch with the mark under the store's lock. Even an exit in this listing
+            // can be behind a report from a replacement.
+            let cause = match listed.get(session_id.as_str()) {
+                Some(observation) => crate::store::ClearBlock::Listed {
+                    agent_instance: observation.agent_instance.clone(),
+                    launch: observation.launch,
+                    ended: observation.has_ended(),
+                },
+                None if truncated => continue,
+                None => crate::store::ClearBlock::Session,
             };
-            if !finished {
-                continue;
-            }
             let key = crate::store::SessionKey::new(self.id, &session_id);
             if let Err(error) =
-                crate::attention::clear(&self.store, &self.events, &self.ntfy, &key).await
+                crate::attention::clear(&self.store, &self.events, &self.ntfy, &key, cause).await
             {
                 warn!(
                     session_id = peer_text(&session_id).as_str(),
@@ -11616,7 +11621,8 @@ mod tests {
     /// Identity-less hosts keep their previous list only in memory. An
     /// unclassified startup reply must retain its last status and restart
     /// flag while still updating other fields. A definite observation,
-    /// including an authoritative `Unknown`, replaces both (R-PR742).
+    /// including an authoritative `Unknown`, replaces both. A replacement
+    /// has no previous status to retain, even in the same session (R-PR742).
     #[farhelm_testtrace::test]
     fn an_identity_less_refresh_keeps_only_a_provisional_status() {
         let mut old = session("s1", 100);
@@ -11631,6 +11637,13 @@ mod tests {
         assert_eq!(incoming[0].info().status, SessionStatus::Running);
         assert!(incoming[0].info().restart_settling);
         assert_eq!(incoming[0].info().title, "new title");
+
+        let mut replacement = session("s1", 100);
+        replacement.agent_instance = Some("next".into());
+        replacement.status = SessionStatus::Unknown;
+        let mut incoming = [crate::store::CachedRow::new(1, replacement.clone()).unwrap()];
+        retain_unknown_list_status(std::slice::from_ref(&old), &mut incoming);
+        assert_eq!(incoming[0].info(), &replacement);
 
         let mut definite = session("s1", 100);
         definite.status = SessionStatus::Idle;
@@ -12481,6 +12494,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            agent_instance: None,
             restart_settling: false,
             has_background_work: false,
             background_work_unknown: false,

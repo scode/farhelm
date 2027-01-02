@@ -48,6 +48,7 @@ fn reference(bare: &str) -> String {
 /// A session the helm knows nothing about but its reference.
 fn unknown(id: &str) -> ApprovalSession {
     ApprovalSession {
+        agent_instance: None,
         id: id.to_owned(),
         title: None,
         host_name: None,
@@ -86,6 +87,7 @@ fn request(id: &str, host: &str, action: ApprovalAction) -> PendingApproval {
         host_id: 7,
         host_name: host.to_owned(),
         session: ApprovalSession {
+            agent_instance: None,
             id: reference("asker"),
             title: Some("asker".to_owned()),
             host_name: Some(host.to_owned()),
@@ -347,6 +349,7 @@ fn session_references_stay_raw_copyable_identities() {
     ] {
         let id = reference(bare);
         let target = ApprovalSession {
+            agent_instance: None,
             id: id.clone(),
             title: Some("a session title".into()),
             host_name: Some("a host".into()),
@@ -403,6 +406,7 @@ fn the_from_line_keeps_its_parts_apart_and_the_full_reference_raw() {
         },
     );
     approval.session = ApprovalSession {
+        agent_instance: None,
         id: reference("1234567\u{200b}middle\u{202e}"),
         title: Some("“quoted” title".into()),
         host_name: None,
@@ -1365,6 +1369,7 @@ fn an_environment_launch_card_names_the_new_machine_and_its_cost() {
         title: Some("copy".into()),
         launch,
         source: Some(ApprovalSession {
+            agent_instance: None,
             id: "entry:source".into(),
             title: Some("original".into()),
             host_name: Some("dev container".into()),
@@ -1840,6 +1845,7 @@ fn stop_and_delete_cards_describe_the_target_program() {
         (None, "main program"),
     ] {
         let target = ApprovalSession {
+            agent_instance: None,
             launch_kind,
             ..unknown("t")
         };
@@ -1980,6 +1986,7 @@ fn a_prompt_card_shows_the_message_the_targets_shield_and_its_caveats() {
     const PROMPT: &str = "<script>first</script>\nsecond\t\u{202e}third";
     let action = |screen_yolo| ApprovalAction::Prompt {
         target: ApprovalSession {
+            agent_instance: None,
             id: "target".into(),
             title: Some("title".into()),
             host_name: Some("host".into()),
@@ -2862,6 +2869,7 @@ type WholeCard = (
 #[test]
 fn every_kind_shows_exactly_the_old_cards_content() {
     let target = ApprovalSession {
+        agent_instance: None,
         id: reference("target"),
         title: Some("target title".into()),
         host_name: Some("box".into()),

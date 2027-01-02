@@ -73,10 +73,10 @@ impl Fault {
             matches!(
                 (self, &error),
                 (Self::Restored, ReplaceFailure::Restored(_))
-                    | (Self::Unclear, ReplaceFailure::Unclear(_))
+                    | (Self::Unclear, ReplaceFailure::Unclear(_, false))
                     | (
                         Self::NotRestored | Self::IgnoredUndo,
-                        ReplaceFailure::NotRestored(_)
+                        ReplaceFailure::NotRestored(_, false)
                     )
             ),
             "{self:?}: {error:?}"
@@ -198,7 +198,8 @@ async fn replacement_keeps_the_new_agent_when_recovery_cannot_restore_the_old_on
 /// Ordinary Delete waits for the lifecycle lock. Simulate a writer
 /// removing the row at confirmation, just before undo, or on the way
 /// into recovery from an unclear start. No listing or held tabs can
-/// survive. A stopped chat's old host may stay for fixture teardown.
+/// survive. The reply must identify deletion even if the agent might
+/// have started. A stopped chat's old host may stay for fixture teardown.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn replacement_does_not_publish_a_deleted_session() {
     for (from, next) in PAIRS {
@@ -260,9 +261,15 @@ async fn replacement_does_not_publish_a_deleted_session() {
             });
             let error = result.unwrap_err();
             if point == Confirmation || unclear {
-                assert!(matches!(error, ReplaceFailure::Unclear(_)), "{error:?}");
+                assert!(matches!(
+                    error.into_outcome(),
+                    farhelm_proto::ReplaceOutcome::Unclear { deleted: true, .. }
+                ));
             } else {
-                assert!(matches!(error, ReplaceFailure::NotRestored(_)), "{error:?}");
+                assert!(matches!(
+                    error.into_outcome(),
+                    farhelm_proto::ReplaceOutcome::NotRestored { deleted: true, .. }
+                ));
             }
             assert_eq!(root.recheck().unwrap(), None);
             assert!(sup.store.session(&id).await.unwrap().is_none());
@@ -285,7 +292,8 @@ async fn replacement_does_not_publish_a_deleted_session() {
 /// replacement host was ever started. Once one did start, its record
 /// must suffice for adoption before or after confirmation. If the supervisor
 /// died after publishing the chat but before cleaning up, restarting the
-/// chat must remove the previous terminal's profile.
+/// chat must remove the previous terminal's profile. A failure here
+/// still has to return the published session with a warning.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn replacement_survives_a_supervisor_crash() {
     for (from, next) in PAIRS {
@@ -315,9 +323,26 @@ async fn replacement_survives_a_supervisor_crash() {
                 .unwrap_err();
             assert!(fired.get().is_some(), "{point:?}: {error:?}");
             if point == BeforeOldHostEnded {
-                assert!(matches!(error, ReplaceFailure::Published(_)), "{error:?}");
+                let outcome = error.into_outcome();
+                let farhelm_proto::ReplaceOutcome::Started {
+                    session,
+                    notice: Some(_),
+                } = outcome
+                else {
+                    panic!("published launch must still succeed: {outcome:?}");
+                };
+                assert_eq!(session.id, id);
+                assert_eq!(session.launch, launch(next));
+                assert_eq!(
+                    session.launch_order,
+                    farhelm_proto::LaunchOrder::Known(old.generation + 1)
+                );
+                assert_eq!(session.notifications, listed(&sup, &id).await.notifications);
             } else {
-                assert!(matches!(error, ReplaceFailure::Unclear(_)), "{error:?}");
+                assert!(
+                    matches!(error, ReplaceFailure::Unclear(_, false)),
+                    "{error:?}"
+                );
             }
             assert_eq!(root.recheck().unwrap(), None);
             assert!(original.exists(), "old host still available for recovery");

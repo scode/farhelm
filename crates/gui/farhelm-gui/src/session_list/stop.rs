@@ -99,6 +99,7 @@ pub(crate) const PROGRESS_LABEL: &str = "Stopping…";
 // ---- What a Stop of a row asks and sends -----------------------------------------------------------------------------
 
 /// The preconditions a Stop of `row` as drawn carries, as the route's own request type, shared with the helm.
+/// Keep the agent even with Skip on or when the question mentions only terminal tabs.
 /// `refuse_if_tabs_open` is set when the row listed no terminal tab, so a tab open by the time the supervisor acts is
 /// refused rather than closed. `refuse_if_agent_running` is set when the row showed the agent ended, so an agent alive
 /// again is refused. A direct agent's Error requires its own run even if that row lacked a run id. In that case
@@ -108,6 +109,7 @@ pub(crate) const PROGRESS_LABEL: &str = "Stopping…";
 /// does a batch question about a different session. With Skip on the user already authorized stopping work.
 pub(crate) fn guard(row: &SessionRow, skipped: bool) -> SessionStopRequest {
     SessionStopRequest {
+        expected_agent_instance: row.info.agent_instance.clone(),
         refuse_if_tabs_open: row.info.tabs.is_empty(),
         refuse_if_agent_running: shows_agent_ended(row),
         refuse_if_working: !skipped && !work_at_risk(row),
@@ -420,7 +422,7 @@ pub(crate) fn begin<'a>(
     }
     let environment = target.environment.map(|shown| (shown.ui, shown.host));
     Some(move |presentation: &prompt::Presentation| {
-        question_for(key, row, guard, environment, presentation)
+        question_for(key, row, guard.clone(), environment, presentation)
     })
 }
 
@@ -455,7 +457,7 @@ pub(super) fn finish_attempt(result: Result<(), String>, attempt: Attempt, cx: &
 pub(crate) fn send(frozen: &Frozen, cx: &mut App) -> Result<(), String> {
     let key = &frozen.key;
     plain_allowed(key, frozen.host, cx)?;
-    start(key, frozen.guard, |_| {}, cx).map_err(|refused| {
+    start(key, frozen.guard.clone(), |_| {}, cx).map_err(|refused| {
         let reason = match &refused {
             NotStarted::Busy(_) => format!("Not stopped: {}", NotStarted::BUSY_REASON),
             NotStarted::Retired | NotStarted::Path(_) => {

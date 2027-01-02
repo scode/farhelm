@@ -69,8 +69,8 @@
 use std::collections::{HashMap, HashSet};
 
 use farhelm_helm_client::PathError;
-use farhelm_proto::SessionStatus;
 use farhelm_proto::ui_channel::{HostView, SessionRow};
+use farhelm_proto::{SessionStatus, StreamKind};
 use gpui::{AnyWindowHandle, App, Context, EntityId, Global, Subscription, Window};
 
 use crate::components::{TextInputEvent, TextInputState};
@@ -501,7 +501,7 @@ pub(crate) struct Kept {
 pub(crate) struct PromptDrafts {
     ui: Option<EntityId>,
     drafts: HashMap<String, PromptDraft>,
-    /// Append only. Uploads for displaced drafts keep indices here.
+    /// Append only until a terminal takes over. Uploads for displaced drafts keep indices here.
     /// Filtering and collapsing adjacent choices must happen on a copy.
     history: HashMap<String, Vec<PromptDraft>>,
     /// A submitted message and the outcome of an interrupted action can both outlive the view.
@@ -608,10 +608,57 @@ pub(crate) fn refresh_unavailable(key: &str, cx: &mut App) {
 /// can only touch the old copy. A new run replaces the queue even when it starts empty.
 pub(crate) type Waiting = std::rc::Rc<std::cell::RefCell<LastQueue>>;
 
+/// A missing row says nothing about the agent. A row without an instance
+/// identifies the original agent, including after any number of Restarts.
+#[derive(Clone)]
+struct Agent {
+    instance: Option<String>,
+    stream: StreamKind,
+    /// Orders a delayed launch answer against a different listed agent.
+    /// A change to this number alone is never evidence of replacement.
+    generation: Option<i64>,
+}
+
+impl Agent {
+    fn of(info: &farhelm_proto::SessionInfo) -> Self {
+        Self {
+            instance: info.agent_instance.clone(),
+            stream: info.agent_kind.stream_kind(),
+            generation: info.launch_order.generation(),
+        }
+    }
+
+    /// A view can mount on the initial snapshot, before the first list change.
+    fn listed(key: &str, cx: &App) -> Option<Self> {
+        session::current_store(cx).and_then(|store| {
+            store
+                .read(cx)
+                .collections()
+                .get::<SessionRow>(key)
+                .map(|row| Self::of(&row.info))
+        })
+    }
+}
+
+/// Replace with can supply a first message of its own. Keep each copy
+/// apart from the current agent's evidence, even for identical words.
+pub(crate) struct LaunchCopy {
+    instance: Option<String>,
+    pub(crate) text: String,
+    pub(crate) not_sent: bool,
+}
+
 /// A queue snapshot and the launch message have the same lifetime across views. Replacing the queue
 /// leaves the launch copy alone because that message need never appear in the ordinary queue.
 #[derive(Default)]
 pub(crate) struct LastQueue {
+    agent: Option<Agent>,
+    /// Frozen when the agent leaves. Evidence on the new stream applies
+    /// only to `initial`, even before the new launch reply arrives.
+    pub(crate) earlier: Vec<LaunchCopy>,
+    /// A successful Replace with reply can lead the list. Its text
+    /// belongs to neither the old agent nor an earlier recovery offer.
+    pending: Option<LaunchCopy>,
     /// Unlike queued sends the launch message has no editor. The listing can open its stream before the
     /// launcher gets the reply, so keep evidence even while we don't have the submitted text yet.
     initial: Option<String>,
@@ -662,6 +709,7 @@ pub(crate) fn keep_launch_message(
     text: String,
     cx: &mut App,
 ) {
+    let listed = Agent::listed(&info.id, cx);
     let drafts = current(cx);
     let observed = drafts
         .launching
@@ -688,22 +736,57 @@ pub(crate) fn keep_launch_message(
             queued: queue.hidden.queued,
             ..launch
         };
+        let agent = Agent::of(info);
+        let launch_agent = queue.hidden.agent.clone();
+        let owner = queue
+            .agent
+            .get_or_insert_with(|| listed.or(launch_agent).unwrap_or_else(|| agent.clone()));
+        if owner.instance != agent.instance {
+            // A push and the launch reply can arrive in either order. Leave
+            // the listed agent's read evidence alone. If this reply led the
+            // push, observe_agent will pick this copy up by instance.
+            let earlier = agent.instance.is_none()
+                || owner
+                    .generation
+                    .zip(agent.generation)
+                    .is_some_and(|(listed, reply)| listed > reply);
+            let discarded =
+                owner.stream == StreamKind::Grid && agent.stream == StreamKind::DirectAgent;
+            let copy = LaunchCopy {
+                instance: agent.instance,
+                text,
+                not_sent: false,
+            };
+            if !earlier {
+                queue.pending = Some(copy);
+            } else if !discarded {
+                queue.earlier.push(copy);
+            }
+            drop(queue);
+            cx.refresh_windows();
+            return;
+        }
     }
     keep_initial(&info.id, text, cx);
     // A read can beat the create reply, leaving no launch text to protect.
     prune_exit_label(&info.id, cx);
 }
 
-/// Only an accepted create contributes text. Nothing here feeds the editor, history or dispatch.
+/// Store only an accepted launch addressed to the current agent.
+/// Nothing here feeds the editor, history or dispatch.
 pub(crate) fn keep_initial(session: &str, text: String, cx: &mut App) {
     if text.is_empty() {
         return;
     }
+    let agent = Agent::listed(session, cx);
     let mut queue = current(cx)
         .waiting
         .entry(session.to_owned())
         .or_default()
         .borrow_mut();
+    if queue.agent.is_none() {
+        queue.agent = agent;
+    }
     if queue.delivery != InitialDelivery::Settled {
         queue.initial = Some(text);
         drop(queue);
@@ -819,10 +902,14 @@ impl LastQueue {
 
 /// The attachment writes here while live. Reading the recovery card must never create an attachment.
 pub(crate) fn waiting(session: &str, cx: &mut App) -> Waiting {
+    let listed = Agent::listed(session, cx);
     // Hand the observation to the new view. A late event from its predecessor can now only
     // change the old slot, even if neither attachment identified the run.
     let slot = current(cx).waiting.entry(session.to_owned()).or_default();
-    let previous = slot.take();
+    let mut previous = slot.take();
+    if previous.agent.is_none() {
+        previous.agent = listed;
+    }
     *slot = std::rc::Rc::new(std::cell::RefCell::new(previous));
     slot.clone()
 }
@@ -930,7 +1017,8 @@ pub(crate) fn keep_prompt(session: &str, draft: PromptDraft, cx: &mut App) {
 /// another walk has since set a different draft aside. Return the receiving draft
 /// so dictation can put its instruction beside the chip (R-04EA0). A slot was
 /// reserved on admission, but if the draft is full the caller must report that
-/// the file reached the host without making it into the draft.
+/// the file reached the host without making it into the draft. The same
+/// applies when a switch to a terminal has already dropped that history.
 pub(crate) fn append_attachment<'a>(
     session: &str,
     uploaded: &crate::terminal::attachments::Uploaded,
@@ -938,7 +1026,7 @@ pub(crate) fn append_attachment<'a>(
     cx: &'a mut App,
 ) -> Option<&'a mut PromptDraft> {
     let draft = match (uploaded.history, set_aside) {
-        (Some(index), _) => &mut prompt_history_mut(session, cx)[index],
+        (Some(index), _) => prompt_history_mut(session, cx).get_mut(index)?,
         (None, Some(draft)) => draft,
         (None, None) => {
             // With no editor to take the upload, this is the only update the card gets.
@@ -978,7 +1066,7 @@ pub(crate) fn prompt_text<'a>(session: &str, cx: &'a App) -> Option<&'a str> {
         .filter(|text| !text.is_empty())
 }
 
-/// Single, marked and launcher replacements all strand the same local text (R-CR7XB).
+/// Warn when switching from a chat to a terminal would strand local text (R-CR7XB).
 pub(crate) const DRAFT_LOSS_WARNING: &str =
     "You'll lose any unsent draft or copies of failed or unconfirmed messages.";
 
@@ -1103,6 +1191,7 @@ pub(crate) fn remember_removed_hosts(rows: &farhelm_helm_client::Collections, cx
 /// verdict separately from a session with neither Copy offer and a real draft.
 #[derive(Clone, Default)]
 struct RecoveryOffer {
+    agent: Option<Agent>,
     gone: bool,
     first: bool,
     queued: bool,
@@ -1113,6 +1202,7 @@ impl RecoveryOffer {
     /// A filter can hide a session between the push announcing failure and the next frame.
     fn for_row(row: &SessionRow, rows: &farhelm_helm_client::Collections) -> Self {
         Self {
+            agent: Some(Agent::of(&row.info)),
             gone: false,
             first: offers_first_message(row),
             queued: offers_queue(row),
@@ -1189,6 +1279,9 @@ pub(crate) fn remember_hidden(
     }
 }
 
+/// Follow changes of agent even between launches. This runs while the
+/// store is borrowed, before observers can mount the next agent's view.
+///
 /// A filter can remove a row that predates the launcher's host lookup. Only
 /// an actual update or a proven absence can supersede that lookup. The two
 /// replies share no revision, so prefer a pushed status during the request.
@@ -1199,14 +1292,18 @@ pub(crate) fn observe_launch(
     rows: &farhelm_helm_client::Collections,
     cx: &mut App,
 ) {
-    let Some(launching) = &mut current(cx).launching else {
-        return;
-    };
+    let drafts = current(cx);
     for (key, _) in &changes.upsert {
         if let Some(row) = rows.get::<SessionRow>(key) {
-            launching.insert(key.clone(), Some(RecoveryOffer::for_row(row, rows)));
+            drafts.observe_agent(key, &row.info);
+            if let Some(launching) = &mut drafts.launching {
+                launching.insert(key.clone(), Some(RecoveryOffer::for_row(row, rows)));
+            }
         }
     }
+    let Some(launching) = &mut drafts.launching else {
+        return;
+    };
     let gone = RecoveryOffer {
         gone: true,
         ..Default::default()
@@ -1226,6 +1323,65 @@ pub(crate) fn observe_launch(
 }
 
 impl PromptDrafts {
+    /// Run before views see the list change, including when a filter hid the
+    /// old agent and there's no editor left to notice its replacement.
+    /// The list keeps the old instance through a failed start that rolls back.
+    fn observe_agent(&mut self, key: &str, info: &farhelm_proto::SessionInfo) {
+        let Some(slot) = self.waiting.get_mut(key) else {
+            return;
+        };
+        let agent = Agent::of(info);
+        {
+            let mut queue = slot.borrow_mut();
+            if queue
+                .agent
+                .as_ref()
+                .is_none_or(|old| old.instance == agent.instance)
+            {
+                queue.agent = Some(agent);
+                return;
+            }
+        }
+        // New slots isolate even the last callbacks of a departing view.
+        let mut old = slot.take();
+        let mut next = LastQueue::default();
+        if let Some(copy) = old.pending.take() {
+            if copy.instance == agent.instance {
+                next.initial = Some(copy.text);
+            } else {
+                // The list can skip an entire run while disconnected.
+                old.earlier.push(copy);
+            }
+        }
+        self.questions.remove(key);
+        if agent.stream == StreamKind::Grid
+            && old
+                .agent
+                .as_ref()
+                .is_some_and(|a| a.stream == StreamKind::DirectAgent)
+        {
+            self.drafts.remove(key);
+            self.history.remove(key);
+            self.outboxes.remove(key);
+        } else {
+            // Delivered history lives in the old transcript. Local history
+            // contains displaced drafts and messages handed back to the user.
+            if let Some((outbox, _)) = self.outboxes.get_mut(key) {
+                outbox.replaced();
+            }
+            next.earlier = old.earlier;
+            if let (Some(text), Some(previous)) = (old.initial, old.agent) {
+                next.earlier.push(LaunchCopy {
+                    instance: previous.instance,
+                    text,
+                    not_sent: old.delivery == InitialDelivery::NotSent,
+                });
+            }
+        }
+        next.agent = Some(agent);
+        *slot = std::rc::Rc::new(std::cell::RefCell::new(next));
+    }
+
     /// Clearing a hidden editor shouldn't leave a label for the next edit.
     /// A send can clear that editor while handing the message to the outbox,
     /// and the first message or the saved queue can still need the name later.
@@ -1237,6 +1393,8 @@ impl PromptDrafts {
             let mut queue = queue.borrow_mut();
             if queue.hidden.label.is_some()
                 && queue.initial.is_none()
+                && queue.earlier.is_empty()
+                && queue.pending.is_none()
                 && queue.messages.is_empty()
                 && !self
                     .outboxes
@@ -1302,11 +1460,16 @@ impl PromptDrafts {
         let row = store
             .as_ref()
             .and_then(|store| store.read(cx).collections().get::<SessionRow>(key));
-        (row.map_or(queue.hidden.first, offers_first_message)
-            && queue
-                .initial()
-                .is_some_and(|(text, _)| !text.trim().is_empty())
-            && matches(Recovery::Initial))
+        queue
+            .earlier
+            .iter()
+            .chain(&queue.pending)
+            .any(|copy| !copy.text.trim().is_empty() && matches(Recovery::Earlier(&copy.instance)))
+            || (row.map_or(queue.hidden.first, offers_first_message)
+                && queue
+                    .initial()
+                    .is_some_and(|(text, _)| !text.trim().is_empty())
+                && matches(Recovery::Initial))
             || (row.map_or(queue.hidden.queued, offers_queue)
                 && queue.messages.iter().any(|message| {
                     !message.text.trim().is_empty() && matches(Recovery::Prompt(&message.prompt_id))
@@ -1314,10 +1477,11 @@ impl PromptDrafts {
     }
 }
 
-/// The launch copy is unique to the session. Both other sources can gain
+/// The active launch copy is unique to the agent. Both other sources can gain
 /// a new message while an earlier one disappears, leaving the count unchanged.
 enum Recovery<'a> {
     Initial,
+    Earlier(&'a Option<String>),
     Prompt(&'a str),
 }
 
@@ -1329,6 +1493,7 @@ enum Recovery<'a> {
 pub(crate) struct ReplacementLoss {
     draft: bool,
     initial: bool,
+    earlier: HashSet<Option<String>>,
     prompts: HashSet<String>,
 }
 
@@ -1344,6 +1509,9 @@ pub(crate) fn replacement_baseline(key: &str, cx: &App) -> ReplacementLoss {
         loss.draft = drafts.draft_loss(key, false);
         drafts.recovery(key, false, cx, |copy| {
             match copy {
+                Recovery::Earlier(agent) => {
+                    loss.earlier.insert(agent.clone());
+                }
                 Recovery::Initial => {
                     loss.initial = true;
                     if let Some((outbox, _)) = drafts.outboxes.get(key) {
@@ -1372,6 +1540,7 @@ pub(crate) fn has_unwarned_replacement_loss(
             !drafts.gone(key, cx)
                 && ((!baseline.draft && drafts.draft_loss(key, false))
                     || drafts.recovery(key, false, cx, |copy| match copy {
+                        Recovery::Earlier(agent) => !baseline.earlier.contains(agent),
                         Recovery::Initial => {
                             !baseline.initial
                                 && !drafts.outboxes.get(key).is_some_and(|(outbox, _)| {
@@ -1418,7 +1587,7 @@ pub(crate) fn unfinished_session(key: &str, cx: &App) -> bool {
         })
 }
 
-/// Replace strands text under the old session key. Attachments alone are exempt
+/// What a switch from chat to terminal would lose. Attachments alone are exempt
 /// (R-MSEN9), and an ended agent no longer has a form to answer.
 pub(crate) fn replacement_loss(session: &str, cx: &App) -> bool {
     cx.try_global::<PromptDrafts>()

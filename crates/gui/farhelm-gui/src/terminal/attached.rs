@@ -422,6 +422,8 @@ pub(crate) struct VoiceGuard {
 
 /// The owner of one attached terminal. See the module docs.
 pub struct AttachedTerminal {
+    /// Fixed for the view's whole lifetime, including reconnects. A replacement gets a new view.
+    agent_instance: Option<String>,
     target: TerminalTarget,
     /// The shell tab's display name at the time input fails. Its row can disappear before the user
     /// reads the warning. The main terminal has no numbered tab.
@@ -744,6 +746,11 @@ impl AttachedTerminal {
         let size_steps =
             cx.observe_global::<super::text_size::State>(|owner, cx| owner.follow_text_size(cx));
         AttachedTerminal {
+            agent_instance: if target.tab.is_none() {
+                session::listed_agent(&target.session, cx).flatten()
+            } else {
+                None
+            },
             target,
             tab_label: None,
             voice_destination: 0,
@@ -1209,6 +1216,7 @@ impl AttachedTerminal {
             return;
         };
         let (handle, mut events) = open(TerminalAttach {
+            agent_instance: self.agent_instance.clone(),
             session: self.target.session.clone(),
             tab: self.target.tab.clone(),
             lease: self.target.lease.clone(),
@@ -1377,7 +1385,7 @@ impl AttachedTerminal {
             }
             let place = match self.committed.as_ref().map(|old| old.read(cx)) {
                 Some(old) if old.owns_place => SavedPlace::capture(old),
-                _ => crate::session_pane::saved_place(&self.target, cx),
+                _ => crate::session_pane::saved_place(&self.target, self.agent_instance(), cx),
             };
             view.owns_place = true;
             view.pending_place = place.and_then(|place| place.restore(&self.target, view));
@@ -2461,11 +2469,26 @@ impl AttachedTerminal {
         {
             // Returning to the bottom while disconnected also clears the save.
             let place = SavedPlace::capture(view.read(cx));
-            crate::session_pane::remember_place(&self.target, place, cx);
+            crate::session_pane::remember_place(&self.target, self.agent_instance(), place, cx);
         }
     }
 
-    /// The UI session this owner was made for is gone: close the stream, cancel delivery and drop the screens.
+    /// The agent the stream must confirm before accepting any input. Shell tabs have no agent.
+    pub(crate) fn agent_instance(&self) -> Option<&str> {
+        self.agent_instance.as_deref()
+    }
+
+    /// The last frame can keep a terminal alive. End the stream before opening the next one under
+    /// the same lease, but leave the upload queue with the session.
+    pub(super) fn retire_replaced(&mut self, cx: &mut Context<Self>) {
+        self.leave_voice_target(Stopped::AgentEnded, cx);
+        let id = cx.entity_id();
+        self.attachments
+            .update(cx, |uploads, cx| uploads.detach_view(id, cx));
+        self.retire(cx);
+    }
+
+    /// The UI session or the agent is gone. Close the stream, cancel delivery and drop the screens.
     fn retire(&mut self, cx: &mut Context<Self>) {
         if self.retired {
             return;

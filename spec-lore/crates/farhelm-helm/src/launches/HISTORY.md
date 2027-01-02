@@ -129,3 +129,6 @@ nothing here is a current rule.
   recent launches got a bound of their own. Until then they shared the window of 100 creates with command launches and
   agents' sessions, which pushed them out by design. Saying so in the rule was the alternative not taken. Source: triage
   outcome `agent-creates-evict-recent-setups.md`, plan `replies-match-session-changes`.
+- 2027-01-02 (R-6AHDZ, R-VBKH2, R-2BTA1): Replace with keeps the session. Its place in history can be old enough to fall
+  outside the window, so using it would teach the launcher nothing. Give each new agent its own place after the latest
+  launch, leaving the host's sequence for the next create. See plan `keep-session-on-replace`.

@@ -16,6 +16,9 @@
 //!   chosen from the pushed row and rebuilt if the row arrives after the set was made. The shell tabs are terminals
 //!   either way and take the main surface's tunnel list. Upload notices an old view left go to what the pane shows,
 //!   as for a terminal: the direct-agent surface has attachments of its own ([`MainSurface::attachments`]).
+//! - **Replacing the agent leaves the set in place.** Even two successive chats have separate streams,
+//!   editors and prompts. The main surface owns those. Keeping the set keeps the shell viewers attached
+//!   and gives a tab still opening somewhere to deliver its early keystrokes.
 //! - **The recovery card takes only the main tab's place.** When the agent's terminal is lost while shell tabs are
 //!   listed, the session pane keeps the set and says that the card applies ([`TerminalSet::set_card`], R-S4T8H). The
 //!   main surface then goes, stream and all, for a stand-in that attaches nothing ([`MainSurface::Card`]), and the
@@ -1558,6 +1561,29 @@ impl MainSurface {
         }
     }
 
+    /// Only a listed agent can disprove the identity of a live surface. In particular, filtering
+    /// the row out of the list doesn't take a retained chat back to its first agent.
+    fn replaced(&self, key: &str, cx: &App) -> bool {
+        let Some(listed) = session::listed_agent(key, cx) else {
+            return false;
+        };
+        let showing = match self {
+            Self::Terminal(view) => view.read(cx).agent_instance(),
+            Self::DirectAgent(view) => view.read(cx).agent_instance(),
+            Self::Card { .. } => return false,
+        };
+        showing != listed.as_deref()
+    }
+
+    /// Retire before the successor takes the lease, even if the last frame still holds this view.
+    fn retire_replaced(&self, cx: &mut App) {
+        match self {
+            Self::Terminal(view) => view.update(cx, |view, cx| view.retire_replaced(cx)),
+            Self::DirectAgent(view) => view.update(cx, |view, cx| view.retire_replaced(cx)),
+            Self::Card { .. } => {}
+        }
+    }
+
     /// Which stream the surface shows, `None` for the recovery card, to tell whether another kind is wanted.
     fn kind(&self) -> Option<StreamKind> {
         match self {
@@ -1681,6 +1707,29 @@ fn main_kind(key: &str, cx: &App) -> StreamKind {
 pub(crate) struct RetainedDirect {
     view: Entity<DirectAgentView>,
     lease: AttachmentLease,
+}
+
+impl RetainedDirect {
+    /// The pane checks the identity even when only the direct attachment survived a switch.
+    pub(crate) fn view(&self) -> &Entity<DirectAgentView> {
+        &self.view
+    }
+
+    /// A recent conversation stays live while hidden. Rebuild it under its own lease without
+    /// reopening any shell viewers that were released on departure.
+    pub(crate) fn replace(&mut self, key: &str, session: &Entity<UiSession>, cx: &mut App) {
+        let Some(metrics) = CellMetrics::measure(super::text_size::current(cx), cx) else {
+            return;
+        };
+        self.view.update(cx, |view, cx| view.retire_replaced(cx));
+        let open = session.read(cx).direct_agent_opener();
+        let target = DirectAgentTarget {
+            session: key.to_owned(),
+            lease: self.lease.clone(),
+        };
+        self.view = cx.new(|cx| DirectAgentView::new(session, target, metrics, open, cx));
+        self.view.update(cx, |view, cx| view.tab_hidden(cx));
+    }
 }
 
 /// The open session's terminals. See the module docs.
@@ -2335,7 +2384,17 @@ impl TerminalSet {
     /// one of the shell tabs alive long enough to see the interruption.
     pub(crate) fn agent_ended(&mut self, cx: &mut Context<Self>) {
         self.park(cx);
-        self.main.agent_ended(cx);
+        self.end_main(cx);
+    }
+
+    /// A replacement without a running agent can go straight to the recovery card. Its uploads
+    /// still belong to this session, even though there's no new view to take them yet.
+    fn end_main(&self, cx: &mut App) {
+        if self.main.replaced(&self.key, cx) {
+            self.main.retire_replaced(cx);
+        } else {
+            self.main.agent_ended(cx);
+        }
     }
 
     /// The pane is showing this set again after keeping it out of view. It normally returns on the tab it left on. If
@@ -2493,7 +2552,7 @@ impl TerminalSet {
             self.end_openings(cx);
         }
         if card {
-            self.main.agent_ended(cx);
+            self.end_main(cx);
         }
         self.follow_main_kind(cx);
         // Failures an earlier surface had shown waited for this one.
@@ -2813,18 +2872,19 @@ impl TerminalSet {
         attachments.update(cx, |attachments, cx| attachments.take_carried(shown, cx));
     }
 
-    /// Make the main surface again when another kind than the one made is wanted: the recovery card's stand-in while
-    /// the card applies ([`Self::set_card`]), else the kind the pushed row asks for ([`main_kind`]), which can differ
-    /// from the one made only for a set made before its session's row was listed. The old surface's stream closes as it
-    /// is dropped, and a recording aimed at it ends, with what was said kept (R-2P4J5).
+    /// The pane owns a parked set's settlement watch. It must replace that watch along with
+    /// the view, so the set's own follower only handles the open session.
     fn follow_main_kind(&mut self, cx: &mut Context<Self>) {
-        // A parked set can only be kept for its direct view. A row changing the kind retires the set in
-        // the pane's store follower. Whichever follower runs first, never open a replacement in the background.
-        if self.parked {
-            return;
+        if !self.parked {
+            self.follow_agent(cx);
         }
+    }
+
+    /// Change just the main surface, preserving the strip, open tabs, pending tab and focus.
+    /// The pane calls this for protected chats only after ruling out a change away from chat.
+    pub(crate) fn follow_agent(&mut self, cx: &mut Context<Self>) {
         let wanted = (!self.card).then(|| main_kind(&self.key, cx));
-        if wanted == self.main.kind() {
+        if wanted == self.main.kind() && !self.main.replaced(&self.key, cx) {
             return;
         }
         let main = if self.card {
@@ -2839,6 +2899,12 @@ impl TerminalSet {
             ) else {
                 return;
             };
+            // The pane's follower can run after ours. Never open a stream for a row that
+            // already calls for the recovery card.
+            if crate::session_pane::card::shows(&self.key, cx) {
+                return;
+            }
+            self.main.retire_replaced(cx);
             Self::make_main(
                 &session,
                 &self.key,
@@ -2849,6 +2915,13 @@ impl TerminalSet {
                 cx,
             )
         };
+        if self.parked || !self.shows_main() {
+            match &main {
+                MainSurface::Terminal(view) => view.update(cx, |view, cx| view.tab_hidden(cx)),
+                MainSurface::DirectAgent(view) => view.update(cx, |view, cx| view.tab_hidden(cx)),
+                MainSurface::Card { .. } => {}
+            }
+        }
         let old = std::mem::replace(&mut self.main, main);
         self.observe_direct(cx);
         if let Some(target) = old.view_id() {

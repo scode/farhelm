@@ -299,6 +299,7 @@ pub(super) enum YoloAnswer {
 fn command(
     session: &str,
     guard: DeleteGuard,
+    expected_agent_instance: Option<String>,
     bulk: bool,
     answer: Option<YoloAnswer>,
 ) -> Result<Command, PathError> {
@@ -308,6 +309,7 @@ fn command(
         Some(YoloAnswer::Guarded(with)) => (None, Some(*with)),
     };
     let body = ReplaceSessionBody {
+        expected_agent_instance,
         bulk,
         confirm_yolo: expected_launch.is_some(),
         expected_launch,
@@ -452,6 +454,8 @@ pub(crate) fn confirm(frozen: Frozen, window: &mut Window, cx: &mut App) {
 /// the retry still has both after the batch clears its marks.
 #[derive(Clone)]
 pub(crate) struct Sent {
+    /// A YOLO answer must not follow a new agent with identical settings.
+    pub(super) agent_instance: Option<String>,
     guard: DeleteGuard,
     bulk: bool,
     /// The permission question cannot authorize a new loss. A draft or the only copy of a
@@ -468,6 +472,7 @@ impl Sent {
     /// Delete guard, and needs a separate answer if the host asks for YOLO consent.
     pub(crate) fn single(guard: DeleteGuard, surface: Surface, mark: Mark) -> Self {
         Self {
+            agent_instance: None,
             guard,
             bulk: false,
             baseline: Rc::default(),
@@ -500,6 +505,7 @@ fn send_plain(
     cx: &mut App,
 ) {
     let sent = Sent {
+        agent_instance: source.and_then(|s| s.agent_instance.clone()),
         baseline: Rc::new(crate::drafts::replacement_baseline(key, cx)),
         ..Sent::single(guard, surface, Mark::take(cx))
     };
@@ -591,14 +597,16 @@ pub(super) fn say_yolo_allowed(key: &str, host: Option<HostSentence>, cx: &mut A
 /// busy refusal this returns.
 pub(super) fn start(
     key: &str,
-    labels: delete_notice::Labels,
+    source: delete_notice::Source,
     guard: DeleteGuard,
     mark: Mark,
     window: AnyWindowHandle,
     then: impl FnOnce(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<(), NotStarted> {
+    let labels = delete_notice::Labels::capture(key, Some(&source), cx);
     let sent = Sent {
+        agent_instance: source.agent_instance,
         guard,
         bulk: true,
         // The batch checks queued rows for a new draft before dispatch. Keep that decision
@@ -626,7 +634,13 @@ fn start_sent(
     let allowed_on = yolo_allowed_on(answer.as_ref());
     let started = super::start_request(
         &OpKey::session(key),
-        command(key, sent.guard, sent.bulk, answer),
+        command(
+            key,
+            sent.guard,
+            sent.agent_instance.clone(),
+            sent.bulk,
+            answer,
+        ),
         cx,
         move |settled, cx| {
             settle_sent(&source, labels, sent, window, settled, cx);
@@ -827,7 +841,7 @@ mod tests {
             DeleteGuard::AgentEnded,
             DeleteGuard::NothingAlive,
         ] {
-            let built = command("a", guard, false, None).unwrap();
+            let built = command("a", guard, None, false, None).unwrap();
             assert_eq!(built.work(), Work::Replace);
             assert_eq!(
                 built.path().as_str(),

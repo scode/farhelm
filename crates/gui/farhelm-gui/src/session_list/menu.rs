@@ -822,6 +822,7 @@ impl Actionable {
         } = row;
         let farhelm_proto::SessionInfo {
             id,
+            agent_instance,
             title,
             cwd,
             canonical_cwd,
@@ -874,6 +875,7 @@ impl Actionable {
             && host_name == &other.host_name
             && stale == &other.stale
             && id == &new.id
+            && agent_instance == &new.agent_instance
             && title == &new.title
             && cwd == &new.cwd
             && canonical_cwd == &new.canonical_cwd
@@ -919,11 +921,12 @@ impl Actionable {
         self.live_row(cx).is_some()
     }
 
-    /// Only the same session can tell us whether a control's meaning has changed, e.g. which Delete we'd ask.
+    /// Restrict the press to the displayed installation and agent. Even the same launch can belong to a new agent.
     fn live_row<'a>(&self, cx: &'a App) -> Option<&'a SessionRow> {
         let store = session::current_store(cx)?;
         let row = store.read(cx).collections().get::<SessionRow>(&self.key)?;
         (store.entity_id() == self.store
+            && row.info.agent_instance == self.row.info.agent_instance
             && row.host == self.row.host
             && row.host_identity == self.row.host_identity)
             .then_some(row)

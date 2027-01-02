@@ -143,6 +143,9 @@ pub struct EnvironmentCreateBody {
 /// assertion); a plain Restart sets neither.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RestartSessionBody {
+    /// The agent the user saw, absent for the session's first agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_agent_instance: Option<String>,
     /// Consent to resume autonomous work, independent of consent to stop
     /// the current agent. A marked restart cannot grant it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -173,6 +176,9 @@ pub struct RestartSessionBody {
 /// sends the launcher's edited create in `with`, on the source's own host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReplaceSessionBody {
+    /// Preserve the original target through a follow-up question.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_agent_instance: Option<String>,
     /// Identifies a Replace from the marked bar. A guarded YOLO answer
     /// also supplies `with`, so its presence cannot tell us this (R-M429Y).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -471,6 +477,7 @@ fn no_fields<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<(), D::Erro
     deny_unknown_fields
 )]
 struct GroupedStop {
+    expected_agent_instance: Option<String>,
     refuse_if_tabs_open: bool,
     refuse_if_agent_running: bool,
     refuse_if_working: bool,
@@ -491,6 +498,7 @@ mod tests {
     fn grouped_stop_request_is_strict() {
         let wire = json!({"sessions": [
             {"id": FIRST, "request": {
+                "expected_agent_instance": "second",
                 "refuse_if_tabs_open": true, "refuse_if_agent_running": false, "refuse_if_working": true,
                 "failed_run": "0123456789abcdef0123456789abcdef"
             }},

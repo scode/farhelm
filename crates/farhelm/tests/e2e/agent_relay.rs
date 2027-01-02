@@ -117,7 +117,7 @@ impl ScriptedHandler {
 impl AgentRequestHandler for ScriptedHandler {
     async fn handle(
         &self,
-        _origin: farhelm_helm::agent_requests::AgentOrigin,
+        _origin: farhelm_helm::agent_requests::AgentOrigin<'_>,
         session_id: &str,
         verb: AgentVerb,
     ) -> AgentOutcome {
@@ -303,6 +303,8 @@ impl SessionPeer {
             .write_control(&ControlMsg::AgentRequest {
                 req_id: 1,
                 session_id: asking_as.to_string(),
+                agent_instance: None,
+                generation: 0,
                 request,
             })
             .await
@@ -436,6 +438,7 @@ async fn initial_prompt_create_relay_preserves_literal_message() {
     let token = credential_for(&h, &session.id).await;
     let reply = AgentReply::Created {
         session: farhelm_proto::AgentSession {
+            agent_instance: None,
             id: "created-child".into(),
             host_id: "host".into(),
             host: Some("host".into()),

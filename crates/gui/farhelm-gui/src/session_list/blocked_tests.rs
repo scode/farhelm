@@ -206,12 +206,15 @@ fn pick_in_switcher(
 /// draws a blocked one with its red mark from its own read, so picking it must tell the helm too, judged by the
 /// switcher's row when the sidebar has none. Specified: with the sidebar narrowed to Running, which leaves out the
 /// blocked session `b` (a blocked session is never Running), picking `b` in the switcher opens it and sends
-/// `{"kind": "switch"}` for `b`; picking the unblocked, listed `c` the same way sends none.
+/// the switcher's agent ID so the helm can clear that replacement's mark. Picking the unblocked, listed `c` sends none.
 #[gpui::test]
 fn a_quick_switcher_pick_of_a_blocked_session_the_sidebar_lacks_tells_the_helm(
     cx: &mut TestAppContext,
 ) {
-    let blocked = session("b").title("Blocked build").blocked();
+    let blocked = session("b")
+        .title("Blocked build")
+        .agent_instance("second")
+        .blocked();
     let quiet = session("c").title("Quiet build");
     let (mut fake, cx) = open(cx, &[session("a"), blocked.clone(), quiet.clone()], true);
     test_support::click(cx, "session-status-Running");
@@ -231,7 +234,7 @@ fn a_quick_switcher_pick_of_a_blocked_session_the_sidebar_lacks_tells_the_helm(
         attention_sent(&mut fake),
         [(
             "/api/sessions/b/attention".to_owned(),
-            json!({"kind": "switch"}),
+            json!({"kind": "switch", "agent_instance": "second"}),
             Lane::Unordered
         )]
     );

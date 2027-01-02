@@ -758,7 +758,12 @@ pub(crate) fn resume(
         return;
     }
     if !row.info.agent_kind.requires_goal_inspection() {
-        send(key, stop, cx);
+        send_checked(
+            key,
+            body(stop, false, row.info.agent_instance.clone()),
+            None,
+            cx,
+        );
         return;
     }
     if menu::refuse_for_host_change(key, Work::Restart, cx) {
@@ -771,7 +776,8 @@ pub(crate) fn resume(
     let name = HostText::from_host(row.host_name.as_str());
     let identity = row.host_identity.clone();
     let launch = row.info.launch.clone();
-    let request = body(stop, false);
+    let agent = row.info.agent_instance.clone();
+    let request = body(stop, false, agent.clone());
     let read = InspectResumeGoalBody::Restart {
         session_id: key,
         request: &request,
@@ -799,6 +805,7 @@ pub(crate) fn resume(
             let inspection = match reply {
                 Ok(value)
                     if value.host == host
+                        && !session::agent_changed(&target, agent.as_deref(), cx)
                         && value.identity == identity
                         && value.inspection.expected_launch.as_ref() == Some(&launch) =>
                 {
@@ -816,12 +823,21 @@ pub(crate) fn resume(
                 Err(failure) => return note(failure, cx),
             };
             if !inspection.inspection.goal.requires_consent() {
-                send_checked(&target, stop, Some(Box::new(inspection)), cx);
+                send_checked(
+                    &target,
+                    body(stop, false, agent),
+                    Some(Box::new(inspection)),
+                    cx,
+                );
                 return;
             }
             let session = target.clone();
             let opened = cx.update_window(handle, |_, window, cx| {
-                let subject = crate::layers::Subject::session(&target, cx)?;
+                let subject = crate::layers::Subject::session_with_agent(
+                    target.clone(),
+                    Some(agent.clone()),
+                    cx,
+                )?;
                 let question = goal_question(&name, inspection);
                 let question = match origin {
                     Origin::Header { .. } => question.returns_home_on_escape(),
@@ -832,7 +848,12 @@ pub(crate) fn resume(
                     Some(subject),
                     &mark,
                     move |answer, _, cx| {
-                        send_checked(&session, stop, Some(Box::new(answer)), cx);
+                        send_checked(
+                            &session,
+                            body(stop, false, agent),
+                            Some(Box::new(answer)),
+                            cx,
+                        );
                     },
                     window,
                     cx,
@@ -881,7 +902,12 @@ fn enable_for_restart(
                 && shown.same_presented(&live)
                 && shown.allows_action(SessionAction::Restart, cx)
             {
-                send(&shown.key, stop, cx);
+                send_checked(
+                    &shown.key,
+                    body(stop, false, shown.row.info.agent_instance.clone()),
+                    None,
+                    cx,
+                );
             } else {
                 // No Restart was sent. Keep any outstanding Replace's wait
                 // and its editor lock even if the user dismissed the line.
@@ -899,9 +925,14 @@ fn enable_for_restart(
     );
 }
 
-/// Inspection and dispatch use the same flags. The helm inspects marked rows itself, in their host queue.
-fn body(stop_if_running: bool, bulk: bool) -> RestartSessionBody {
+/// Inspection and dispatch use the same flags. An intervening replacement must not inherit the inspected goal.
+fn body(
+    stop_if_running: bool,
+    bulk: bool,
+    expected_agent_instance: Option<String>,
+) -> RestartSessionBody {
     RestartSessionBody {
+        expected_agent_instance,
         goal_consent: None,
         bulk,
         expected_incarnation: None,
@@ -929,42 +960,43 @@ fn command(session: &str, request: RestartSessionBody) -> Result<Command, PathEr
 /// Send `key`'s Restart with `stop_if_running` through the operation store and start its wait's clock. Nothing is sent for
 /// a session that already has a request in flight ([`super::bulk::not_sent`]) or while a host change is in flight
 /// ([`menu::refuse_for_host_change`]), and the row says which.
+#[cfg(test)]
 pub(crate) fn send(key: &str, stop_if_running: bool, cx: &mut App) {
-    send_checked(key, stop_if_running, None, cx);
+    send_checked(key, body(stop_if_running, false, None), None, cx);
 }
 
 /// A second launch or registry change may have started while the user read the warning.
 fn send_checked(
     key: &str,
-    stop_if_running: bool,
+    mut request: RestartSessionBody,
     consent: Option<Box<ResumeGoalInspection>>,
     cx: &mut App,
 ) {
     if menu::refuse_for_host_change(key, Work::Restart, cx) {
         return;
     }
-    let mut request = body(stop_if_running, false);
     request.goal_consent = consent;
     if let Err(refused) = start_request(key, request, |_| {}, cx) {
         super::bulk::not_sent(key, Work::Restart, "Restart", refused, cx);
     }
 }
 
-/// Start a Restart for [`send`] or the marked sessions (`super::bulk`). The latter sets `bulk` even for a
+/// Start a Restart for [`send_checked`] or the marked sessions (`super::bulk`). The latter sets `bulk` even for a
 /// one-row batch, shows a refused start on the row and advances its host's queue once each Restart settles.
 /// Returns the reason if nothing was sent. Otherwise the reply runs `then` unless a reset drops the wait.
 ///
-/// Unlike [`send`] it does not check for a host change in flight: the caller does, with
+/// Unlike [`send_checked`] it does not check for a host change in flight: the caller does, with
 /// [`menu::refuse_for_host_change`], since that refusal leaves its own line on the row and must not be mistaken for the
 /// busy refusal this returns.
 pub(super) fn start(
     key: &str,
+    agent: Option<String>,
     stop_if_running: bool,
     bulk: bool,
     then: impl FnOnce(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<(), NotStarted> {
-    start_request(key, body(stop_if_running, bulk), then, cx)
+    start_request(key, body(stop_if_running, bulk, agent), then, cx)
 }
 
 /// Only a dispatched Restart can dismiss the recovery card on success.
@@ -1462,7 +1494,7 @@ mod tests {
     #[test]
     fn a_restart_goes_to_its_sessions_restart_route() {
         for consent in [false, true] {
-            let built = command("a", body(consent, false)).unwrap();
+            let built = command("a", body(consent, false, None)).unwrap();
             assert_eq!(built.work(), Work::Restart);
             assert_eq!(built.path().as_str(), "/api/sessions/a/restart");
         }

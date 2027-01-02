@@ -74,6 +74,7 @@ pub(crate) struct Fixture {
     /// Whether the supervisor observed a mode without checks (`screen_yolo`): the agent's status line, or a direct
     /// agent's reported switch.
     screen_yolo: bool,
+    agent_instance: Option<&'static str>,
     launch_order: farhelm_proto::LaunchOrder,
     permission_summary: Option<farhelm_proto::direct_agent::permissions::PermissionSummary>,
     /// Whether the supervisor sees Claude's "trust this folder?" question on the agent's screen now
@@ -131,6 +132,7 @@ pub(crate) fn session(key: &'static str) -> Fixture {
         host_name: None,
         launch: None,
         screen_yolo: false,
+        agent_instance: None,
         launch_order: Default::default(),
         permission_summary: None,
         claude_trust_prompt: false,
@@ -152,6 +154,12 @@ pub(crate) fn session(key: &'static str) -> Fixture {
 }
 
 impl Fixture {
+    /// Model a different agent without changing any of the launch, status or generation fields.
+    pub(crate) fn agent_instance(mut self, id: &'static str) -> Self {
+        self.agent_instance = Some(id);
+        self
+    }
+
     /// List the supervisor's Restart offer as `offer` (`not_captured`, say, for a session Restart cannot resume).
     pub(crate) fn restart_offer(mut self, offer: &'static str) -> Self {
         self.restart_offer = Some(offer);
@@ -446,6 +454,7 @@ impl Fixture {
             value["launch"] = launch.clone();
         }
         value["screen_yolo"] = json!(self.screen_yolo);
+        value["agent_instance"] = json!(self.agent_instance);
         value["launch_order"] = json!(self.launch_order);
         if let Some(summary) = self.permission_summary {
             value["permission_summary"] = json!(summary);

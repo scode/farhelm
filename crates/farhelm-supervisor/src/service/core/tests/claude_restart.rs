@@ -474,6 +474,7 @@ async fn restart(session: &ClaudeSession, launch: Launch, how: How) -> anyhow::R
             sup.restart_session_named(
                 None,
                 id,
+                None,
                 false,
                 true,
                 Some(launch),
@@ -1565,6 +1566,7 @@ async fn restart_over_control(
     let reply = super::host_terminals::control_reply(
         sup,
         ControlMsg::RestartSession {
+            expected_agent_instance: None,
             bulk: false,
             setup_persistent_hooks: Default::default(),
             extra_instructions: extra_instructions.map(str::to_string),

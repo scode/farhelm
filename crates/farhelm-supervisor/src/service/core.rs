@@ -5276,6 +5276,21 @@ enum Reconciliation {
 }
 
 impl SessionEntry {
+    /// Check the agent the caller saw, under the lifecycle claim that
+    /// keeps Replace out until the operation finishes. Two agents can
+    /// have identical launches. A Restart, on the other hand, advances
+    /// the launch generation but keeps the agent. None names the first
+    /// agent, so it too has to match.
+    pub(super) fn require_agent(&self, expected: Option<&str>) -> Result<(), RequestError> {
+        if self.agent_instance.as_deref() != expected {
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                "This session's agent was replaced. Check the session before trying again.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Stop and Delete must describe the program whose liveness they
     /// checked. A generic agent kind alone cannot identify a shell.
     pub(super) fn program_name(&self) -> &'static str {
@@ -9034,6 +9049,7 @@ impl Supervisor {
                 row.id.clone(),
                 Arc::new(SessionEntry {
                     info: SessionInfo {
+                        agent_instance: row.agent_instance.clone(),
                         tracking_skip,
                         persistent_hook_setup: row.persistent_hook_setup,
                         terminal_missing: false,
@@ -12593,13 +12609,14 @@ impl Supervisor {
     /// The message names what happened, because a bare conflict would
     /// otherwise be indistinguishable from a key-reuse bug.
     ///
-    /// The replayed `SessionInfo` is rebuilt from the stored row with the
+    /// Ordinarily rebuild the replayed `SessionInfo` from the stored row with the
     /// same create-time placeholders a first attempt's reply carries
     /// (`status: Unknown`, no annotation) — a replay is the same answer, so
     /// it must have the same shape. The restart offer comes from the stored
     /// snapshot, since a replay can land after capture succeeded. Terminal
     /// presence describes the published session. Durable launch evidence
-    /// can admit a replay before this supervisor holds its terminal.
+    /// can admit a replay before this supervisor holds its terminal. While
+    /// Replace can still undo the row, use the listing instead.
     async fn replay_created_session(
         &self,
         reservation: &Reservation,
@@ -12611,34 +12628,65 @@ impl Supervisor {
             .context("reading the session this intent key created")?;
         match row {
             Some(row) => {
-                // A replayed create answers with what the listing carries.
-                let replayed_notifications = self
-                    .store
-                    .session_notifications(&row.id)
-                    .await
-                    .unwrap_or_default();
+                // Take List's snapshot without waiting for the lifecycle
+                // lock. The held terminal row outlives publication to
+                // protect its socket, so a live entry always wins.
+                let (entry, held) = {
+                    let sessions = self.sessions.lock().await;
+                    match sessions.get(&row.id) {
+                        Some(entry) => (Some(entry.clone()), None),
+                        None => (
+                            None,
+                            self.restarting_rows
+                                .lock()
+                                .expect("restarting-rows mutex poisoned")
+                                .get(&row.id)
+                                .cloned(),
+                        ),
+                    }
+                };
+                if let Some(mut held) = held {
+                    held.info.screen_yolo |= held
+                        .activity
+                        .lock()
+                        .expect("activity mutex poisoned")
+                        .screen_yolo;
+                    return self.with_checkout_metadata(held.info).await;
+                }
+                // A chat stays on the map. This also covers a terminal
+                // between the claim and the swap above, and an undo that
+                // finished while we were reading the row.
+                if let Some(entry) = &entry
+                    && entry.agent_instance != row.agent_instance
+                {
+                    return self
+                        .with_checkout_metadata(super::status::entry_info(entry))
+                        .await;
+                }
+                // The durable notice can already describe the replacement
+                // even if we read the row just before its claim.
+                let replayed_notifications = match &entry {
+                    Some(entry) => super::notifications::notification_wire(
+                        &entry
+                            .session
+                            .notifications
+                            .lock()
+                            .expect("notification cell poisoned"),
+                    ),
+                    None => self
+                        .store
+                        .session_notifications(&row.id)
+                        .await
+                        .unwrap_or_default(),
+                };
                 let snapshot = IntegrationSnapshot::of(&row.launch);
                 let restart_offer = snapshot.restart_offer(
                     row.captured_conversation.as_deref(),
                     row.capture_ownership_version,
                 );
                 let (terminal_missing, tracking_skip) = {
-                    let sessions = self.sessions.lock().await;
-                    let entry = sessions.get(&row.id);
-                    let terminal_missing = entry.map_or_else(
-                        || {
-                            self.restarting_rows
-                                .lock()
-                                .expect("restarting-rows mutex poisoned")
-                                .get(&row.id)
-                                .is_none_or(|held| held.info.terminal_missing)
-                        },
-                        // A direct agent's host is its runtime's, not a
-                        // terminal's: read through the entry, as a listing
-                        // reads it, so a recovered launch does not answer as
-                        // missing its host.
-                        |entry| super::status::entry_terminal_missing(entry),
-                    );
+                    let entry = entry.as_deref();
+                    let terminal_missing = entry.is_none_or(super::status::entry_terminal_missing);
                     // A replay reads the original decision, except when the live row stands for a later launch.
                     let skip = row.tracking_skip.filter(|_| {
                         entry.is_none_or(|live| {
@@ -12655,6 +12703,7 @@ impl Supervisor {
                     )
                 };
                 let info = SessionInfo {
+                    agent_instance: row.agent_instance.clone(),
                     tracking_skip,
                     persistent_hook_setup: row.persistent_hook_setup,
                     terminal_missing,
@@ -13723,6 +13772,7 @@ impl Supervisor {
             },
         );
         let mut info = SessionInfo {
+            agent_instance: record.agent_instance.clone(),
             tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
@@ -14477,8 +14527,9 @@ impl Supervisor {
     }
 
     /// Send a follow-up into the current live agent without taking over an
-    /// attachment. The target lifecycle claim spans both confirmed writes:
-    /// Stop, Delete, or Restart cannot replace the checked terminal mid-prompt.
+    /// attachment. The target lifecycle claim spans the agent comparison
+    /// and both confirmed writes. A Replace between approval and dispatch
+    /// must never give the prompt to the new agent.
     /// The vendor TUI owns queueing; success means delivery, not execution.
     ///
     /// This deliberately takes no target agent-request fence. The asking
@@ -14489,6 +14540,7 @@ impl Supervisor {
     pub(crate) async fn prompt_session(
         &self,
         session_id: &str,
+        expected_agent_instance: Option<&str>,
         prompt: &str,
     ) -> anyhow::Result<()> {
         farhelm_proto::launcher::check_agent_prompt(prompt)
@@ -14503,6 +14555,7 @@ impl Supervisor {
             .ok_or_else(|| {
                 RequestError::new(ErrorKind::NotFound, "the target session does not exist")
             })?;
+        entry.require_agent(expected_agent_instance)?;
         require_active_launch(&entry.info.launch)?;
         let delivery = crate::agent_kind::prompt_delivery(entry.snapshot.kind).ok_or_else(|| {
             let name = entry.snapshot.kind.display_name().map(str::to_string)
@@ -14597,7 +14650,19 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Tests use this for a single session's Restart that names no conversation.
+    /// Snapshot the target before dispatch in tests that act on the
+    /// current agent, including sessions that have already replaced one.
+    #[cfg(test)]
+    async fn current_agent_for_test(&self, session_id: &str) -> Option<String> {
+        self.sessions
+            .lock()
+            .await
+            .get(session_id)
+            .and_then(|entry| entry.agent_instance.clone())
+    }
+
+    /// Restart the current agent without naming a conversation. Tests
+    /// simulating stale requests supply the agent they saw directly.
     #[cfg(test)]
     pub(crate) async fn restart_session(
         self: &Arc<Self>,
@@ -14606,9 +14671,11 @@ impl Supervisor {
         restart_with: Option<SessionLaunch>,
         expected_launch: Option<SessionLaunch>,
     ) -> anyhow::Result<SessionInfo> {
+        let agent = self.current_agent_for_test(session_id).await;
         self.restart_session_named(
             None,
             session_id,
+            agent.as_deref(),
             false,
             stop_if_running,
             restart_with,
@@ -14625,8 +14692,8 @@ impl Supervisor {
     /// Check an edited launch as for Create before looking up the session. Hold the
     /// lifecycle claim from admission through the reply. Otherwise a second Restart
     /// could check consent on one run and sweep the first Restart's new agent. The
-    /// same claim keeps Stop, Delete and edits out after we check the launch the
-    /// user approved for an agent request (`expected_launch`, R-QK3AE).
+    /// same claim keeps Replace, Stop, Delete and edits out after we check the
+    /// agent and any launch the user approved (`expected_launch`, R-QK3AE).
     ///
     /// Reconcile reports and save chat settings before deciding from durable state.
     /// Naming a conversation bypasses the ordinary offer and failed-read wait
@@ -14647,6 +14714,7 @@ impl Supervisor {
         self: &Arc<Self>,
         goal_consent: Option<farhelm_proto::ResumeGoalConsent>,
         session_id: &str,
+        expected_agent_instance: Option<&str>,
         bulk: bool,
         stop_if_running: bool,
         restart_with: Option<SessionLaunch>,
@@ -14671,13 +14739,6 @@ impl Supervisor {
         }
         let (lifecycle, directory_admission) = self.admit_relaunch(session_id, "Restart").await?;
         drop(directory_admission);
-        // A report on disk can change the offer. Wait for any pass already
-        // in flight and drain again so we don't decide on the previous target.
-        self.capture_pass(true).await;
-        // Sample before reading the stored conversation. If another drain
-        // commits a newer target and clears the retry between the two, we
-        // must not pair the old target with an all-clear.
-        let retrying_read = named_start.is_none() && self.has_active_failed_read_retry(session_id);
         let entry = self.sessions.lock().await.get(session_id).cloned();
         let Some(entry) = entry else {
             return Err(RequestError::new(
@@ -14686,6 +14747,14 @@ impl Supervisor {
             )
             .into());
         };
+        entry.require_agent(expected_agent_instance)?;
+        // A report on disk can change the offer. Wait for any pass already
+        // in flight and drain again so we don't decide on the previous target.
+        self.capture_pass(true).await;
+        // Sample before reading the stored conversation. If another drain
+        // commits a newer target and clears the retry between the two, we
+        // must not pair the old target with an all-clear.
+        let retrying_read = named_start.is_none() && self.has_active_failed_read_retry(session_id);
         require_active_launch(&entry.info.launch)?;
         direct_agents::require_restart_source(&entry, expected_launch.as_ref())?;
         if let Some(expected) = &expected_launch
@@ -15459,6 +15528,7 @@ impl Supervisor {
             )
         };
         let mut info = SessionInfo {
+            agent_instance: entry.agent_instance.clone(),
             tracking_skip: blocker,
             persistent_hook_setup,
             terminal_missing: false,
@@ -15685,6 +15755,35 @@ impl Supervisor {
             .await
     }
 
+    /// The caller holds the capture lock after draining reports. A
+    /// terminal agent can report even as it exits, so its last check
+    /// belongs under the same lock as the replacement claim.
+    async fn bulk_snapshot(
+        &self,
+        entry: &SessionEntry,
+        dir: &std::path::Path,
+    ) -> Result<SessionSnapshot, RequestError> {
+        let uncertain = RequestError::bulk_unverified;
+        let id = &entry.info.id;
+        let snapshot = self.session_snapshot(id).await.map_err(|error| {
+            warn!(session = %id, %error, "could not check the original session's restart offer");
+            uncertain()
+        })?.filter(|row| row.generation == entry.generation)
+            .ok_or_else(uncertain)?;
+        if !super::report_files::reports_settled(dir).await || !self.may_record() {
+            return Err(uncertain());
+        }
+        // A direct runtime can supersede the durable offer. A terminal
+        // has no such override, even if the listing lags a commit.
+        if !runs_direct(snapshot.kind) && snapshot.restart_offer.can_restart() {
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                "This session can now resume. Use Restart to keep its conversation.",
+            ));
+        }
+        Ok(snapshot)
+    }
+
     /// Both forms of bulk Replace need a current answer about whether
     /// the session can resume. Even an authoritative exit alone can't
     /// establish that the agent never reported a conversation.
@@ -15703,14 +15802,7 @@ impl Supervisor {
         // it only now, to read the same durable offer Restart would use
         // and the current listing without a commit between them.
         let _capture = self.capture_locks.claim(id).await;
-        let snapshot = self.session_snapshot(id).await.map_err(|error| {
-            warn!(session = %id, %error, "could not check the original session's restart offer");
-            uncertain()
-        })?.filter(|row| row.generation == entry.generation)
-            .ok_or_else(uncertain)?;
-        if !super::report_files::reports_settled(&dir).await || !self.may_record() {
-            return Err(uncertain());
-        }
+        let snapshot = self.bulk_snapshot(entry, &dir).await?;
         // One reading for this check and the row below, so an ended run
         // never shows without the conversation it named just before.
         let reading = entry.direct.as_ref().map(|direct| direct.reading());
@@ -18086,6 +18178,7 @@ impl Supervisor {
             row.capture_ownership_version,
         );
         let info = SessionInfo {
+            agent_instance: row.agent_instance.clone(),
             tracking_skip: super::status::tracking_blocker(
                 restart_offer,
                 row.captured_conversation.as_deref(),
@@ -23220,6 +23313,7 @@ pub(crate) mod tests {
     pub(crate) fn entry_with(terminal: Option<HostTerminal>, outcome: LastOutcome) -> SessionEntry {
         SessionEntry {
             info: SessionInfo {
+                agent_instance: None,
                 tracking_skip: None,
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
@@ -24093,7 +24187,7 @@ pub(crate) mod tests {
                 let prompt = format!("first\n\t{}\nlast λ", "chunk ".repeat(100));
                 tokio::time::timeout(
                     Duration::from_secs(10),
-                    sup.prompt_session(&entry.info.id, &prompt),
+                    sup.prompt_session(&entry.info.id, None, &prompt),
                 )
                 .await
                 .expect("incoming prompts must not acquire the target's request fence")
@@ -24122,7 +24216,7 @@ pub(crate) mod tests {
         entry.run.activity.lock().unwrap().reading.state = ScreenState::Working;
         for prompt in ["", " \t\n ", "\u{a0}\u{2003}"] {
             let error = sup
-                .prompt_session(&entry.info.id, prompt)
+                .prompt_session(&entry.info.id, None, prompt)
                 .await
                 .unwrap_err();
             assert_eq!(error_kind(&error), ErrorKind::InvalidRequest);
@@ -24134,7 +24228,9 @@ pub(crate) mod tests {
             );
         }
         const PROMPT: &str = " \tkeep these bytes\n ";
-        sup.prompt_session(&entry.info.id, PROMPT).await.unwrap();
+        sup.prompt_session(&entry.info.id, None, PROMPT)
+            .await
+            .unwrap();
         let mut expected = b"\x1b[200~".to_vec();
         expected.extend_from_slice(PROMPT.as_bytes());
         expected.extend_from_slice(b"\x1b[201~\r");
@@ -24156,7 +24252,7 @@ pub(crate) mod tests {
         for reading in [ScreenState::Waiting, ScreenState::Unknown] {
             entry.run.activity.lock().unwrap().reading.state = reading;
             let error = sup
-                .prompt_session("s1", "do not type this")
+                .prompt_session("s1", None, "do not type this")
                 .await
                 .unwrap_err();
             assert_eq!(error_kind(&error), ErrorKind::Conflict);
@@ -24171,13 +24267,13 @@ pub(crate) mod tests {
         entry.run.activity.lock().unwrap().reading.state = ScreenState::Working;
         let oversized = "x".repeat(64 * 1024 + 1);
         for prompt in ["bad\x1b[201~", "bad\r", "bad\0", oversized.as_str()] {
-            let error = sup.prompt_session("s1", prompt).await.unwrap_err();
+            let error = sup.prompt_session("s1", None, prompt).await.unwrap_err();
             assert_eq!(error_kind(&error), ErrorKind::InvalidRequest);
             assert!(std::fs::read(&path).unwrap().is_empty());
         }
         *entry.run.outcome.lock().unwrap() = LastOutcome::Launching;
         let error = sup
-            .prompt_session("s1", "still starting")
+            .prompt_session("s1", None, "still starting")
             .await
             .unwrap_err();
         assert!(error.to_string().contains("starting"), "{error:#}");
@@ -24197,7 +24293,10 @@ pub(crate) mod tests {
                 .lock()
                 .await
                 .insert("s1".into(), Arc::new(unsupported));
-            let error = sup.prompt_session("s1", "unsupported").await.unwrap_err();
+            let error = sup
+                .prompt_session("s1", None, "unsupported")
+                .await
+                .unwrap_err();
             assert!(
                 error
                     .to_string()
@@ -24229,7 +24328,7 @@ pub(crate) mod tests {
                 .lock()
                 .await
                 .insert("s1".into(), Arc::new(missing));
-            assert!(sup.prompt_session("s1", "not live").await.is_err());
+            assert!(sup.prompt_session("s1", None, "not live").await.is_err());
             assert!(std::fs::read(&path).unwrap().is_empty());
         }
         sup.sessions
@@ -24238,7 +24337,7 @@ pub(crate) mod tests {
             .insert("s1".into(), Arc::clone(&entry));
         assert_eq!(
             error_kind(
-                &sup.prompt_session("missing", "no target")
+                &sup.prompt_session("missing", None, "no target")
                     .await
                     .unwrap_err()
             ),
@@ -24257,7 +24356,7 @@ pub(crate) mod tests {
             .unwrap();
         let (entry, path) = prompt_recorder(&sup, &state, AgentKind::Codex, false).await;
         let error = sup
-            .prompt_session(&entry.info.id, "do not type\n\tthis")
+            .prompt_session(&entry.info.id, None, "do not type\n\tthis")
             .await
             .unwrap_err();
         assert!(error.to_string().contains("paste mode is off"), "{error:#}");
@@ -24770,6 +24869,7 @@ pub(crate) mod tests {
                 sup.restart_session_named(
                     None,
                     &id,
+                    None,
                     false,
                     true,
                     Some(replacement),
@@ -25043,6 +25143,7 @@ pub(crate) mod tests {
             sup.restart_session_named(
                 None,
                 &created.id,
+                None,
                 false,
                 true,
                 Some(launch.clone()),
@@ -25114,6 +25215,7 @@ pub(crate) mod tests {
             .restart_session_named(
                 None,
                 &created.id,
+                None,
                 false,
                 true,
                 Some(launch.clone()),
@@ -25164,6 +25266,7 @@ pub(crate) mod tests {
         sup.restart_session_named(
             None,
             &created.id,
+            None,
             false,
             true,
             Some(launch),
@@ -26762,6 +26865,7 @@ pub(crate) mod tests {
                     .restart_session_named(
                         None,
                         id,
+                        None,
                         false,
                         true,
                         new_launch,
@@ -30106,6 +30210,7 @@ exit 1
         handle_control(
             &sup,
             ControlMsg::StopSession {
+                expected_agent: farhelm_proto::AgentTarget::Exact(None),
                 failed_run: None,
                 req_id: 4,
                 session_id: "s1".to_string(),
@@ -30214,6 +30319,7 @@ exit 1
         handle_control(
             &sup,
             ControlMsg::StopSession {
+                expected_agent: farhelm_proto::AgentTarget::Exact(None),
                 failed_run: None,
                 req_id: 4,
                 session_id: "s1".into(),
@@ -41921,6 +42027,7 @@ kill -9 "$$"
         handle_control(
             sup,
             ControlMsg::StopSession {
+                expected_agent: farhelm_proto::AgentTarget::Exact(None),
                 failed_run: None,
                 req_id: 42,
                 session_id: session_id.to_string(),
@@ -41946,6 +42053,7 @@ kill -9 "$$"
             matches!(
                 decoded,
                 ControlMsg::SessionStopped {
+                    agent_instance: None,
                     req_id: 42,
                     notice: None
                 }

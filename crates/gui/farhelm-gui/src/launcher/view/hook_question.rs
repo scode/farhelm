@@ -186,6 +186,9 @@ impl Launcher {
         let shown = shown
             .filter(|shown| destination.as_ref() == Some(&shown.destination))
             .ok_or(StaleAnswer::Setup)?;
+        if shown.source.agent_revision != self.agent_revision {
+            return Err(StaleAnswer::Setup);
+        }
         if shown.custom_agents != self.listed_custom_agents(cx) {
             Err(StaleAnswer::CustomAgents)
         } else if self.unwarned_draft(shown.source, cx) {
@@ -539,7 +542,8 @@ impl Launcher {
     /// Edits could take the question away before its error is visible. Only the question's
     /// own Cancel may do that once the write settles. Other questions keep their own policy.
     pub(crate) fn hook_save_holds_form(&self, cx: &App) -> bool {
-        self.hook_write_in_flight(cx)
+        self.retired_hook_save
+            || self.hook_write_in_flight(cx)
             || self
                 .hook_inline(cx)
                 .is_some_and(|inline| inline.refusal_unseen(cx))
@@ -807,7 +811,21 @@ fn save(
                     }
                 }
             }
-            let _ = continuing.update(cx, |_, cx| cx.notify());
+            let _ = continuing.update(cx, |launcher, cx| {
+                // If the source was replaced there is no prompt left to report
+                // a failed write. Success above still records the saved setting.
+                if std::mem::take(&mut launcher.retired_hook_save)
+                    && let Outcome::Refused(refusal) = &settled.outcome
+                {
+                    launcher.wake_refused(
+                        HostSentence::new("hook-setup-save-error")
+                            .text("Could not save the setting. ")
+                            .host(&refusal.words),
+                        cx,
+                    );
+                }
+                cx.notify();
+            });
         })
     });
     if let Err(error) = &started

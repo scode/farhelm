@@ -80,6 +80,10 @@ pub struct PendingApproval {
 /// other fields describe that session when the helm has the information.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApprovalSession {
+    /// Agent shown on the card. A Stop without target details has
+    /// no agent to check, even though this field also reads None.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_instance: Option<String>,
     pub id: String,
     pub title: Option<String>,
     pub host_name: Option<String>,
@@ -622,6 +626,7 @@ mod tests {
         };
         let restart = ApprovalAction::RestartWithGoal {
             target: ApprovalSession {
+                agent_instance: None,
                 id: "s1".into(),
                 title: None,
                 host_name: Some("host".into()),
@@ -1088,6 +1093,7 @@ mod tests {
         }
         let card = super::ApprovalAction::Prompt {
             target: super::ApprovalSession {
+                agent_instance: None,
                 id: "target".into(),
                 title: Some("title".into()),
                 host_name: Some("host".into()),

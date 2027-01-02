@@ -15,6 +15,7 @@
 //!   brackets it for a program that asked) and shell-quoted ([`shell_safe_path`]), one word with a trailing space. When
 //!   the user is elsewhere, the terminal can't take it or its agent is waiting, the strip shows it instead
 //!   ([`Attachments::not_typed`]), and nothing types it later. A chat gets a chip even while closed (R-FSQB0).
+//!   On replacement [`Destination`] keeps files headed for the old agent separate from new offers (R-DYVZK).
 //!   A dictated prompt takes its turn in the same queue. It carries a [`SubmitGuard`] because its owner also has to
 //!   decide whether it can still submit the prompt. Its audio and its upload stay with the holder
 //!   ([`crate::voice::recordings`]), so the rules below about failures and interruptions aren't for it: the session's
@@ -896,6 +897,23 @@ fn prune_carried(cx: &mut App) {
     carried.0.retain(|_, entry| !entry.is_empty());
 }
 
+/// The prompt that would have shown this note is gone. Route it to the next strip in
+/// this session, just like an upload failure the previous view left behind.
+pub(crate) fn paste_cut_off(session: String, cx: &mut App) {
+    let line = Line {
+        sentence: HostSentence::new(line_id())
+            .text("The agent changed before your paste finished. The text wasn't added."),
+        number: 0, // Renumbered in take_carried.
+        kind: LineKind::Failure,
+    };
+    cx.default_global::<Carried>()
+        .0
+        .entry(session)
+        .or_default()
+        .lines
+        .push(line);
+}
+
 /// The session key includes the host entry (R-B37QE). A shell tab never shares the main surface's queue.
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub(crate) struct UploadTarget {
@@ -953,6 +971,12 @@ pub(super) fn active_kind(key: &str, cx: &App) -> Option<StreamKind> {
 pub(crate) fn interrupt(target: &UploadTarget, cx: &mut App) {
     if let Some(queue) = active_queue(target, cx) {
         queue.update(cx, |queue, cx| {
+            // A failed replacement can go straight to the card, with no
+            // surface to take over the previous agent's files (R-DYVZK).
+            queue.check_target(cx);
+            if queue.awaiting_replacement_view {
+                return;
+            }
             queue.leave(Undelivered::AgentEnded);
             queue.hand_over(cx);
         });
@@ -965,6 +989,11 @@ pub(crate) struct Attachments {
     owner: WeakEntity<UiSession>,
     target: UploadTarget,
     kind: StreamKind,
+    /// A filtered listing can temporarily omit the row. Keep the last listed agent in that case.
+    agent_instance: Option<String>,
+    /// Until the new view mounts, a recovery card describes the replacement.
+    /// It says nothing about the files the previous agent left uploading.
+    awaiting_replacement_view: bool,
     registered: bool,
     /// Only this view can act on an Uploaded event. A frame can keep its predecessor alive.
     attached_view: Option<EntityId>,
@@ -990,16 +1019,37 @@ pub(crate) struct Attachments {
     bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Watch for removal evidence, a queue's release and, for a lone terminal, its carried lines.
     _subscriptions: Vec<Subscription>,
-    /// Cut off uploads to lost targets and prune their carried lines.
+    /// A queue can outlive every view of the session. Track replacement and
+    /// removal here too, even when a file will finish in the background.
     _store: session::ObservingCurrent,
+}
+
+/// Where an upload can still go. A history index alone can't tell whether the
+/// original agent was replaced while the file was on its way.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Destination {
+    /// The terminal or the current draft, depending on the surface.
+    Current,
+    History(usize),
+    CopyOnly,
+}
+
+impl Destination {
+    /// Only uploads still eligible for insertion need the history index at delivery.
+    fn history(self) -> Option<usize> {
+        match self {
+            Self::History(index) => Some(index),
+            Self::Current | Self::CopyOnly => None,
+        }
+    }
 }
 
 /// One upload waiting its turn.
 struct Queued {
-    history: Option<usize>,
+    destination: Destination,
     /// The name it is shown under in every line about it.
     name: HostText,
-    /// Capture this while the row still exists, before a Replace or Delete can remove it.
+    /// Capture this while the row still exists, before Delete can remove it.
     title: Option<HostText>,
     /// The name proposed to the host: the file's own, or the generated one; empty lets the supervisor choose.
     filename: String,
@@ -1010,7 +1060,7 @@ struct Queued {
 
 /// The upload in flight.
 struct Running {
-    history: Option<usize>,
+    destination: Destination,
     name: HostText,
     title: Option<HostText>,
     /// Whether its request was handed to the helm client, after which its outcome is unknown if it is cut off.
@@ -1088,7 +1138,9 @@ impl Attachments {
         cx: &mut App,
     ) -> Entity<Self> {
         if let Some(queue) = session.read(cx).uploads.queues.get(&target).cloned() {
-            if queue.read(cx).kind == kind {
+            // The pane and the queue observe the same store. The pane can get here first.
+            queue.update(cx, |queue, cx| queue.check_target(cx));
+            if !queue.read(cx).retired && queue.read(cx).kind == kind {
                 return queue;
             }
             queue.update(cx, |queue, cx| queue.hand_over(cx));
@@ -1120,10 +1172,19 @@ impl Attachments {
             prune_carried(cx);
         });
         prune_carried(cx);
+        let agent_instance = session::current_store(cx).and_then(|store| {
+            let row = store
+                .read(cx)
+                .collections()
+                .get::<SessionRow>(&target.session)?;
+            row.info.agent_instance.clone()
+        });
         let mut attachments = Attachments {
             owner: session.downgrade(),
             target,
             kind,
+            agent_instance,
+            awaiting_replacement_view: false,
             registered: false,
             attached_view: None,
             shown: false,
@@ -1148,7 +1209,7 @@ impl Attachments {
     /// A missing row may only mean the filter changed. Only the list knows when the helm has
     /// answered the query naming the open session (R-269TH). Read its verdict without notifying it.
     fn check_target(&mut self, cx: &mut Context<Self>) {
-        if !self.registered {
+        if self.retired {
             return;
         }
         let Some(store) = session::current_store(cx) else {
@@ -1157,18 +1218,42 @@ impl Attachments {
         let collections = store.read(cx).collections();
         let key = &self.target.session;
         let Some(row) = collections.get::<SessionRow>(key) else {
-            if session::listing_proves_gone(collections, key) || delete::recorded_gone(key, cx) {
+            if self.registered
+                && (session::listing_proves_gone(collections, key)
+                    || delete::recorded_gone(key, cx))
+            {
                 self.hand_over(cx);
             }
             return;
         };
-        if retired::is(row) {
+        if self.registered && retired::is(row) {
             self.leave(Undelivered::AgentEnded);
             self.hand_over(cx);
-        } else if let Some(id) = &self.target.tab
+        } else if self.registered
+            && let Some(id) = &self.target.tab
             && !row.info.tabs.iter().any(|tab| &tab.id == id)
         {
             self.hand_over(cx);
+        } else if self.target.tab.is_none() && self.agent_instance != row.info.agent_instance {
+            self.agent_instance.clone_from(&row.info.agent_instance);
+            self.replace_agent(row.info.agent_kind.stream_kind(), cx);
+        }
+    }
+
+    /// Keep the file transfers in order even across a change of surface. Only a kept draft
+    /// can still take its files. A recording has a Send of its own, so detach it even then.
+    fn replace_agent(&mut self, kind: StreamKind, cx: &mut Context<Self>) {
+        let keep_draft = self.kind == StreamKind::DirectAgent && kind == StreamKind::DirectAgent;
+        self.awaiting_replacement_view = true;
+        self.kind = kind;
+        for destination in self.destinations() {
+            if !keep_draft || *destination != Destination::Current {
+                *destination = Destination::CopyOnly;
+            }
+        }
+        if let Some(id) = self.attached_view {
+            self.leave(Undelivered::AgentEnded);
+            self.detach_view(id, cx);
         }
     }
 
@@ -1181,6 +1266,7 @@ impl Attachments {
             self.detach_view(old, cx);
         }
         self.attached_view = Some(id);
+        self.awaiting_replacement_view = false;
     }
 
     /// Guard view callbacks, including a late release of the view replaced by [`Self::attach_view`].
@@ -1230,8 +1316,8 @@ impl Attachments {
         }
     }
 
-    /// Count every item waiting plus the one running, including the time spent checking for a directory. A direct
-    /// agent's draft needs a slot for each (R-1S9PD), even before the request goes to the helm client.
+    /// Count every item waiting plus the one running, including files that can
+    /// no longer take a slot in the current draft. For slots use [`Self::uploads_for`].
     pub(crate) fn outstanding(&self) -> usize {
         self.queue.len() + usize::from(self.running.is_some())
     }
@@ -1243,28 +1329,32 @@ impl Attachments {
 
     /// A drop on a recalled entry must fit alongside that entry's earlier offers.
     pub(crate) fn uploads_for(&self, owner: Option<usize>) -> usize {
+        let destination = owner.map_or(Destination::Current, Destination::History);
         self.queue
             .iter()
-            .filter(|item| item.history == owner)
+            .filter(|item| item.destination == destination)
             .count()
             + usize::from(
                 self.running
                     .as_ref()
-                    .is_some_and(|item| item.history == owner),
+                    .is_some_and(|item| item.destination == destination),
             )
+    }
+
+    /// Offer order matters when a drop displaces only the earlier uploads.
+    fn destinations(&mut self) -> impl Iterator<Item = &mut Destination> {
+        self.running
+            .iter_mut()
+            .map(|item| &mut item.destination)
+            .chain(self.queue.iter_mut().map(|item| &mut item.destination))
     }
 
     /// A recalled draft that becomes the editor's own again takes back its pending
     /// uploads. On submission the editor's next draft receives them as usual.
     pub(crate) fn resume_uploads(&mut self, index: usize) {
-        for slot in self
-            .running
-            .iter_mut()
-            .map(|item| &mut item.history)
-            .chain(self.queue.iter_mut().map(|item| &mut item.history))
-        {
-            if *slot == Some(index) {
-                *slot = None;
+        for slot in self.destinations() {
+            if *slot == Destination::History(index) {
+                *slot = Destination::Current;
             }
         }
     }
@@ -1274,14 +1364,11 @@ impl Attachments {
     /// have added more at the tail, and those belong to the new draft.
     pub(crate) fn displace(&mut self, index: usize, count: usize) {
         for slot in self
-            .running
-            .iter_mut()
-            .map(|item| &mut item.history)
-            .chain(self.queue.iter_mut().map(|item| &mut item.history))
-            .filter(|slot| slot.is_none())
+            .destinations()
+            .filter(|slot| **slot == Destination::Current)
             .take(count)
         {
-            *slot = Some(index);
+            *slot = Destination::History(index);
         }
     }
 
@@ -1339,7 +1426,7 @@ impl Attachments {
                         filename.clone()
                     };
                     Queued {
-                        history: None,
+                        destination: Destination::Current,
                         name: HostText::from_host(shown),
                         title: title.clone(),
                         filename,
@@ -1354,7 +1441,7 @@ impl Attachments {
                         return;
                     };
                     Queued {
-                        history: None,
+                        destination: Destination::Current,
                         name: HostText::from_host(filename.clone()),
                         title: title.clone(),
                         filename,
@@ -1367,7 +1454,7 @@ impl Attachments {
                         return;
                     };
                     Queued {
-                        history: None,
+                        destination: Destination::Current,
                         name: HostText::from_host(filename.clone()),
                         title: title.clone(),
                         filename,
@@ -1387,7 +1474,7 @@ impl Attachments {
                     self.recordings += 1;
                     let filename = format!("voice-{}.wav", self.recordings);
                     Queued {
-                        history: None,
+                        destination: Destination::Current,
                         name: HostText::from_host(filename.clone()),
                         title: title.clone(),
                         filename,
@@ -1480,7 +1567,7 @@ impl Attachments {
         };
         let (session, transfers) = (self.target.session.clone(), self.transfers.clone());
         let Queued {
-            history,
+            destination,
             name,
             title,
             filename,
@@ -1491,7 +1578,7 @@ impl Attachments {
             Source::Recording(prompt) => {
                 let id = prompt.recording;
                 self.running = Some(Running {
-                    history,
+                    destination,
                     name,
                     title,
                     sent: false,
@@ -1546,7 +1633,7 @@ impl Attachments {
             });
         });
         self.running = Some(Running {
-            history,
+            destination,
             name,
             title,
             sent: false,
@@ -1566,7 +1653,7 @@ impl Attachments {
         // Detaching releases this slot while the holder keeps uploading. Its late answer must never
         // take the next file (dropping its task) or deliver another view's recording.
         let Some(Running {
-            history,
+            destination,
             name,
             work: Work::Recording { prompt, supersedes },
             ..
@@ -1581,7 +1668,7 @@ impl Attachments {
         {
             self.supersede(supersedes);
             cx.emit(Uploaded {
-                history,
+                history: destination.history(),
                 name,
                 path,
                 voice: Some(prompt),
@@ -1633,16 +1720,22 @@ impl Attachments {
         let failure = match outcome {
             Outcome::Uploaded(path) => {
                 self.supersede(supersedes);
-                self.deliver(
-                    Uploaded {
-                        history: running.history,
-                        name,
-                        path,
-                        voice: None,
-                    },
-                    title,
-                    cx,
-                )
+                let uploaded = Uploaded {
+                    history: running.destination.history(),
+                    name,
+                    path,
+                    voice: None,
+                };
+                if running.destination == Destination::CopyOnly {
+                    self.not_typed(
+                        &uploaded,
+                        " — path not inserted because the agent changed",
+                        cx,
+                    );
+                    None
+                } else {
+                    self.deliver(uploaded, title, cx)
+                }
             }
             Outcome::Directory => Some(
                 HostSentence::new(line_id())

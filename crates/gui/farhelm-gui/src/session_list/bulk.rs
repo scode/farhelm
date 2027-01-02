@@ -415,7 +415,7 @@ pub(super) enum Status {
 
 /// The preconditions from a target's row for Stop or Delete (see [`super::stop::guard`] and
 /// [`super::delete::guard`]), or what a Restart/Replace gives the row ([`Start`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Guard {
     Stop(SessionStopRequest),
     Delete(DeleteGuard),
@@ -460,12 +460,13 @@ impl Start {
     /// at the row's turn, since a row can wait behind others on its host long after the user acted.
     ///
     /// An agent that was not shown as ended may have ended since: that is the same run, and less would stop.
-    fn same_run(&self, row: &SessionRow, generation: RunEvidence) -> bool {
+    fn same_run(&self, row: &SessionRow, generation: &RunEvidence) -> bool {
         let current = listed_generation(row);
-        !generation
-            .launch
-            .zip(current.launch)
-            .is_some_and(|(then, now)| then != now)
+        current.agent_instance == generation.agent_instance
+            && !generation
+                .launch
+                .zip(current.launch)
+                .is_some_and(|(then, now)| then != now)
             && !generation
                 .direct
                 .zip(current.direct)
@@ -478,14 +479,17 @@ impl Start {
 /// A terminal run has no direct permission summary. A direct run can have
 /// two readings taken at different times. Either can disprove that a queued
 /// action still targets the same run, but neither authorizes that action.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RunEvidence {
+    /// A new agent can have the same launch number. Even a hidden row keeps this id for dispatch.
+    agent_instance: Option<String>,
     launch: Option<i64>,
     direct: Option<i64>,
 }
 
 pub(super) fn listed_generation(row: &SessionRow) -> RunEvidence {
     RunEvidence {
+        agent_instance: row.info.agent_instance.clone(),
         launch: row.info.launch_order.generation(),
         direct: row
             .info
@@ -685,7 +689,7 @@ impl Target {
         if let Some(refusal) = environment {
             return Err(refusal.to_owned());
         }
-        if row.host != self.host || !startable(row) || !start.same_run(row, self.generation) {
+        if row.host != self.host || !startable(row) || !start.same_run(row, &self.generation) {
             return Err(CHANGED_WHILE_ASKING.to_owned());
         }
         Ok(Target::starting(
@@ -706,10 +710,10 @@ impl Target {
 
     /// The work this target's request is, which its row draws pending while it is held and in flight.
     fn work(&self) -> Work {
-        match (self.guard, &self.environment) {
+        match (&self.guard, &self.environment) {
             (Guard::Stop(_), _) => Work::Stop,
             (Guard::Delete(_), Some(_)) => Work::EnvironmentDelete,
-            (Guard::Delete(guard), None) => Work::Delete(guard),
+            (Guard::Delete(guard), None) => Work::Delete(*guard),
             (Guard::Start(start), _) => start.how.work(),
         }
     }
@@ -772,7 +776,7 @@ impl Target {
             .is_some_and(|row| {
                 row.host != self.host
                     || !startable(row)
-                    || !start.same_run(row, self.generation)
+                    || !start.same_run(row, &self.generation)
                     || How::of(row, start.skipped) != Ok(start.how)
             })
     }
@@ -801,10 +805,11 @@ impl Target {
         // Use the latest names at this row's turn. The question's title is still available
         // if a filter has since hidden the row.
         let source = || super::delete_notice::Source {
+            agent_instance: self.generation.agent_instance.clone(),
             host: self.host,
             title: self.title.clone(),
         };
-        match (self.guard, &self.environment) {
+        match (self.guard.clone(), &self.environment) {
             (Guard::Stop(guard), _) => stop::start(&self.key, guard, |cx| then(false, cx), cx),
             // Neither an ordinary nor an environment Delete can offer wider consent from a batch.
             (Guard::Delete(guard), environment) => {
@@ -822,12 +827,17 @@ impl Target {
                 }
             }
             (Guard::Start(start), _) => match start.how {
-                How::Restart { stop_if_running } => {
-                    restart::start(&self.key, stop_if_running, true, |cx| then(false, cx), cx)
-                }
+                How::Restart { stop_if_running } => restart::start(
+                    &self.key,
+                    self.generation.agent_instance.clone(),
+                    stop_if_running,
+                    true,
+                    |cx| then(false, cx),
+                    cx,
+                ),
                 How::Replace(guard) => replace::start(
                     &self.key,
-                    super::delete_notice::Labels::capture(&self.key, Some(&source()), cx),
+                    source(),
                     guard,
                     mark,
                     window,
@@ -2350,7 +2360,7 @@ fn warnings(targets: &[Target]) -> Vec<String> {
     let (mut running, mut tabs, mut drafts) = (0, 0, 0);
     for target in targets {
         let (may_run, has_tabs) = match target.guard {
-            Guard::Stop(stop) => (!stop.refuse_if_agent_running, !stop.refuse_if_tabs_open),
+            Guard::Stop(ref stop) => (!stop.refuse_if_agent_running, !stop.refuse_if_tabs_open),
             Guard::Delete(guard) => delete_risks(guard),
             Guard::Start(start) => {
                 drafts += usize::from(start.loses_draft);

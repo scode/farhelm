@@ -220,7 +220,8 @@ pub(crate) const ENVIRONMENT_DELETE_REPLY_DEADLINE: std::time::Duration =
 /// The user's Delete of a session in a disposable environment, after the
 /// confirmation that states both outcomes (R-CGF1W).
 ///
-/// In order: deny the session's pending approval cards (a spawn card still
+/// Refuse a known change of agent before denying that agent's cards.
+/// Then deny the target agent's pending approval cards (a spawn card still
 /// waiting would hold the agent fence the supervisor waits for); wait for
 /// this host's turn among environment Deletes; take the host's provisioning
 /// lock without waiting, so a setup, update, Suspend, Resume or
@@ -249,6 +250,7 @@ pub(super) async fn delete_environment_session(
     key: &store::SessionKey,
     session_title: &str,
     failed_run: Option<farhelm_proto::FailedRun>,
+    expected_agent_instance: Option<String>,
 ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
     if !crate::hosts::registry_row(state, key.host)
         .await?
@@ -264,7 +266,11 @@ pub(super) async fn delete_environment_session(
     const BUSY: &str = "nothing was deleted";
     // An agent inside an environment can't launch another one (R-53E06), so
     // no launch wait can hold this Delete up.
-    let _denied = state.approvals.deny_session(key, LaunchWaits::Keep);
+    check_delete_target(state, key, expected_agent_instance.as_deref()).await?;
+    let _denied =
+        state
+            .approvals
+            .deny_session(key, expected_agent_instance.as_deref(), LaunchWaits::Keep);
     let _turn = tokio::time::timeout(
         ENVIRONMENT_DELETE_TURN_WAIT,
         state.manager.environment_delete_turn(key.host),
@@ -308,7 +314,7 @@ pub(super) async fn delete_environment_session(
     let mut receiver = None;
     let reply = tokio::time::timeout(
         ENVIRONMENT_DELETE_REPLY_DEADLINE,
-        client.delete_session_or_seal(id, failed_run, &mut receiver),
+        client.delete_session_or_seal(id, failed_run, expected_agent_instance, &mut receiver),
     )
     .await;
     match reply {

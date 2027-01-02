@@ -2428,6 +2428,7 @@ async fn explicit_spawn_inheritance_relays_the_parents_stored_launch() {
 
     let handler = crate::agent_relay::ScriptedHandler::answering(AgentReply::Created {
         session: AgentSession {
+            agent_instance: None,
             id: "relayed-child".to_string(),
             host_id: "1".to_string(),
             host: None,

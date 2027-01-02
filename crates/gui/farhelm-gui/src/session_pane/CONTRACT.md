@@ -29,9 +29,10 @@ The header, menus, cards and Delete shortcut share session action availability w
   agent beyond Farhelm's reach in an old private tmux server can survive Restart (accepted gap).
 - R-CA47T: Replace on the interrupted card keeps its destructive confirmation inline and reuses the row's Replace; on
   success it opens the new session if the source is still the open one, and a refusal stays on the card, or shows under
-  the top row while a shell tab is shown. An open Replace confirmation keeps its trigger visibly pressed.
+  the top row while a shell tab is shown. An open Replace confirmation keeps its trigger visibly pressed and closes if
+  the agent changes.
 - R-BQP53: An acknowledged Restart that published a terminal can dismiss the recovery card before the listing catches
-  up.
+  up, only for the agent it restarted.
 
 **Attention signals**
 
@@ -82,9 +83,11 @@ Beyond R-2DFP2: Replace on the card starts as a normal trigger. It reuses the ex
 through the row's Replace (`crates/gui/farhelm-gui/src/session_list/replace.rs`). On success it opens the new session if
 the source is still the open one, so the fresh conversation becomes visible immediately. A refusal remains on the card
 with the endpoint's actionable wording. While a shell tab is shown the card is not drawn (R-S4T8H), and the refusal
-shows under the top row instead. An open Replace confirmation keeps its trigger visibly pressed.
+shows under the top row instead. An open Replace confirmation keeps its trigger visibly pressed. If the row shows a
+different agent, close the question unanswered even if the same card still applies.
 
 enforced_by: test:card_tests.rs::the_cards_replace_asks_inline_and_sends_the_guard_it_froze,
+test:card_tests.rs::a_replacement_retires_the_cards_old_question,
 test:card_tests.rs::a_replace_from_the_card_holds_until_its_reply_and_opens_the_replacement,
 test:card_tests.rs::the_cards_replace_shows_its_wait_and_refusal_in_the_card,
 test:card_tests.rs::a_refusal_shows_under_the_top_row_while_a_tab_is_shown_beside_the_card, review
@@ -92,7 +95,8 @@ test:card_tests.rs::a_refusal_shows_under_the_top_row_while_a_tab_is_shown_besid
 ### R-BQP53: Restart can dismiss the recovery card early
 
 An acknowledged Restart that published a terminal can dismiss the open session's recovery card (Interrupted or
-`terminal_missing`) before the listing catches up.
+`terminal_missing`) before the listing catches up. Neither the reply nor the early dismissal applies to another agent
+that takes over the session.
 
 enforced_by: test:card_tests.rs::a_restart_leaves_the_card_on_its_reply_until_the_list_catches_up,
 test:card_tests.rs::a_restart_reply_still_missing_its_terminal_keeps_the_card,

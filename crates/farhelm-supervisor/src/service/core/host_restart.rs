@@ -1289,12 +1289,6 @@ impl Supervisor {
             .await?;
         let units = outstanding.scope_units(entry);
         self.recheck_bulk_replace(entry, request).await?;
-        // These pins came from a host reporting a running child. Neither
-        // the displayed terminal's exit nor its idle status covers them.
-        // A leftover child of a gone host is in `agent` and doesn't count.
-        if !outstanding.roots.is_empty() {
-            request.consent.check_unobserved()?;
-        }
         self.recheck_replace_goal(request, prepared).await?;
         request.check_terminal_consent(entry)?;
         let (highest, kept_later) = self
@@ -1306,9 +1300,12 @@ impl Supervisor {
                     super::StopFailure::Unrecorded(_) => {
                         ReplaceFailure::Refused(anyhow::Error::msg(message))
                     }
-                    _ => ReplaceFailure::Stopped(anyhow::anyhow!(
-                        "The old agent may have stopped. No new agent started. {message}"
-                    )),
+                    super::StopFailure::Sweep(_) => {
+                        ReplaceFailure::StopUnclear(anyhow::Error::msg(message))
+                    }
+                    super::StopFailure::UnrecordedOutcome(_) => {
+                        ReplaceFailure::stopped(anyhow::Error::msg(message))
+                    }
                 }
             })?;
         Ok(Stopped {

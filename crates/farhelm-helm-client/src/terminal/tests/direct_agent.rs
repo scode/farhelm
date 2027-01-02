@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 /// A direct-agent attach for `session`. It has no size: the direct surface is not a grid.
 pub(super) fn agent_attach(session: &str) -> DirectAgentAttach {
     DirectAgentAttach {
+        agent_instance: None,
         session: session.into(),
         lease: AttachmentLease::new(),
     }

@@ -300,7 +300,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// defaults never travel here: the helm resolves them into a concrete launch
 /// bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_135` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_136` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -311,7 +311,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 135;
+pub const PROTOCOL_VERSION: u32 = 136;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -1344,6 +1344,10 @@ impl LaunchOrder {
 /// A session as the supervisor reports it. The supervisor is authoritative over these facts (R-D81RN).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionInfo {
+    /// A Restart keeps this ID. A Replace changes it even when the
+    /// settings are identical. Older cached rows describe first agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_instance: Option<String>,
     /// Orders mutation replies against the cache even before the first
     /// permission reading, and independently of the session's creation time.
     #[serde(default, skip_serializing_if = "LaunchOrder::is_unknown")]
@@ -3843,6 +3847,9 @@ pub struct AgentHost {
 /// out of the row, as do timestamps and tabs.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AgentSession {
+    /// From the same listing as the launch. Absent for the first agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_instance: Option<String>,
     /// Full entry-UUID-prefixed reference supplied by the helm. The typed
     /// supervisor relay carries it unchanged; authentication remains bare.
     pub id: String,
@@ -4094,6 +4101,100 @@ impl TryFrom<String> for FailedRun {
         }
         Err("expected a failed run identifier or unknown")
     }
+}
+
+/// A Stop card can lack target details (R-CPAAY). An absent agent ID
+/// on a known target means something else, the session's first agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentTarget {
+    Unchecked,
+    Exact(Option<String>),
+}
+
+/// Only a single-session request from the app can name a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplaceSource {
+    App,
+    Bulk,
+    Agent,
+}
+
+/// Which known states the caller agreed to stop. Even Always leaves
+/// an unknown state to the separate answer in `allow_unknown`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplaceConsent {
+    Ended,
+    Idle,
+    Always,
+}
+
+/// Guard the old agent independently of what to launch in its place.
+/// Restart can change the launch number alone. A restored backup can
+/// put a different agent at the same number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplaceAgentRequest {
+    pub session_id: String,
+    pub expected_generation: i64,
+    pub expected_agent_instance: Option<String>,
+    pub expected_launch: SessionLaunch,
+    /// None reuses the saved settings, subject to Create's checks.
+    pub launch: Option<SessionLaunch>,
+    pub named_start: Option<NamedConversationStart>,
+    pub goal_consent: Option<ResumeGoalConsent>,
+    pub prompt: Option<String>,
+    pub synthetic_prompt: bool,
+    pub title: Option<String>,
+    pub extra_instructions: Option<String>,
+    pub setup_persistent_hooks: bool,
+    pub consent: ReplaceConsent,
+    pub allow_unknown: bool,
+    pub failed_run: Option<FailedRun>,
+    /// The real path on the approval card, required for an agent request.
+    pub approved_cwd: Option<String>,
+    pub source: ReplaceSource,
+}
+
+/// How far Replace got. A missing reply proves none of these outcomes.
+/// Keep recovery decisions independent of the wording of the error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum ReplaceOutcome {
+    /// The new agent started and the record was saved. The listing
+    /// may already show it exited. A later failure becomes a notice.
+    Started {
+        session: Box<SessionInfo>,
+        notice: Option<String>,
+    },
+    /// The session's agent wasn't stopped. A leftover may have been.
+    Refused {
+        kind: ErrorKind,
+        message: String,
+        needs_unknown_consent: bool,
+    },
+    /// The old agent might still be running. No new agent started.
+    StopUnclear { message: String },
+    /// The old agent stopped, but the replacement never got started.
+    Stopped {
+        message: String,
+        deleted: bool,
+        restart_offered: bool,
+    },
+    /// Undo recovered the old record after the new launch failed.
+    Restored {
+        message: String,
+        restart_offered: bool,
+    },
+    /// The new launch failed and undo couldn't recover the old record.
+    NotRestored { message: String, deleted: bool },
+    /// The old agent stopped. The new one might have started.
+    Unclear { message: String, deleted: bool },
+    /// The new agent started but saving that fact failed.
+    RunningUnsaved { message: String },
+    /// Even the fate of the old agent is unknown.
+    TaskFailed { message: String },
 }
 
 /// What the supervisor must establish before deleting a session (R-9BG71).
@@ -4403,10 +4504,13 @@ pub struct SessionStopOutcome {
 
 /// The body of `POST /api/sessions/{id}/stop`: consent from the state shown when the user asked for the Stop. Older
 /// callers never warned about closing tabs, so an omitted field refuses open tabs ([`Default`]); their original
-/// authority to stop the agent stays.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+/// authority to stop the first agent stays.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct SessionStopRequest {
+    /// None targets the session's first agent, including in a grouped Stop.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_agent_instance: Option<String>,
     /// Refuse if any terminal tab is open: the click showed none.
     pub refuse_if_tabs_open: bool,
     /// Refuse if the agent is alive again, or cannot be confirmed ended: the click showed it ended.
@@ -4425,6 +4529,7 @@ impl Default for SessionStopRequest {
     /// internal wire default.
     fn default() -> Self {
         Self {
+            expected_agent_instance: None,
             refuse_if_tabs_open: true,
             refuse_if_agent_running: false,
             refuse_if_working: false,
@@ -4468,10 +4573,14 @@ where
 /// muted or unchanged rows, while attention must come only from the user acting on that session in an active window.
 /// Extra fields are refused, so a body carrying something this helm does not understand is not silently treated as a
 /// bare switch or interaction.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SessionAttentionRequest {
     pub kind: SessionAttention,
+    /// A switch names the agent on the waiting row. Omission targets the session's first agent, so a delayed
+    /// switch can't clear its replacement's blocked mark. Interactions omit this and never clear a mark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_instance: Option<String>,
     /// How long ago, in milliseconds, the user did what this reports, when the app sends it later than that: the
     /// desktop app's throttled interaction signal goes up to a couple of seconds after the interaction it stands for,
     /// and the helm must count the user as aware from the interaction, not from the send, or an alert that began in
@@ -4490,8 +4599,7 @@ pub const MAX_ATTENTION_AGE_MS: u32 = 60_000;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionAttention {
-    /// The user switched to the session themselves in an active window. Clears the session's blocked mark (the
-    /// agent's `farhelm agent notify`), as opening a session reads its unseen output.
+    /// The user switched to the session themselves in an active window. Clears only the named agent's blocked mark.
     Switch,
     /// The user pressed a key, clicked or scrolled inside the session while it was already open, and reading as
     /// waiting, in an active window. Withdraws the session's ntfy alert during its grace period, but leaves a blocked
@@ -5257,6 +5365,7 @@ pub enum ControlMsg {
     /// killed at all while one after it means the session did stop but may
     /// list as an ordinary exit.
     StopSession {
+        expected_agent: AgentTarget,
         req_id: u64,
         session_id: String,
         /// Set when the user authorized Stop from a display with no tabs.
@@ -5285,6 +5394,12 @@ pub enum ControlMsg {
     /// be closed or checked after the agent stopped.
     SessionStopped {
         req_id: u64,
+        /// The agent under the lifecycle claim, even for an unchecked
+        /// Stop. Absence identifies the session's first agent. By the
+        /// time the helm processes this reply a replacement can already
+        /// have reported itself blocked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_instance: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         notice: Option<String>,
     },
@@ -5302,6 +5417,9 @@ pub enum ControlMsg {
     /// to reach this session at all, so it learns why rather than just
     /// going quiet.
     DeleteSession {
+        /// None checks for the first agent, even on unconditional Delete.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_agent_instance: Option<String>,
         req_id: u64,
         session_id: String,
         /// Recheck the bulk Replace offer under the source's deletion claim.
@@ -5379,6 +5497,8 @@ pub enum ControlMsg {
     /// Neither [`ControlMsg::DeleteSession`] nor [`ControlMsg::DeleteReplacedSession`]
     /// seals the environment. An agent's Replace uses the latter (R-0RPAD).
     DeleteSessionOrSeal {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_agent_instance: Option<String>,
         req_id: u64,
         session_id: String,
         /// Verify the failed run before the count and seal transaction.
@@ -5468,6 +5588,8 @@ pub enum ControlMsg {
     /// conversation, a working agent without consent, a vanished or
     /// repointed working directory — leaves the session untouched.
     RestartSession {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_agent_instance: Option<String>,
         /// Independent of `stop_if_running`. A batch can never authorize
         /// autonomous work, even if the request supplies this field.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5529,6 +5651,17 @@ pub enum ControlMsg {
     /// freshly recomputed `restart_offer`) so a caller does not have to
     /// re-list to see it.
     SessionRestarted { req_id: u64, session: SessionInfo },
+    /// Replace the main agent in place, leaving shell tabs alone.
+    ReplaceAgent {
+        req_id: u64,
+        request: Box<ReplaceAgentRequest>,
+    },
+    /// A refusal also comes back here, so the caller can distinguish
+    /// missing consent from a failure after the old agent stopped.
+    AgentReplaced {
+        req_id: u64,
+        outcome: ReplaceOutcome,
+    },
     /// Read back only the offer on the requesting connection's existing
     /// attachment. This is a precondition check, never a new viewer.
     ReadPermissionOffer {
@@ -5568,6 +5701,8 @@ pub enum ControlMsg {
     /// The owning supervisor rechecks status and paste mode at handling time.
     /// This full-authority operation has no idempotency key: retrying sends again.
     PromptSession {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected_agent_instance: Option<String>,
         req_id: u64,
         session_id: String,
         prompt: String,
@@ -5762,6 +5897,9 @@ pub enum ControlMsg {
     /// the attachment is installed — so a client must have the channel
     /// registered before it sends `Attach`, not after it sees `Attached`.
     Attached {
+        /// Identity of the attached agent, absent for a first agent or a shell tab.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_instance: Option<String>,
         req_id: u64,
         channel: u32,
         stream: StreamKind,
@@ -6107,6 +6245,11 @@ pub enum ControlMsg {
     /// answer arrived in time (or the link died after queueing a mutation), so
     /// it may or may not have reached the helm and the outcome is unknown.
     AgentRequest {
+        /// The supervisor supplies both fields on the second leg.
+        /// A CLI can't choose which agent's authority to use.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_instance: Option<String>,
+        generation: i64,
         req_id: u64,
         /// The session asking — always the connection's own authenticated
         /// session on the first leg; carried forward verbatim on the
@@ -6227,6 +6370,7 @@ impl ControlMsg {
             | ControlMsg::SessionPrompted { req_id }
             | ControlMsg::SessionRenamed { req_id, .. }
             | ControlMsg::Attached { req_id, .. }
+            | ControlMsg::AgentReplaced { req_id, .. }
             | ControlMsg::TabOpened { req_id, .. }
             | ControlMsg::TabClosed { req_id, .. }
             | ControlMsg::UploadStarted { req_id, .. }
@@ -6262,6 +6406,7 @@ impl ControlMsg {
             | ControlMsg::DeleteReplacedSession { .. }
             | ControlMsg::DeleteSessionOrSeal { .. }
             | ControlMsg::RestartSession { .. }
+            | ControlMsg::ReplaceAgent { .. }
             | ControlMsg::InspectResumeGoal { .. }
             | ControlMsg::ReadPermissionOffer { .. }
             | ControlMsg::ChangePermission { .. }
@@ -6330,6 +6475,7 @@ impl ControlMsg {
             | ControlMsg::DeleteReplacedSession { req_id, .. }
             | ControlMsg::DeleteSessionOrSeal { req_id, .. }
             | ControlMsg::RestartSession { req_id, .. }
+            | ControlMsg::ReplaceAgent { req_id, .. }
             | ControlMsg::InspectResumeGoal { req_id, .. }
             | ControlMsg::ReadPermissionOffer { req_id, .. }
             | ControlMsg::ChangePermission { req_id, .. }
@@ -6383,6 +6529,7 @@ impl ControlMsg {
             | ControlMsg::SessionPrompted { .. }
             | ControlMsg::SessionRenamed { .. }
             | ControlMsg::Attached { .. }
+            | ControlMsg::AgentReplaced { .. }
             | ControlMsg::TabOpened { .. }
             | ControlMsg::TabClosed { .. }
             | ControlMsg::UploadStarted { .. }
@@ -6473,6 +6620,8 @@ impl ControlMsg {
             ControlMsg::DeleteSessionOrSeal { .. } => "DeleteSessionOrSeal",
             ControlMsg::SessionDeletedOrSealed { .. } => "SessionDeletedOrSealed",
             ControlMsg::RestartSession { .. } => "RestartSession",
+            ControlMsg::ReplaceAgent { .. } => "ReplaceAgent",
+            ControlMsg::AgentReplaced { .. } => "AgentReplaced",
             ControlMsg::InspectResumeGoal { .. } => "InspectResumeGoal",
             ControlMsg::ResumeGoalInspected { .. } => "ResumeGoalInspected",
             ControlMsg::SessionRestarted { .. } => "SessionRestarted",
@@ -6860,21 +7009,38 @@ mod tests {
     /// Why: protocol 77 removed a `stream` field when every attachment streamed a grid, and protocol 97 brought one
     /// back with a different meaning, the stream kind ([`StreamKind`]) the reply confirms; a reply that grew another
     /// field, lost this one, or spelled a kind differently would still round-trip in Rust while a peer of this
-    /// protocol read it differently. Spec: `Attached` is `type`, `req_id`, `channel` and `stream` (`grid` or
-    /// `direct_agent`) and nothing else, decodes from exactly that, and refuses a reply without `stream`.
+    /// protocol read it differently. Both streams also identify the attached agent after Replace.
     #[farhelm_testtrace::test]
     fn attached_json_shape_is_pinned() {
         for (stream, word) in [
             (StreamKind::Grid, "grid"),
             (StreamKind::DirectAgent, "direct_agent"),
         ] {
-            let attached = ControlMsg::Attached {
+            // First agents and shell tabs keep the original reply, without
+            // even a null agent_instance field (R-NBMWX).
+            let original = ControlMsg::Attached {
+                agent_instance: None,
                 req_id: 4,
                 channel: 2,
                 stream,
             };
             let json =
                 serde_json::json!({"type": "attached", "req_id": 4, "channel": 2, "stream": word});
+            assert_eq!(serde_json::to_value(&original).unwrap(), json);
+            assert_eq!(
+                serde_json::from_value::<ControlMsg>(json).unwrap(),
+                original
+            );
+            let attached = ControlMsg::Attached {
+                agent_instance: Some("second".into()),
+                req_id: 4,
+                channel: 2,
+                stream,
+            };
+            let json = serde_json::json!({
+                "type": "attached", "req_id": 4, "channel": 2, "stream": word,
+                "agent_instance": "second"
+            });
             assert_eq!(serde_json::to_value(&attached).unwrap(), json);
             assert_eq!(
                 serde_json::from_value::<ControlMsg>(json).unwrap(),
@@ -7419,6 +7585,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn session_info_created_at_json_shape_is_pinned() {
         let info = SessionInfo {
+            agent_instance: None,
             tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
@@ -8001,6 +8168,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn session_info_github_fields_decode_absent_and_roundtrip() {
         let mut info = SessionInfo {
+            agent_instance: None,
             tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
@@ -8676,6 +8844,8 @@ mod tests {
     /// An older supervisor could ignore them and start a second session
     /// even when it would refuse to delete the first. This version
     /// also distinguishes a failed launch that left a session behind.
+    /// Version 136 adds in-place Replace. An older supervisor could
+    /// silently apply a stale Stop to the replacement agent.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -8686,8 +8856,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_135() {
-        assert_eq!(PROTOCOL_VERSION, 135);
+    fn protocol_version_is_pinned_at_136() {
+        assert_eq!(PROTOCOL_VERSION, 136);
     }
 
     /// An edit omits empty clears and carries only the requested removals.
@@ -8992,6 +9162,7 @@ mod tests {
         assert_eq!(serde_json::from_value::<AgentVerb>(wire).unwrap(), verb);
         let reply = AgentReply::Replaced {
             session: AgentSession {
+                agent_instance: None,
                 id: format!("{host_id}:new"),
                 host_id: host_id.into(),
                 host: Some("builder".into()),
@@ -9032,6 +9203,7 @@ mod tests {
             })
         );
         let message = ControlMsg::DeleteSession {
+            expected_agent_instance: None,
             bulk_replace: false,
             req_id: 3,
             session_id: "target".into(),
@@ -9670,6 +9842,30 @@ mod tests {
         }
     }
 
+    /// A missing Stop target must never silently waive the check. Even
+    /// a first agent has a target, distinct from the explicit exception
+    /// for a card that couldn't describe the session.
+    #[farhelm_testtrace::test]
+    fn stop_requires_an_explicit_target() {
+        let mut wire = serde_json::json!({"type":"stop_session","req_id":1,"session_id":"s"});
+        assert!(serde_json::from_value::<ControlMsg>(wire.clone()).is_err());
+        for (target, expected) in [
+            (serde_json::json!("unchecked"), AgentTarget::Unchecked),
+            (serde_json::json!({"exact":null}), AgentTarget::Exact(None)),
+            (
+                serde_json::json!({"exact":"next"}),
+                AgentTarget::Exact(Some("next".into())),
+            ),
+        ] {
+            wire["expected_agent"] = target;
+            let message: ControlMsg = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&message).unwrap(), wire);
+            assert!(
+                matches!(message, ControlMsg::StopSession { expected_agent, .. } if expected_agent == expected)
+            );
+        }
+    }
+
     /// Pin the Stop and Delete requests and replies, including every
     /// spelling of the required Delete guard, the separate consent to
     /// skip unreadable records and the two refusals. A serde attribute change
@@ -9678,6 +9874,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn stop_and_delete_json_shapes_are_pinned() {
         let stop = ControlMsg::StopSession {
+            expected_agent: AgentTarget::Exact(None),
             req_id: 11,
             session_id: "s1".to_string(),
             refuse_if_tabs_open: false,
@@ -9688,13 +9885,14 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&stop).unwrap(),
             serde_json::json!({
-                "type": "stop_session",
+                "type": "stop_session", "expected_agent": {"exact": null},
                 "req_id": 11,
                 "session_id": "s1",
             })
         );
 
         let stopped = ControlMsg::SessionStopped {
+            agent_instance: None,
             req_id: 11,
             notice: None,
         };
@@ -9707,6 +9905,7 @@ mod tests {
         );
 
         let guarded_stop = ControlMsg::StopSession {
+            expected_agent: AgentTarget::Exact(None),
             req_id: 11,
             session_id: "s1".to_string(),
             refuse_if_tabs_open: true,
@@ -9717,10 +9916,12 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&guarded_stop).unwrap(),
             serde_json::json!({
-                "type": "stop_session", "req_id": 11, "session_id": "s1", "refuse_if_tabs_open": true,
+                "type": "stop_session", "req_id": 11, "session_id": "s1",
+                "expected_agent": {"exact": null}, "refuse_if_tabs_open": true,
             })
         );
         let guarded_agent_stop = ControlMsg::StopSession {
+            expected_agent: AgentTarget::Exact(None),
             req_id: 11,
             session_id: "s1".to_string(),
             refuse_if_tabs_open: false,
@@ -9729,7 +9930,8 @@ mod tests {
             failed_run: None,
         };
         let guarded_agent_wire = serde_json::json!({
-            "type": "stop_session", "req_id": 11, "session_id": "s1", "refuse_if_agent_running": true,
+            "type": "stop_session", "req_id": 11, "session_id": "s1",
+            "expected_agent": {"exact": null}, "refuse_if_agent_running": true,
         });
         assert_eq!(
             serde_json::to_value(&guarded_agent_stop).unwrap(),
@@ -9741,7 +9943,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::from_value::<ControlMsg>(serde_json::json!({
-                "type": "stop_session", "req_id": 11, "session_id": "s1",
+                "type": "stop_session", "expected_agent": {"exact": null}, "req_id": 11, "session_id": "s1",
             }))
             .unwrap(),
             stop
@@ -9754,6 +9956,7 @@ mod tests {
             stopped
         );
         let partial = ControlMsg::SessionStopped {
+            agent_instance: Some("second".into()),
             req_id: 11,
             notice: Some("tab t1 could not close".into()),
         };
@@ -9761,6 +9964,7 @@ mod tests {
             serde_json::to_value(&partial).unwrap(),
             serde_json::json!({
                 "type": "session_stopped", "req_id": 11, "notice": "tab t1 could not close",
+                "agent_instance": "second",
             })
         );
         assert_eq!(
@@ -9781,6 +9985,7 @@ mod tests {
             (DeleteGuard::NothingAlive, "nothing_alive"),
         ] {
             let delete = ControlMsg::DeleteSession {
+                expected_agent_instance: None,
                 bulk_replace: false,
                 req_id: 12,
                 session_id: "s1".to_string(),
@@ -9817,6 +10022,7 @@ mod tests {
         for (msg, wire) in [
             (
                 ControlMsg::DeleteSession {
+                    expected_agent_instance: None,
                     req_id: 12,
                     session_id: "s1".into(),
                     bulk_replace: false,
@@ -9831,6 +10037,7 @@ mod tests {
             ),
             (
                 ControlMsg::StopSession {
+                    expected_agent: AgentTarget::Exact(None),
                     req_id: 11,
                     session_id: "s1".into(),
                     refuse_if_tabs_open: true,
@@ -9839,13 +10046,14 @@ mod tests {
                     failed_run: Some(run),
                 },
                 serde_json::json!({
-                    "type": "stop_session", "req_id": 11, "session_id": "s1",
+                    "type": "stop_session", "expected_agent": {"exact": null}, "req_id": 11, "session_id": "s1",
                     "refuse_if_tabs_open": true, "refuse_if_working": true,
                     "failed_run": "abababababababababababababababab"
                 }),
             ),
             (
                 ControlMsg::DeleteSession {
+                    expected_agent_instance: None,
                     req_id: 12,
                     session_id: "s1".into(),
                     bulk_replace: false,
@@ -9863,6 +10071,7 @@ mod tests {
             ),
             (
                 ControlMsg::DeleteSessionOrSeal {
+                    expected_agent_instance: None,
                     req_id: 13,
                     session_id: "s1".into(),
                     failed_run: Some(FailedRun::Unknown),
@@ -9948,6 +10157,7 @@ mod tests {
     fn stop_and_delete_roundtrip_through_frames() {
         for msg in [
             ControlMsg::StopSession {
+                expected_agent: AgentTarget::Exact(None),
                 req_id: 1,
                 failed_run: None,
                 session_id: "s1".to_string(),
@@ -9956,10 +10166,12 @@ mod tests {
                 refuse_if_working: true,
             },
             ControlMsg::SessionStopped {
+                agent_instance: None,
                 req_id: 1,
                 notice: None,
             },
             ControlMsg::DeleteSession {
+                expected_agent_instance: None,
                 bulk_replace: false,
                 force_damaged_records: false,
                 req_id: 2,
@@ -9975,6 +10187,7 @@ mod tests {
                 lasting_refusal: false,
             },
             ControlMsg::DeleteSession {
+                expected_agent_instance: None,
                 bulk_replace: false,
                 force_damaged_records: false,
                 req_id: 3,
@@ -9990,6 +10203,7 @@ mod tests {
                 lasting_refusal: false,
             },
             ControlMsg::DeleteSession {
+                expected_agent_instance: None,
                 bulk_replace: false,
                 force_damaged_records: true,
                 req_id: 4,
@@ -10465,6 +10679,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn an_agent_is_known_ended_by_status_except_a_direct_agents_error() {
         let info = |agent_kind: crate::AgentKind, status: SessionStatus| SessionInfo {
+            agent_instance: None,
             tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
@@ -10711,6 +10926,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn session_info_agent_kind_decodes_absent_as_generic_and_roundtrips() {
         let info = SessionInfo {
+            agent_instance: None,
             tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
@@ -10778,6 +10994,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn session_info_annotation_and_restart_offer_json_shapes_are_pinned() {
         let bare = SessionInfo {
+            agent_instance: None,
             tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
@@ -10935,6 +11152,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn the_effective_activity_falls_back_to_creation_time_only_when_unknown() {
         let at = |created_at: i64, last_activity_at: i64| SessionInfo {
+            agent_instance: None,
             tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
@@ -10989,6 +11207,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn effective_work_start_falls_back_stably_and_saturates() {
         let mut info = SessionInfo {
+            agent_instance: None,
             tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
@@ -11039,6 +11258,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn session_info_tabs_json_shape_is_pinned() {
         let info = SessionInfo {
+            agent_instance: None,
             tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
@@ -11155,6 +11375,7 @@ mod tests {
     #[test]
     fn a_session_cached_with_terminal_kinds_still_decodes() {
         let info = SessionInfo {
+            agent_instance: None,
             tracking_skip: None,
             persistent_hook_setup: Default::default(),
             terminal_missing: false,
@@ -11932,6 +12153,121 @@ mod tests {
         }
     }
 
+    /// A willingness to stop work doesn't authorize ending an unknown run.
+    /// Keep both the refusal and the answer typed across the wire, even
+    /// when two different failures have identical display text.
+    #[farhelm_testtrace::test]
+    fn replace_keeps_the_target_and_separate_unknown_consent() {
+        let request = ControlMsg::ReplaceAgent {
+            req_id: 17,
+            request: Box::new(ReplaceAgentRequest {
+                session_id: "s".into(),
+                expected_generation: 9,
+                expected_agent_instance: Some("second".into()),
+                expected_launch: goal_launch(),
+                launch: None,
+                named_start: None,
+                goal_consent: None,
+                prompt: None,
+                synthetic_prompt: false,
+                title: None,
+                extra_instructions: None,
+                setup_persistent_hooks: false,
+                consent: ReplaceConsent::Always,
+                allow_unknown: false,
+                failed_run: Some(FailedRun::Unknown),
+                approved_cwd: None,
+                source: ReplaceSource::App,
+            }),
+        };
+        let mut wire = serde_json::to_value(&request).unwrap();
+        assert_eq!(wire["type"], "replace_agent");
+        assert_eq!(wire["request"]["consent"], "always");
+        assert_eq!(wire["request"]["allow_unknown"], false);
+        assert_eq!(wire["request"]["expected_agent_instance"], "second");
+        assert_eq!(wire["request"]["expected_generation"], 9);
+        assert_eq!(
+            serde_json::from_value::<ControlMsg>(wire.clone()).unwrap(),
+            request
+        );
+        assert_eq!(request.request_req_id(), Some(17));
+        assert_eq!(request.reply_req_id(), None);
+        wire["request"]
+            .as_object_mut()
+            .unwrap()
+            .remove("allow_unknown");
+        assert!(serde_json::from_value::<ControlMsg>(wire).is_err());
+
+        for outcome in [
+            ReplaceOutcome::Refused {
+                kind: ErrorKind::Conflict,
+                message: "failed".into(),
+                needs_unknown_consent: true,
+            },
+            ReplaceOutcome::StopUnclear {
+                message: "failed".into(),
+            },
+            ReplaceOutcome::Stopped {
+                message: "failed".into(),
+                deleted: false,
+                restart_offered: true,
+            },
+            ReplaceOutcome::Restored {
+                message: "failed".into(),
+                restart_offered: false,
+            },
+            ReplaceOutcome::NotRestored {
+                message: "failed".into(),
+                deleted: true,
+            },
+            ReplaceOutcome::Unclear {
+                message: "failed".into(),
+                deleted: false,
+            },
+            ReplaceOutcome::RunningUnsaved {
+                message: "failed".into(),
+            },
+            ReplaceOutcome::TaskFailed {
+                message: "failed".into(),
+            },
+        ] {
+            let reply = ControlMsg::AgentReplaced {
+                req_id: 17,
+                outcome,
+            };
+            let wire = serde_json::to_value(&reply).unwrap();
+            assert_eq!(serde_json::from_value::<ControlMsg>(wire).unwrap(), reply);
+            assert_eq!(reply.request_req_id(), None);
+            assert_eq!(reply.reply_req_id(), Some(17));
+        }
+    }
+
+    /// A post-launch failure is still a success with the new listing.
+    /// An old cached row lacks an agent ID, so its first replacement
+    /// must be distinguishable even when the launch settings are identical.
+    #[farhelm_testtrace::test]
+    fn replace_returns_the_new_agent_with_a_notice() {
+        let mut session: SessionInfo = serde_json::from_value(serde_json::json!({
+            "id": "s", "title":"demo", "cwd":"/workspace/project", "invocation":"agent",
+            "launch": SessionLaunch::plain_command("agent")
+        }))
+        .unwrap();
+        assert_eq!(session.agent_instance, None);
+        session.agent_instance = Some("replacement".into());
+        let reply = ControlMsg::AgentReplaced {
+            req_id: 17,
+            outcome: ReplaceOutcome::Started {
+                session: Box::new(session),
+                notice: Some("cleanup pending".into()),
+            },
+        };
+        let wire = serde_json::to_value(&reply).unwrap();
+        assert_eq!(wire["type"], "agent_replaced");
+        assert_eq!(wire["outcome"]["result"], "started");
+        assert_eq!(wire["outcome"]["session"]["agent_instance"], "replacement");
+        assert_eq!(serde_json::from_value::<ControlMsg>(wire).unwrap(), reply);
+    }
+
     /// An inspection is a read, not a restart. Route its answer only as a
     /// reply and keep the whole observation on the subsequent mutation.
     /// Losing even the fingerprint would let one active goal stand in for another.
@@ -11980,6 +12316,7 @@ mod tests {
             assert_eq!(reply.request_req_id(), None);
             assert_eq!(reply.reply_req_id(), Some(42));
             roundtrip(&ControlMsg::RestartSession {
+                expected_agent_instance: None,
                 req_id: 43,
                 session_id: "s1".into(),
                 bulk: false,
@@ -12008,6 +12345,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn restart_session_roundtrips_through_frames() {
         let msg = ControlMsg::RestartSession {
+            expected_agent_instance: Some("second".into()),
             bulk: false,
             extra_instructions: None,
             setup_persistent_hooks: PersistentHookOptIns {
@@ -12034,6 +12372,7 @@ mod tests {
         let reply = ControlMsg::SessionRestarted {
             req_id: 42,
             session: SessionInfo {
+                agent_instance: Some("second".into()),
                 tracking_skip: None,
                 persistent_hook_setup: PersistentHookSetup::Failed {
                     reason: "cannot write the hook file".into(),
@@ -12095,6 +12434,7 @@ mod tests {
             ),
             (
                 ControlMsg::PromptSession {
+                    expected_agent_instance: None,
                     req_id: 8,
                     session_id: "s1".into(),
                     prompt: "first\n\tlast".into(),
@@ -12162,6 +12502,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn restart_session_json_shape_is_pinned() {
         let msg = ControlMsg::RestartSession {
+            expected_agent_instance: None,
             bulk: false,
             extra_instructions: None,
             setup_persistent_hooks: Default::default(),
@@ -12200,6 +12541,7 @@ mod tests {
         });
         let decoded: ControlMsg = serde_json::from_value(old_shape).unwrap();
         let ControlMsg::RestartSession {
+            expected_agent_instance: None,
             named_start: None,
             goal_consent: None,
             stop_if_running,
@@ -12232,6 +12574,7 @@ mod tests {
         assert!(with.is_none());
 
         let msg = ControlMsg::RestartSession {
+            expected_agent_instance: None,
             bulk: false,
             extra_instructions: None,
             setup_persistent_hooks: Default::default(),
@@ -12268,6 +12611,7 @@ mod tests {
         let msg = ControlMsg::SessionRestarted {
             req_id: 8,
             session: SessionInfo {
+                agent_instance: None,
                 tracking_skip: None,
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
@@ -12358,6 +12702,7 @@ mod tests {
         assert_eq!(
             msg,
             ControlMsg::RestartSession {
+                expected_agent_instance: None,
                 bulk: false,
                 extra_instructions: None,
                 setup_persistent_hooks: Default::default(),
@@ -12424,6 +12769,7 @@ mod tests {
                 ControlMsg::SessionRenamed {
                     req_id: 50,
                     session: SessionInfo {
+                        agent_instance: None,
                         tracking_skip: None,
                         persistent_hook_setup: Default::default(),
                         terminal_missing: false,
@@ -12933,6 +13279,7 @@ mod tests {
         // Replies: the `req_id` comes back verbatim, including `Error`'s.
         assert_eq!(
             ControlMsg::SessionStopped {
+                agent_instance: None,
                 req_id: 7,
                 notice: None
             }
@@ -12965,6 +13312,7 @@ mod tests {
         // names.
         for echoed in [
             ControlMsg::StopSession {
+                expected_agent: AgentTarget::Exact(None),
                 req_id: 7,
                 failed_run: None,
                 session_id: "s1".to_string(),
@@ -13015,6 +13363,8 @@ mod tests {
     #[farhelm_testtrace::test]
     fn agent_relay_pair_is_classified_as_request_and_reply() {
         let request = ControlMsg::AgentRequest {
+            agent_instance: None,
+            generation: 7,
             req_id: 31,
             session_id: "s1".to_string(),
             request: AgentVerb::Hosts {},
@@ -13053,6 +13403,7 @@ mod tests {
             req_id: 1,
             sealed: false,
             sessions: vec![SessionInfo {
+                agent_instance: None,
                 tracking_skip: None,
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
@@ -13131,6 +13482,8 @@ mod tests {
     #[farhelm_testtrace::test]
     fn agent_relay_pair_has_pinned_json_tags() {
         let request = ControlMsg::AgentRequest {
+            agent_instance: Some("second".into()),
+            generation: 7,
             req_id: 1,
             session_id: "s1".to_string(),
             request: AgentVerb::Sessions {},
@@ -13139,6 +13492,8 @@ mod tests {
             serde_json::to_value(&request).unwrap(),
             serde_json::json!({
                 "type": "agent_request",
+                "generation": 7,
+                "agent_instance": "second",
                 "req_id": 1,
                 "session_id": "s1",
                 "request": { "verb": "sessions" },
@@ -13146,6 +13501,8 @@ mod tests {
         );
 
         let hosts_request = ControlMsg::AgentRequest {
+            agent_instance: None,
+            generation: 7,
             req_id: 2,
             session_id: "s1".to_string(),
             request: AgentVerb::Hosts {},
@@ -13154,6 +13511,7 @@ mod tests {
             serde_json::to_value(&hosts_request).unwrap(),
             serde_json::json!({
                 "type": "agent_request",
+                "generation": 7,
                 "req_id": 2,
                 "session_id": "s1",
                 "request": { "verb": "hosts" },
@@ -13209,6 +13567,7 @@ mod tests {
             outcome: AgentOutcome::Ok {
                 reply: AgentReply::Sessions {
                     sessions: vec![AgentSession {
+                        agent_instance: None,
                         id: "s1".to_string(),
                         host_id: "1".to_string(),
                         host: Some("builder".to_string()),
@@ -13313,6 +13672,8 @@ mod tests {
     #[farhelm_testtrace::test]
     fn lifecycle_agent_verbs_have_pinned_json_tags() {
         let rename = ControlMsg::AgentRequest {
+            agent_instance: None,
+            generation: 7,
             req_id: 5,
             session_id: "s1".to_string(),
             request: AgentVerb::Rename {
@@ -13327,6 +13688,7 @@ mod tests {
             serde_json::to_value(&rename).unwrap(),
             serde_json::json!({
                 "type": "agent_request",
+                "generation": 7,
                 "req_id": 5,
                 "session_id": "s1",
                 "request": {
@@ -13339,6 +13701,8 @@ mod tests {
         );
 
         let rename_named = ControlMsg::AgentRequest {
+            agent_instance: None,
+            generation: 7,
             req_id: 6,
             session_id: "s1".to_string(),
             request: AgentVerb::Rename {
@@ -13351,6 +13715,7 @@ mod tests {
             serde_json::to_value(&rename_named).unwrap(),
             serde_json::json!({
                 "type": "agent_request",
+                "generation": 7,
                 "req_id": 6,
                 "session_id": "s1",
                 "request": {
@@ -13363,6 +13728,8 @@ mod tests {
         );
 
         let stop = ControlMsg::AgentRequest {
+            agent_instance: None,
+            generation: 7,
             req_id: 7,
             session_id: "s1".to_string(),
             request: AgentVerb::Stop {
@@ -13375,6 +13742,7 @@ mod tests {
             serde_json::to_value(&stop).unwrap(),
             serde_json::json!({
                 "type": "agent_request",
+                "generation": 7,
                 "req_id": 7,
                 "session_id": "s1",
                 "request": { "verb": "stop", "session_id": "s1" },
@@ -13385,6 +13753,8 @@ mod tests {
         // the live-stop consent must cross the relay so the target can
         // revalidate it, and the resume offer, under its lifecycle claim.
         let restart = ControlMsg::AgentRequest {
+            agent_instance: None,
+            generation: 7,
             req_id: 9,
             session_id: "s1".to_string(),
             request: AgentVerb::Restart {
@@ -13402,6 +13772,7 @@ mod tests {
             serde_json::to_value(&restart).unwrap(),
             serde_json::json!({
                 "type": "agent_request",
+                "generation": 7,
                 "req_id": 9,
                 "session_id": "s1",
                 "request": {
@@ -13417,6 +13788,7 @@ mod tests {
             outcome: AgentOutcome::Ok {
                 reply: AgentReply::Session {
                     session: AgentSession {
+                        agent_instance: None,
                         id: "s1".to_string(),
                         host_id: "1".to_string(),
                         host: Some("this machine".to_string()),
@@ -13509,6 +13881,8 @@ mod tests {
     #[farhelm_testtrace::test]
     fn creating_agent_verbs_have_pinned_json_tags() {
         let create = ControlMsg::AgentRequest {
+            agent_instance: None,
+            generation: 7,
             req_id: 9,
             session_id: "s1".to_string(),
             request: AgentVerb::Create {
@@ -13534,6 +13908,7 @@ mod tests {
             serde_json::to_value(&create).unwrap(),
             serde_json::json!({
                 "type": "agent_request",
+                "generation": 7,
                 "req_id": 9,
                 "session_id": "s1",
                 "request": {
@@ -13553,6 +13928,8 @@ mod tests {
         // A spawn names no host and carries its placement; a request with
         // no templates leaves the key out.
         let spawn = ControlMsg::AgentRequest {
+            agent_instance: None,
+            generation: 7,
             req_id: 10,
             session_id: "s1".to_string(),
             request: AgentVerb::Create {
@@ -13574,6 +13951,7 @@ mod tests {
             serde_json::to_value(&spawn).unwrap(),
             serde_json::json!({
                 "type": "agent_request",
+                "generation": 7,
                 "req_id": 10,
                 "session_id": "s1",
                 "request": {
@@ -13588,6 +13966,8 @@ mod tests {
         );
 
         let clone = ControlMsg::AgentRequest {
+            agent_instance: None,
+            generation: 7,
             req_id: 11,
             session_id: "s1".to_string(),
             request: AgentVerb::Clone {
@@ -13605,6 +13985,7 @@ mod tests {
             serde_json::to_value(&clone).unwrap(),
             serde_json::json!({
                 "type": "agent_request",
+                "generation": 7,
                 "req_id": 11,
                 "session_id": "s1",
                 "request": {
@@ -13623,6 +14004,7 @@ mod tests {
             outcome: AgentOutcome::Ok {
                 reply: AgentReply::Created {
                     session: AgentSession {
+                        agent_instance: None,
                         id: "s2".to_string(),
                         host_id: "1".to_string(),
                         host: Some("builder".to_string()),
@@ -13742,6 +14124,7 @@ mod tests {
             },
             AgentReply::Sessions {
                 sessions: vec![AgentSession {
+                    agent_instance: None,
                     id: "s1".to_string(),
                     host_id: "1".to_string(),
                     host: Some("this machine".to_string()),
@@ -13785,6 +14168,7 @@ mod tests {
         for reply in [
             AgentReply::Session {
                 session: AgentSession {
+                    agent_instance: None,
                     id: "s1".to_string(),
                     host_id: "1".to_string(),
                     host: Some("builder".to_string()),
@@ -13804,6 +14188,7 @@ mod tests {
             // operation, was observed.
             AgentReply::Restarted {
                 session: AgentSession {
+                    agent_instance: None,
                     id: "s1".to_string(),
                     host_id: "1".to_string(),
                     host: Some("builder".to_string()),
@@ -13824,6 +14209,7 @@ mod tests {
             // survives a decode rather than collapsing into `session`.
             AgentReply::Created {
                 session: AgentSession {
+                    agent_instance: None,
                     id: "created".to_string(),
                     host_id: "1".to_string(),
                     host: Some("builder".to_string()),
@@ -13877,16 +14263,18 @@ mod tests {
     /// without anyone noticing.
     #[farhelm_testtrace::test]
     fn unknown_agent_verb_fails_decode() {
-        let body = br#"{"type":"agent_request","req_id":1,"session_id":"s1",
+        let body = br#"{"type":"agent_request","generation":7,"req_id":1,"session_id":"s1",
                         "request":{"verb":"teleport"}}"#;
         serde_json::from_slice::<ControlMsg>(body)
             .expect_err("a verb this build has no arm for must not decode");
 
-        let omitted = br#"{"type":"agent_request","req_id":1,"session_id":"s1",
+        let omitted = br#"{"type":"agent_request","generation":7,"req_id":1,"session_id":"s1",
                           "request":{"verb":"clone"}}"#;
         assert!(matches!(
             serde_json::from_slice::<ControlMsg>(omitted).unwrap(),
             ControlMsg::AgentRequest {
+                agent_instance: None,
+                generation: 7,
                 request: AgentVerb::Clone {
                     source_session_id: None,
                     host: None,
@@ -13899,8 +14287,8 @@ mod tests {
 
     /// The attention route's two kinds do different things (only a switch clears a blocked mark), so a body must name
     /// one exactly, and the desktop app and the helm must spell them alike. Specified: `switch` and `interaction`
-    /// decode and encode back to the same JSON, with no age; an interaction with an age round-trips it; an unknown
-    /// kind, a missing kind and an extra field are refused.
+    /// round-trip with no extra fields. A switch to a replacement must keep its agent ID and a delayed interaction
+    /// must keep its age. An unknown kind, missing kind or unrecognized field is refused.
     #[farhelm_testtrace::test]
     fn session_attention_request_names_one_known_kind() {
         for (wire, kind) in [
@@ -13909,9 +14297,15 @@ mod tests {
         ] {
             let json = serde_json::json!({"kind": wire});
             let request: SessionAttentionRequest = serde_json::from_value(json.clone()).unwrap();
-            assert_eq!(request, SessionAttentionRequest { kind, age_ms: None });
+            assert_eq!(request.kind, kind);
+            assert_eq!(request.agent_instance, None);
+            assert_eq!(request.age_ms, None);
             assert_eq!(serde_json::to_value(request).unwrap(), json);
         }
+        let switch = serde_json::json!({"kind": "switch", "agent_instance": "second"});
+        let request: SessionAttentionRequest = serde_json::from_value(switch.clone()).unwrap();
+        assert_eq!(request.agent_instance.as_deref(), Some("second"));
+        assert_eq!(serde_json::to_value(request).unwrap(), switch);
         let aged = serde_json::json!({"kind": "interaction", "age_ms": 1500});
         let request: SessionAttentionRequest = serde_json::from_value(aged.clone()).unwrap();
         assert_eq!(request.age_ms, Some(1500));
@@ -13984,6 +14378,7 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<SessionStopRequest>(serde_json::json!({})).unwrap(),
             SessionStopRequest {
+                expected_agent_instance: None,
                 refuse_if_tabs_open: true,
                 refuse_if_agent_running: false,
                 refuse_if_working: false,

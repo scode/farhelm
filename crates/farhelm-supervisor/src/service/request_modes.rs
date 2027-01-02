@@ -72,6 +72,10 @@ pub(crate) enum ExecutionClass {
     /// The owned operation returns its permit to the connection's tracked
     /// reply waiter, which retains it through reply delivery.
     OwnedDelete,
+    /// Replace waits for admission inside the owned mutation, after
+    /// checking the agent-request fence. The connection owns only the
+    /// waiter and can't keep a permit while delivering its reply.
+    OwnedReplace,
     /// Validate the rename's title, refuse busy admission without waiting,
     /// then move one permit through its owned commit and connection-owned
     /// reply build. The commit survives disconnect; reply construction does
@@ -269,6 +273,7 @@ declare_execution_classes! {
             },
         };
         StopSession => OwnedMutation => |c| ControlMsg::StopSession {
+            expected_agent: farhelm_proto::AgentTarget::Exact(None),
             failed_run: None,
             req_id: c.req_id,
             session_id: c.session_id.into(),
@@ -277,6 +282,7 @@ declare_execution_classes! {
             refuse_if_working: false,
         };
         DeleteSession => OwnedDelete => |c| ControlMsg::DeleteSession {
+            expected_agent_instance: None,
             force_damaged_records: false,
             bulk_replace: false,
             req_id: c.req_id,
@@ -293,11 +299,35 @@ declare_execution_classes! {
             },
         };
         DeleteSessionOrSeal => OwnedDelete => |c| ControlMsg::DeleteSessionOrSeal {
+            expected_agent_instance: None,
             failed_run: None,
             req_id: c.req_id,
             session_id: c.session_id.into(),
         };
+        ReplaceAgent => OwnedReplace => |c| ControlMsg::ReplaceAgent {
+            req_id: c.req_id,
+            request: Box::new(farhelm_proto::ReplaceAgentRequest {
+                session_id: c.session_id.into(),
+                expected_generation: 0,
+                expected_agent_instance: None,
+                expected_launch: c.launch.clone(),
+                launch: None,
+                named_start: None,
+                goal_consent: None,
+                prompt: None,
+                synthetic_prompt: false,
+                title: None,
+                extra_instructions: None,
+                setup_persistent_hooks: false,
+                consent: farhelm_proto::ReplaceConsent::Ended,
+                allow_unknown: false,
+                failed_run: None,
+                approved_cwd: None,
+                source: farhelm_proto::ReplaceSource::App,
+            }),
+        };
         RestartSession => OwnedMutation => |c| ControlMsg::RestartSession {
+            expected_agent_instance: None,
             bulk: false,
             extra_instructions: None,
             setup_persistent_hooks: Default::default(),
@@ -333,6 +363,7 @@ declare_execution_classes! {
             req_id: c.req_id, session_id: c.session_id.into(),
         };
         PromptSession => OwnedMutation => |c| ControlMsg::PromptSession {
+            expected_agent_instance: None,
             req_id: c.req_id, session_id: c.session_id.into(), prompt: "conformance".into(),
         };
         RenameSession => RenameHandoff => |c| ControlMsg::RenameSession {
@@ -371,6 +402,8 @@ declare_execution_classes! {
         };
         AbortUpload => InlineControl => |c| ControlMsg::AbortUpload { channel: c.channel };
         AgentRequest => RestrictedRelay => |c| ControlMsg::AgentRequest {
+            agent_instance: None,
+            generation: 0,
             req_id: c.req_id,
             session_id: c.session_id.into(),
             request: farhelm_proto::AgentVerb::Rename {
@@ -406,6 +439,7 @@ declare_execution_classes! {
         ControlMsg::SessionDeleted { .. },
         ControlMsg::SessionDeletedOrSealed { .. },
         ControlMsg::SessionRestarted { .. },
+        ControlMsg::AgentReplaced { .. },
         ControlMsg::ResumeGoalInspected { .. },
         ControlMsg::PermissionOffered { .. },
         ControlMsg::PermissionRecorded { .. },

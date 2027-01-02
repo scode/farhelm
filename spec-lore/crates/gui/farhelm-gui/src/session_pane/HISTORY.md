@@ -4,6 +4,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2027-01-02 (R-75PZX, R-CA47T, R-BQP53) Shell tabs belong to the session. Changing its agent can leave a shell focused
+  while the agent's own view, outstanding question and early dismissal of a recovery card all expire.
+
 - 2026-12-27 (R-A8JR4) The one-click decision assumed the only risk was stopping work. A resumed Codex goal can start
   spending before the user types anything, even after an interruption. Decision 2 of `direct-agent-codex` made that a
   separate question and kept the card's refusal to grant stop permission.

@@ -593,6 +593,10 @@ pub(super) const DUPLICATE_TERMINALS: &str = "Farhelm found two terminals for th
 /// because it may still have a live scope. The caller checks the chat
 /// runtime's pin at close and adds any pin left over from a failed Create.
 pub(super) struct ReplacementHosts {
+    /// A lost runtime can belong to an ended run. Keep what preflight
+    /// found independently, so that exit can't authorize ending a silent
+    /// host or a different agent in a restored session.
+    needs_unknown_consent: bool,
     pub(super) roots: Vec<ProcessRoot>,
     pub(super) generations: Vec<i64>,
     pub(super) highest: Option<i64>,
@@ -627,6 +631,14 @@ pub(super) fn replacement_conflict(
 }
 
 impl ReplacementTarget<'_> {
+    /// A backup can predate a change of agent. An earlier launch is
+    /// a leftover even when the agent has changed since.
+    fn other_agent(self, role: &HostRole, chat: bool) -> bool {
+        matches!(role, HostRole::Agent { generation, .. } if *generation >= self.entry.generation)
+            && (chat != super::core::runs_direct(self.entry.info.agent_kind)
+                || !role.is_agent_instance(self.entry.agent_instance.as_deref()))
+    }
+
     /// A silent host gives us only the launch record. A change of
     /// kind implies a change of agent. A later launch of the same
     /// kind could also belong to a new agent. Losing the connection
@@ -654,11 +666,7 @@ impl ReplacementTarget<'_> {
         let HostRole::Agent { generation, .. } = role else {
             anyhow::bail!("The saved agent address belongs to a terminal tab.");
         };
-        if !self.allow_other_agent
-            && *generation >= self.entry.generation
-            && (chat != super::core::runs_direct(self.entry.info.agent_kind)
-                || !role.is_agent_instance(self.entry.agent_instance.as_deref()))
-        {
+        if !self.allow_other_agent && self.other_agent(role, chat) {
             anyhow::bail!(
                 "Only the app can replace this session because another agent has used it."
             );
@@ -699,6 +707,14 @@ fn recorded_generation(path: &std::path::Path) -> Option<i64> {
 }
 
 impl ReplacementHosts {
+    /// Preflight must tell an app that it found another agent, even
+    /// without permission to end it. Apply that permission here and
+    /// keep the restriction for any new connection during shutdown.
+    pub(super) fn check_consent(&mut self, allow_unknown: bool) -> bool {
+        self.allow_other_agent &= allow_unknown;
+        allow_unknown || !self.needs_unknown_consent
+    }
+
     /// Preflight includes the runtime even when no launch record names
     /// it. When settling only a chat's spare hosts, the runtime belongs
     /// to the ordinary stop and stays available for undo.
@@ -781,15 +797,19 @@ impl Supervisor {
         // Check terminal tags separately before deduplicating them. A
         // placeholder can lead us to an otherwise unrecorded terminal.
         let mut terminals = std::collections::HashMap::new();
+        let mut needs_unknown_consent = false;
         if let Some(host) = &entry.terminal
             && let Some(tag) = host.tag()
         {
             let generation = target.check(&tag.role, false)?;
+            needs_unknown_consent |= target.other_agent(&tag.role, false);
             terminals.insert(generation, host.socket().file_name());
             generations.push(generation);
         }
         for host in &hosts.hosts {
+            needs_unknown_consent |= matches!(host, RecordedHost::Unreadable { .. });
             if let RecordedHost::Ours { tag, socket, .. } = host {
+                needs_unknown_consent |= target.other_agent(&tag.role, false);
                 let generation = target.check(&tag.role, false)?;
                 let name = socket.file_name();
                 anyhow::ensure!(
@@ -802,8 +822,10 @@ impl Supervisor {
             }
         }
         for host in &hosts.agent_hosts {
+            needs_unknown_consent |= matches!(host, RecordedAgentHost::Unreadable { .. });
             if let RecordedAgentHost::Ours { tag, .. } = host {
                 let tag = HostTag::decode(tag).map_err(|why| anyhow::anyhow!("{why}"))?;
+                needs_unknown_consent |= target.other_agent(&tag.role, true);
                 generations.push(target.check(&tag.role, true)?);
             }
         }
@@ -817,6 +839,9 @@ impl Supervisor {
             // A runtime may have lost its host during settlement. A
             // startup placeholder was already checked by record or tag.
             let status = host.status();
+            needs_unknown_consent |= matches!(status.liveness, Liveness::Unavailable { .. })
+                && !host.is_startup_placeholder()
+                && !hosts.checked_by_tag(host);
             if matches!(status.liveness, Liveness::Unavailable { peer: None, .. })
                 && !host.is_startup_placeholder()
                 && host.adopted_process().is_none()
@@ -832,6 +857,7 @@ impl Supervisor {
         generations.sort_unstable();
         generations.dedup();
         Ok(ReplacementHosts {
+            needs_unknown_consent,
             roots,
             highest: files.highest.max(generations.last().copied()),
             generations,

@@ -783,7 +783,7 @@ impl SessionList {
                 .iter()
                 .map(|row| HostStopSessionTarget {
                     id: row.key.clone(),
-                    request: row.guard,
+                    request: row.guard.clone(),
                 })
                 .collect();
             let list = cx.weak_entity();

@@ -201,7 +201,8 @@ async fn undo_keeps_the_terminal_of_an_unconfirmed_launch() {
 
 /// Losing the confirmation write leaves a live agent. Even permission
 /// to stop a working agent doesn't let another agent settle this launch.
-/// The user's own request can stop it and start over in the same session.
+/// The user's request needs the separate answer even if the run
+/// already looks idle. That refusal must tell the app to ask again.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn only_the_app_can_replace_an_unconfirmed_launch() {
     for surface in [Terminal, Chat] {
@@ -211,6 +212,14 @@ async fn only_the_app_can_replace_an_unconfirmed_launch() {
         let root = agent(&sup, &id).await;
         let req = from_agent(&sup, &id).await;
         refused(&sup, req, "never confirmed").await;
+        assert_eq!(agent(&sup, &id).await, root);
+        let mut app = request(&sup, &id, Terminal).await;
+        app.allow_unknown = false;
+        let err = sup.replace_agent(app).await.unwrap_err();
+        assert!(
+            matches!(&err, ReplaceFailure::Refused(reason) if reason.is::<super::super::replace::NeedsUnknownConsent>()),
+            "{err:?}"
+        );
         assert_eq!(agent(&sup, &id).await, root);
         let reply = sup
             .replace_agent(request(&sup, &id, Terminal).await)
@@ -405,7 +414,10 @@ async fn agent_replace_checks_only_agent_starters() {
 
 /// Leave capture entirely to the supervisor. The usual replacement
 /// fixture seeds a conversation, which would always block a batch.
-async fn before_capture(sup: &Arc<Supervisor>, surface: Surface) -> (String, ReplaceRequest) {
+pub(super) async fn before_capture(
+    sup: &Arc<Supervisor>,
+    surface: Surface,
+) -> (String, ReplaceRequest) {
     let id = sup
         .create_session(
             CreateInputs {

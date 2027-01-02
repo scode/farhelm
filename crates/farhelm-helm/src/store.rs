@@ -90,7 +90,7 @@ use std::path::{Path, PathBuf};
 
 /// Keep suggestions useful without letting routine creates grow helm.db
 /// forever. A host installation's recent setups, its recent folders and its
-/// window of recognized creates are each cut to this many newest rows on their
+/// window of admissions are each cut to this many newest rows on their
 /// own, so filling one never empties another (R-6AHDZ). Setups for new
 /// containers and sandboxes have a window of this size of their own, which
 /// command launches there use up too (R-A5HE0). How often a setup was used is
@@ -105,10 +105,9 @@ pub(crate) const MAX_LAUNCH_HISTORY: i64 = 100;
 /// harmless Rust tuple comparison from admitting rows that SQL immediately
 /// evicts at an equal timestamp or sequence.
 fn history_order_is_newer(candidate: (i64, i64, &str), boundary: (i64, i64, &str)) -> bool {
-    candidate.0 > boundary.0
-        || (candidate.0 == boundary.0
-            && (candidate.1 > boundary.1
-                || (candidate.1 == boundary.1 && candidate.2 < boundary.2)))
+    let (value, tie, session) = candidate;
+    let (other_value, other_tie, other_session) = boundary;
+    (value, tie, other_session) > (other_value, other_tie, session)
 }
 
 /// SQL for [`history_order_is_newer`] inside a `folder_history` upsert: whether
@@ -116,13 +115,11 @@ fn history_order_is_newer(candidate: (i64, i64, &str), boundary: (i64, i64, &str
 /// descending keys and ascending session-id tie-break. One copy because the
 /// upsert needs it for every column it may replace and for its `WHERE`; the
 /// Rust function and this text must state the same order.
-const FOLDER_ROW_IS_NEWER_SQL: &str = "(excluded.ordering_kind > folder_history.ordering_kind
-    OR (excluded.ordering_kind = folder_history.ordering_kind
-        AND (excluded.ordering_value > folder_history.ordering_value
-             OR (excluded.ordering_value = folder_history.ordering_value
-                 AND excluded.ordering_session_id < folder_history.ordering_session_id))))";
+const FOLDER_ROW_IS_NEWER_SQL: &str =
+    "(excluded.ordering_value, excluded.ordering_tie, folder_history.ordering_session_id)
+     > (folder_history.ordering_value, folder_history.ordering_tie, excluded.ordering_session_id)";
 
-/// Where an admitted create's history points.
+/// Where an admitted launch's history points.
 ///
 /// `canonical_cwd` is the supervisor's target-verified identity, or the
 /// display spelling as a distinct key when the canonical fact is absent (the
@@ -134,21 +131,71 @@ pub struct HistoryPaths<'a> {
     pub display_cwd: &'a str,
 }
 
-/// Which history projections a successful create may update.
+/// Which history projections a successful launch may update.
 #[derive(PartialEq, Eq)]
 pub(crate) enum HistoryScope {
     All,
     /// An ordinary host still records accepted intent. Keeping repo provenance also keeps its transient
     /// checkout path out of folder suggestions.
     WithoutRepositorySuggestion,
+    /// One successful user submission in Replace with. A Create retry still
+    /// names the original admission even if its reply describes another agent.
+    ReplaceWith,
 }
 
-/// The facts one admitted create writes into each history table.
+/// Order a Replace with just ahead of the newest entry in both orders
+/// (R-VBKH2). The highest timestamp may belong to an evicted row if the
+/// host clock went backwards. A folder may also outlive its admission.
+/// Every retained structured launch still has its admission.
+///
+/// Allocate the tie in the admission transaction. A subsequent Create must
+/// still sort ahead of this launch on the host's own next sequence.
+fn replacement_order(
+    tx: &rusqlite::Transaction<'_>,
+    host: HostId,
+    identity: &str,
+    sequence: Option<i64>,
+    created_at: i64,
+) -> anyhow::Result<(Option<i64>, i64, i64)> {
+    let (seq, time, tie): (Option<i64>, i64, i64) = tx.query_row(
+        "WITH entries(seq, time, tie) AS (
+             SELECT creation_seq, created_at, ordering_tie FROM create_history_sessions
+             WHERE host_id = ?1 AND host_identity = ?2
+             UNION ALL
+             SELECT creation_seq, created_at, ordering_tie FROM folder_history
+             WHERE host_id = ?1 AND host_identity = ?2
+             UNION ALL
+             SELECT CASE WHEN cutoff_kind = 1 THEN nullif(cutoff_value, -1) END, cutoff_created_at, cutoff_tie
+             FROM create_history_cutoffs WHERE host_id = ?1 AND host_identity = ?2
+             UNION ALL
+             SELECT NULL, fallback_cutoff_created_at, fallback_cutoff_tie
+             FROM create_history_cutoffs WHERE host_id = ?1 AND host_identity = ?2
+         ), maxima AS (
+             SELECT coalesce(max(seq), ?3) AS top_seq, coalesce(max(time), ?4) AS top_time FROM entries
+         )
+         SELECT top_seq, top_time, coalesce(
+             (SELECT max(tie) FROM entries WHERE seq = top_seq OR time = top_time), 0)
+         FROM maxima",
+        rusqlite::params![host, identity, sequence, created_at],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).context("reading launch history for Replace with")?;
+    Ok((
+        seq,
+        time,
+        tie.checked_add(1).context("launch history tie exhausted")?,
+    ))
+}
+
+/// The facts one admission writes into each history table. Sequence and
+/// time describe its history position. The session's own values stay in `entry`.
 struct AdmittedCreate<'a> {
     host: HostId,
     identity: &'a str,
     entry: &'a SessionInfo,
     display_cwd: &'a str,
+    agent_instance: &'a str,
+    created_at: i64,
+    tie: i64,
     sequence: Option<i64>,
     ordering_kind: i64,
     ordering_value: i64,
@@ -166,8 +213,8 @@ fn upsert_folder_history(
     let newer = FOLDER_ROW_IS_NEWER_SQL;
     let sql = format!(
         "INSERT INTO folder_history (
-             host_id, host_identity, canonical_cwd, canonical_proven, display_cwd, created_at, creation_seq, ordering_kind, ordering_value, ordering_session_id
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             host_id, host_identity, canonical_cwd, canonical_proven, display_cwd, created_at, creation_seq, ordering_kind, ordering_value, ordering_session_id, ordering_tie
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT (host_id, host_identity, canonical_cwd) DO UPDATE SET
              display_cwd = CASE WHEN {newer}
                  THEN excluded.display_cwd ELSE folder_history.display_cwd END,
@@ -179,6 +226,8 @@ fn upsert_folder_history(
              ordering_kind = MAX(folder_history.ordering_kind, excluded.ordering_kind),
              ordering_value = CASE WHEN {newer}
                  THEN excluded.ordering_value ELSE folder_history.ordering_value END,
+             ordering_tie = CASE WHEN {newer}
+                 THEN excluded.ordering_tie ELSE folder_history.ordering_tie END,
              ordering_session_id = CASE WHEN {newer}
                  THEN excluded.ordering_session_id ELSE folder_history.ordering_session_id END
          WHERE {newer}
@@ -193,11 +242,12 @@ fn upsert_folder_history(
                 canonical_cwd,
                 i64::from(create.entry.canonical_cwd.is_some()),
                 create.display_cwd,
-                create.entry.created_at,
+                create.created_at,
                 create.sequence,
                 create.ordering_kind,
                 create.ordering_value,
                 create.entry.id,
+                create.tie,
             ],
         )
         .context("recording created folder")?;
@@ -215,9 +265,8 @@ fn upsert_folder_history(
 /// The selection comes from the caller, never from `create.entry.launch`:
 /// that field is the supervisor's reply, which a remote host controls, and
 /// R-0S4WZ's rule is that only what the user explicitly selects in the GUI
-/// may shape GUI defaults and suggestions. Agent-originated creates, a plain
-/// Replace and its guarded answer (whose settings come from the source row)
-/// pass none.
+/// may shape GUI defaults and suggestions. In particular, copying the
+/// source row's selection during Replace is never an explicit choice.
 ///
 /// A custom agent's wrapper is remembered on the registration
 /// `custom_registration` names, the one the launch was compiled from, and
@@ -251,20 +300,23 @@ fn record_launch_history(
     let changed = tx
         .execute(
             "INSERT INTO launch_history (
-                 host_id, host_identity, session_id, created_at, creation_seq, ordering_kind, ordering_value, cwd, canonical_cwd, launch_json
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-             ON CONFLICT (host_id, host_identity, session_id) DO NOTHING",
+                 host_id, host_identity, session_id, created_at, creation_seq, ordering_kind, ordering_value,
+                 cwd, canonical_cwd, launch_json, agent_instance, ordering_tie
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT (host_id, host_identity, session_id, agent_instance) DO NOTHING",
             rusqlite::params![
                 create.host,
                 create.identity,
                 create.entry.id,
-                create.entry.created_at,
+                create.created_at,
                 create.sequence,
                 create.ordering_kind,
                 create.ordering_value,
                 create.display_cwd,
                 create.entry.canonical_cwd.as_deref(),
                 launch_json,
+                create.agent_instance,
+                create.tie,
             ],
         )
         .context("recording structured launch")?
@@ -353,11 +405,13 @@ pub struct LaunchHistoryEntry {
     pub canonical_cwd: Option<String>,
     pub cwd: String,
     pub selection: LaunchSelection,
-    /// Ordinary entries retain the peer's creation time. Environment entries
-    /// use helm admission time because their independent supervisors' clocks
-    /// cannot order the shared history window.
+    /// Creates retain the peer's creation time. Replace with uses the latest
+    /// history time (R-VBKH2). Environment entries use helm admission time
+    /// because their independent supervisors' clocks cannot order the
+    /// shared history window.
     pub created_at: i64,
-    /// Ordinary entries retain the peer sequence, including legacy absence.
+    /// Creates retain the peer sequence, including legacy absence. Replace
+    /// with copies the highest sequence so the host's next Create sorts ahead.
     /// Environment entries use the shared admission order across all places.
     pub creation_seq: Option<u64>,
 }
@@ -381,7 +435,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 121;
+pub(crate) const SCHEMA_VERSION: i64 = 123;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -522,6 +576,78 @@ fn add_claude_consent(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
     } else {
         tx.execute_batch("ALTER TABLE preferences ADD COLUMN allow_claude_direct INTEGER CHECK (allow_claude_direct IN (0, 1));")?;
     }
+    Ok(())
+}
+
+/// The empty agent key reserves one admission for Create, even when a retry
+/// returns the session as it looks after Replace. Replace with has its own
+/// key per new agent. Both tables need that key to keep repository intent
+/// attached to the launch that asked for it. The host identity keeps
+/// suggestions on the installation that accepted the launch. Neither the
+/// folder nor its spelling can tell a retry from a new launch there.
+const LAUNCH_HISTORY_SCHEMA_122: &str = "
+    CREATE TABLE launch_history (
+        host_id INTEGER NOT NULL REFERENCES hosts (id) ON DELETE CASCADE,
+        host_identity TEXT NOT NULL, session_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL, creation_seq INTEGER,
+        ordering_kind INTEGER NOT NULL, ordering_value INTEGER NOT NULL,
+        cwd TEXT NOT NULL, canonical_cwd TEXT, launch_json TEXT NOT NULL,
+        agent_instance TEXT NOT NULL DEFAULT '', ordering_tie INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (host_id, host_identity, session_id, agent_instance)
+    ) STRICT;
+    CREATE INDEX launch_history_recent ON launch_history
+        (host_id, host_identity, ordering_kind DESC, ordering_value DESC, ordering_tie DESC, session_id ASC);
+    CREATE TABLE create_history_sessions (
+        host_id INTEGER NOT NULL REFERENCES hosts (id) ON DELETE CASCADE,
+        host_identity TEXT NOT NULL, session_id TEXT NOT NULL,
+        creation_seq INTEGER, created_at INTEGER NOT NULL,
+        ordering_kind INTEGER NOT NULL, ordering_value INTEGER NOT NULL,
+        agent_instance TEXT NOT NULL DEFAULT '', ordering_tie INTEGER NOT NULL DEFAULT 0,
+        github_repo TEXT,
+        PRIMARY KEY (host_id, host_identity, session_id, agent_instance)
+    ) STRICT;
+    CREATE INDEX create_history_sessions_recent ON create_history_sessions
+        (host_id, host_identity, ordering_kind DESC, ordering_value DESC, ordering_tie DESC, session_id ASC);";
+
+/// Preserve every old admission, including those past the window that a
+/// recent setup still needs. All of them were creates. The default tie of
+/// zero keeps their order and both refusal frontiers exactly as they were.
+fn migrate_launch_history(tx: &rusqlite::Transaction<'_>) -> anyhow::Result<()> {
+    // Fixtures that rewind only the version already have the new keys.
+    let current: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('launch_history') WHERE name = 'agent_instance')",
+        [],
+        |row| row.get(0),
+    )?;
+    if current {
+        return Ok(());
+    }
+    tx.execute_batch(
+        "ALTER TABLE launch_history RENAME TO old_launch_history;
+         ALTER TABLE create_history_sessions RENAME TO old_create_history_sessions;
+         DROP INDEX launch_history_recent;
+         DROP INDEX create_history_sessions_recent;",
+    )?;
+    tx.execute_batch(LAUNCH_HISTORY_SCHEMA_122)?;
+    tx.execute_batch(
+        "INSERT INTO launch_history
+             (host_id, host_identity, session_id, created_at, creation_seq, ordering_kind,
+              ordering_value, cwd, canonical_cwd, launch_json)
+         SELECT host_id, host_identity, session_id, created_at, creation_seq, ordering_kind,
+                ordering_value, cwd, canonical_cwd, launch_json FROM old_launch_history;
+         INSERT INTO create_history_sessions
+             (host_id, host_identity, session_id, creation_seq, created_at, ordering_kind, ordering_value, github_repo)
+         SELECT host_id, host_identity, session_id, creation_seq, created_at, ordering_kind, ordering_value, github_repo
+         FROM old_create_history_sessions;
+         DROP TABLE old_launch_history;
+         DROP TABLE old_create_history_sessions;
+         ALTER TABLE create_history_cutoffs ADD COLUMN cutoff_tie INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE create_history_cutoffs ADD COLUMN fallback_cutoff_tie INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE folder_history ADD COLUMN ordering_tie INTEGER NOT NULL DEFAULT 0;
+         DROP INDEX folder_history_recent;
+         CREATE INDEX folder_history_recent ON folder_history
+             (host_id, host_identity, ordering_kind DESC, ordering_value DESC, ordering_tie DESC, ordering_session_id ASC);",
+    )?;
     Ok(())
 }
 
@@ -879,6 +1005,7 @@ const SESSION_PINS_ORDERED_SCHEMA: &str = "CREATE TABLE session_pins (
 
 mod manual_order;
 mod session_blocked;
+pub(crate) use session_blocked::ClearBlock;
 pub(crate) mod session_groups;
 mod session_mutes;
 use session_blocked::SESSION_BLOCKED_SCHEMA;
@@ -2056,7 +2183,7 @@ impl CachedRow {
         self.info
     }
 
-    /// Retain the status and its restart flag when a listing has no fresh evidence.
+    /// Retain the same agent's status and restart flag until a fresh observation.
     /// Neither field changes any references, so admission remains valid.
     pub(crate) fn retain_status(&mut self, previous: &SessionInfo) {
         crate::session_cache::retain_provisional_status(previous, &mut self.info);
@@ -3934,6 +4061,8 @@ pub struct HelmStore {
 /// - 119: schedule the same one-time check as 115 for ordinary SSH hosts (R-FZTH7).
 /// - 120: admit app-wide notices for failed agent environment launches.
 /// - 121: keep Claude (Farhelm) consent local to this helm.
+/// - 122: let the launcher remember each Replace with in a kept session.
+/// - 123: remember which agent set a blocked mark, and from which launch.
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -4190,43 +4319,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
                  antigravity_hook_hint_dismissed INTEGER CHECK (antigravity_hook_hint_dismissed IN (0, 1)),
                  check_announcements INTEGER CHECK (check_announcements IN (0, 1))
              ) STRICT;
-             -- Successful structured creates are reusable only for the
-             -- installation that actually accepted them. The stored
-             -- identity makes a retargeted host start with an empty history
-             -- instead of offering directories or launch choices from the
-             -- machine it replaced.
-             CREATE TABLE launch_history (
-                 host_id       INTEGER NOT NULL REFERENCES hosts (id) ON DELETE CASCADE,
-                 host_identity TEXT NOT NULL,
-                 session_id    TEXT NOT NULL,
-                 created_at    INTEGER NOT NULL,
-                 creation_seq  INTEGER,
-                 ordering_kind INTEGER NOT NULL,
-                 ordering_value INTEGER NOT NULL,
-                 cwd           TEXT NOT NULL,
-                 canonical_cwd TEXT,
-                 launch_json   TEXT NOT NULL,
-                 PRIMARY KEY (host_id, host_identity, session_id)
-             ) STRICT;
-             CREATE INDEX launch_history_recent
-                 ON launch_history (host_id, host_identity, ordering_kind DESC, ordering_value DESC, session_id ASC);
-             -- This is the admission memory for every create mode. Folder
-             -- history cannot use a folder key for this job because a retry
-             -- of an old session may name the same folder and must not move
-             -- it to the front.
-             CREATE TABLE create_history_sessions (
-                 host_id       INTEGER NOT NULL REFERENCES hosts (id) ON DELETE CASCADE,
-                 host_identity TEXT NOT NULL,
-                 session_id    TEXT NOT NULL,
-                 creation_seq  INTEGER,
-                 created_at    INTEGER NOT NULL,
-                 ordering_kind INTEGER NOT NULL,
-                 ordering_value INTEGER NOT NULL,
-                 PRIMARY KEY (host_id, host_identity, session_id)
-             ) STRICT;
-             ALTER TABLE create_history_sessions ADD COLUMN github_repo TEXT;
-             CREATE INDEX create_history_sessions_recent
-                 ON create_history_sessions (host_id, host_identity, ordering_kind DESC, ordering_value DESC, session_id ASC);
+             {LAUNCH_HISTORY_SCHEMA_122}
              -- A compact, durable lower watermark for admissions evicted
              -- from the bounded window. It prevents an old replay from
              -- resurrecting a folder or launch after its session-id row was
@@ -4240,6 +4333,8 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
                  cutoff_created_at INTEGER NOT NULL,
                  fallback_cutoff_created_at INTEGER NOT NULL,
                  fallback_cutoff_session_id TEXT NOT NULL,
+                 cutoff_tie INTEGER NOT NULL DEFAULT 0,
+                 fallback_cutoff_tie INTEGER NOT NULL DEFAULT 0,
                  PRIMARY KEY (host_id, host_identity)
              ) STRICT;
              -- Folder suggestions deliberately survive session deletion, but
@@ -4256,10 +4351,11 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
                  ordering_kind INTEGER NOT NULL,
                  ordering_value INTEGER NOT NULL,
                  ordering_session_id TEXT NOT NULL,
+                 ordering_tie INTEGER NOT NULL DEFAULT 0,
                  PRIMARY KEY (host_id, host_identity, canonical_cwd)
              ) STRICT;
              CREATE INDEX folder_history_recent
-                 ON folder_history (host_id, host_identity, ordering_kind DESC, ordering_value DESC, ordering_session_id ASC);
+                 ON folder_history (host_id, host_identity, ordering_kind DESC, ordering_value DESC, ordering_tie DESC, ordering_session_id ASC);
              -- A sequence-less supervisor observation switches this whole
              -- partition to the protocol's timestamp/id fallback. Keeping
              -- that state separate from a cutoff means it exists before the
@@ -4290,7 +4386,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 121;",
+              PRAGMA user_version = 123;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -6574,6 +6670,16 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         add_claude_consent(&tx)?;
         tx.execute_batch("PRAGMA user_version = 121;")?;
         version = 121;
+    }
+    if version == 121 {
+        migrate_launch_history(&tx).context("adding per-agent launch history")?;
+        tx.execute_batch("PRAGMA user_version = 122;")?;
+        version = 122;
+    }
+    if version == 122 {
+        session_blocked::add_reporter(&tx)?;
+        tx.execute_batch("PRAGMA user_version = 123;")?;
+        version = 123;
     }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
@@ -11468,7 +11574,7 @@ impl HelmStore {
     ///   `identity` is refused as [`HostStoreError::IdentityMismatch`] with
     ///   the existing cache left untouched.
     ///
-    /// A provisional `Unknown` in a listing keeps this host's prior status
+    /// A provisional `Unknown` in a listing keeps this agent's prior status
     /// and its restart and background work flags if the old row decodes
     /// (R-PR742). A new title or timestamp still lands at once.
     /// The merge happens inside this replacement transaction, so a reader
@@ -11560,7 +11666,7 @@ impl HelmStore {
                 // A reloaded supervisor can identify a live terminal before
                 // its sampler has enough evidence to classify the agent.
                 // That `Unknown` carries no newer status claim, so keep this
-                // host's last answer until a definite observation arrives.
+                // agent's last status until a definite observation arrives.
                 // An `Unknown` for a host the supervisor refused for good is
                 // such an observation, marked so, and replaces the row's
                 // status like any other (R-PR742).
@@ -11740,7 +11846,7 @@ impl HelmStore {
                     // we now record". A mutation's reply is authoritative about
                     // everything except liveness and the activity stamp — see
                     // `crate::session_cache::merge_cached_session` for why a
-                    // provisional `Unknown` must not erase a definite status,
+                    // provisional `Unknown` keeps the same agent's status,
                     // why the previous value is
                     // kept even at the cost of being briefly stale, and why a
                     // reply may only push `last_activity_at` forward. The same
@@ -11889,8 +11995,8 @@ impl HelmStore {
     /// the helm must never resolve it itself.
     ///
     /// `explicit_selection` is the launch the user explicitly selected in
-    /// the GUI for this create, or `None` (an agent-originated create, a
-    /// plain Replace or its guarded answer, a raw create). It alone decides the
+    /// the GUI for this create, or `None` if the launch had no explicit
+    /// selection (e.g., an agent-originated create). It alone decides the
     /// `launch_history` row and, from the same selection, the helm-wide
     /// `preferences.remembered_permissions` memory. Workspace trust remains
     /// on the stored selection for compatibility, but never seeds GUI defaults.
@@ -11903,9 +12009,8 @@ impl HelmStore {
     /// remembered choice with older information. "Last" is therefore
     /// admission order, not creation order: a delayed reply for an older
     /// create that still falls inside the history window is admitted and
-    /// overwrites the memory a newer create just set. Two creates racing
-    /// within that window is the only way to observe it, and the cost is
-    /// one wrong preselection on the next open.
+    /// overwrites the memory a newer launch just set. Racing launches can
+    /// therefore change the preselection on the next open.
     ///
     /// Record accepted destination intent under the existing create window.
     ///
@@ -11973,6 +12078,10 @@ impl HelmStore {
     }
 
     /// Check ingress authority only after this task owns the SQLite connection.
+    /// Use ReplaceWith only for the one successful answer to a user submission.
+    /// A list or Create replay showing the same agent cannot establish a new
+    /// choice. Once the bounded admission is gone, storage cannot tell an
+    /// old Replace answer from a new one.
     /// The returned guard stays alive through the existing history transaction,
     /// even if the async waiter is cancelled while the blocking task is queued.
     /// Returning `None` skips every admission, projection and preference write.
@@ -12056,13 +12165,26 @@ impl HelmStore {
                 .optional()
                 .context("reading create-history ordering mode")?
                 .unwrap_or(false);
-            let fallback_order = prior_fallback || sequence.is_none();
+            let (agent_instance, sequence, created_at, tie) = if scope == HistoryScope::ReplaceWith {
+                anyhow::ensure!(environment_target.is_none() && github_repo.is_none(),
+                    "Replace with cannot create a checkout or environment");
+                let agent = entry.agent_instance.as_deref().filter(|id| !id.is_empty())
+                    .context("Replace with needs the new agent's ID")?;
+                let (seq, time, tie) = replacement_order(&tx, host, &identity, sequence, entry.created_at)?;
+                (agent, seq, time, tie)
+            } else {
+                ("", sequence, entry.created_at, 0)
+            };
+            // Only admitting a legacy Create switches orders. If the first
+            // observation is a Replace with on a legacy session, there is no
+            // sequence to copy. Keep NULL and sort before any real sequence.
+            let fallback_order = prior_fallback || (sequence.is_none() && agent_instance.is_empty());
             let ordering_kind = i64::from(!fallback_order);
-            let ordering_value = if fallback_order { entry.created_at } else { sequence.expect("sequenced mode has a sequence") };
+            let ordering_value = if fallback_order { created_at } else { sequence.unwrap_or(-1) };
             let cutoff: Option<(i64, i64, String)> = tx
                 .query_row(
-                    "SELECT CASE WHEN ?3 THEN 0 ELSE cutoff_kind END,
-                            CASE WHEN ?3 THEN fallback_cutoff_created_at ELSE cutoff_value END,
+                    "SELECT CASE WHEN ?3 THEN fallback_cutoff_created_at ELSE cutoff_value END,
+                            CASE WHEN ?3 THEN fallback_cutoff_tie ELSE cutoff_tie END,
                             CASE WHEN ?3 THEN fallback_cutoff_session_id ELSE cutoff_session_id END
                      FROM create_history_cutoffs
                      WHERE host_id = ?1 AND host_identity = ?2",
@@ -12071,9 +12193,9 @@ impl HelmStore {
                 )
                 .optional()
                 .context("reading create-history eviction cutoff")?;
-            if cutoff.is_some_and(|(kind, value, session_id)| !history_order_is_newer(
-                (ordering_kind, ordering_value, entry.id.as_str()),
-                (kind, value, session_id.as_str()),
+            if cutoff.is_some_and(|(value, cutoff_tie, session_id)| !history_order_is_newer(
+                (ordering_value, tie, entry.id.as_str()),
+                (value, cutoff_tie, session_id.as_str()),
             )) {
                 // This session was already pushed out of the bounded admission
                 // window, or sorts behind one that was. Its row may be gone,
@@ -12090,23 +12212,20 @@ impl HelmStore {
             // history change and briefly give its aliases a durable home.
             let eviction_boundary: Option<(i64, i64, String)> = tx
                 .query_row(
-                    "SELECT CASE WHEN ?4 THEN 0 ELSE ordering_kind END,
-                            CASE WHEN ?4 THEN created_at ELSE ordering_value END,
-                            session_id FROM create_history_sessions
+                    "SELECT CASE WHEN ?4 THEN created_at ELSE ordering_value END,
+                            ordering_tie, session_id FROM create_history_sessions
                      WHERE host_id = ?1 AND host_identity = ?2
-                     ORDER BY CASE WHEN ?4 THEN 0 ELSE ordering_kind END DESC,
-                              CASE WHEN ?4 THEN created_at ELSE ordering_value END DESC,
-                              session_id ASC
+                     ORDER BY 1 DESC, 2 DESC, 3 ASC
                      LIMIT 1 OFFSET ?3",
                     rusqlite::params![host, identity, MAX_LAUNCH_HISTORY - 1, fallback_order],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()
                 .context("reading create-history admission boundary")?;
-            if let Some((boundary_kind, boundary_value, boundary_session_id)) = eviction_boundary {
+            if let Some((boundary_value, boundary_tie, boundary_session_id)) = eviction_boundary {
                 let older_than_boundary = !history_order_is_newer(
-                    (ordering_kind, ordering_value, entry.id.as_str()),
-                    (boundary_kind, boundary_value, boundary_session_id.as_str()),
+                    (ordering_value, tie, entry.id.as_str()),
+                    (boundary_value, boundary_tie, boundary_session_id.as_str()),
                 );
                 if older_than_boundary {
                     tx.commit()
@@ -12117,10 +12236,12 @@ impl HelmStore {
             let admitted = tx
                 .execute(
                     "INSERT INTO create_history_sessions
-                     (host_id, host_identity, session_id, created_at, creation_seq, ordering_kind, ordering_value, github_repo)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                     ON CONFLICT (host_id, host_identity, session_id) DO NOTHING",
-                    rusqlite::params![host, identity, entry.id, entry.created_at, sequence, ordering_kind, ordering_value, github_repo],
+                     (host_id, host_identity, session_id, created_at, creation_seq, ordering_kind, ordering_value,
+                      github_repo, agent_instance, ordering_tie)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                     ON CONFLICT (host_id, host_identity, session_id, agent_instance) DO NOTHING",
+                    rusqlite::params![host, identity, entry.id, created_at, sequence, ordering_kind, ordering_value,
+                                      github_repo, agent_instance, tie],
                 )
                 .context("claiming create-history admission")?
                 != 0;
@@ -12152,7 +12273,9 @@ impl HelmStore {
                 }
                 tx.execute(
                     "UPDATE create_history_cutoffs
-                     SET cutoff_kind = 0, cutoff_value = cutoff_created_at
+                     SET cutoff_kind = 0, cutoff_value = fallback_cutoff_created_at,
+                         cutoff_created_at = fallback_cutoff_created_at, cutoff_tie = fallback_cutoff_tie,
+                         cutoff_session_id = fallback_cutoff_session_id
                      WHERE host_id = ?1 AND host_identity = ?2",
                     rusqlite::params![host, identity],
                 )
@@ -12164,6 +12287,9 @@ impl HelmStore {
                 identity: &identity,
                 entry: &entry,
                 display_cwd: &display_cwd,
+                agent_instance,
+                created_at,
+                tie,
                 sequence,
                 ordering_kind,
                 ordering_value,
@@ -12201,46 +12327,42 @@ impl HelmStore {
             // behind it.
             let evicted_cutoff: Option<(i64, i64, String, i64)> = tx
                 .query_row(
-                    "SELECT ordering_kind, ordering_value, session_id, created_at FROM create_history_sessions
+                    "SELECT ordering_value, ordering_tie, session_id, created_at FROM create_history_sessions
                      WHERE host_id = ?1 AND host_identity = ?2
-                     ORDER BY ordering_kind DESC, ordering_value DESC, session_id ASC
+                     ORDER BY ordering_kind DESC, ordering_value DESC, ordering_tie DESC, session_id ASC
                      LIMIT 1 OFFSET ?3",
                     rusqlite::params![host, identity, MAX_LAUNCH_HISTORY],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()
                 .context("finding the create-history eviction cutoff")?;
-            if let Some((cutoff_kind, cutoff_value, cutoff_session_id, cutoff_created_at)) = evicted_cutoff {
+            if let Some((value, tie, id, time)) = evicted_cutoff {
                 tx.execute(
                     "INSERT INTO create_history_cutoffs
                      (host_id, host_identity, cutoff_kind, cutoff_value, cutoff_session_id, cutoff_created_at,
-                      fallback_cutoff_created_at, fallback_cutoff_session_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?5)
+                      fallback_cutoff_created_at, fallback_cutoff_session_id, cutoff_tie, fallback_cutoff_tie)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?5, ?7, ?7)
                      ON CONFLICT (host_id, host_identity) DO UPDATE SET
                          cutoff_kind = excluded.cutoff_kind,
                          cutoff_value = excluded.cutoff_value,
                          cutoff_session_id = excluded.cutoff_session_id,
                          cutoff_created_at = excluded.cutoff_created_at,
-                         fallback_cutoff_created_at = CASE
-                             WHEN excluded.fallback_cutoff_created_at > create_history_cutoffs.fallback_cutoff_created_at
-                               OR (excluded.fallback_cutoff_created_at = create_history_cutoffs.fallback_cutoff_created_at
-                                   AND excluded.fallback_cutoff_session_id < create_history_cutoffs.fallback_cutoff_session_id)
-                             THEN excluded.fallback_cutoff_created_at
-                             ELSE create_history_cutoffs.fallback_cutoff_created_at END,
-                         fallback_cutoff_session_id = CASE
-                             WHEN excluded.fallback_cutoff_created_at > create_history_cutoffs.fallback_cutoff_created_at
-                               OR (excluded.fallback_cutoff_created_at = create_history_cutoffs.fallback_cutoff_created_at
-                                   AND excluded.fallback_cutoff_session_id < create_history_cutoffs.fallback_cutoff_session_id)
-                             THEN excluded.fallback_cutoff_session_id
-                             ELSE create_history_cutoffs.fallback_cutoff_session_id END
-                     WHERE excluded.cutoff_kind > create_history_cutoffs.cutoff_kind
-                        OR (excluded.cutoff_kind = create_history_cutoffs.cutoff_kind
-                            AND (excluded.cutoff_value > create_history_cutoffs.cutoff_value
-                                 OR (excluded.cutoff_value = create_history_cutoffs.cutoff_value
-                                     AND excluded.cutoff_session_id < create_history_cutoffs.cutoff_session_id)))",
-                    rusqlite::params![host, identity, cutoff_kind, cutoff_value, cutoff_session_id, cutoff_created_at],
+                         cutoff_tie = excluded.cutoff_tie
+                     WHERE (excluded.cutoff_value, excluded.cutoff_tie, create_history_cutoffs.cutoff_session_id)
+                         > (create_history_cutoffs.cutoff_value, create_history_cutoffs.cutoff_tie, excluded.cutoff_session_id)",
+                    rusqlite::params![host, identity, ordering_kind, value, id, time, tie],
                 )
                 .context("recording create-history eviction cutoff")?;
+                // A higher sequence can have an older timestamp. Advance
+                // the two frontiers independently using the same tie order.
+                tx.execute(
+                    "UPDATE create_history_cutoffs
+                     SET fallback_cutoff_created_at = ?3, fallback_cutoff_tie = ?4, fallback_cutoff_session_id = ?5
+                     WHERE host_id = ?1 AND host_identity = ?2
+                       AND (?3, ?4, fallback_cutoff_session_id) > (fallback_cutoff_created_at, fallback_cutoff_tie, ?5)",
+                    rusqlite::params![host, identity, time, tie, id],
+                )
+                .context("recording fallback create-history eviction cutoff")?;
             }
 
             // The user's own launches, the folders and the window are bounded
@@ -12251,7 +12373,7 @@ impl HelmStore {
                 "DELETE FROM launch_history WHERE rowid IN (
                      SELECT rowid FROM launch_history
                      WHERE host_id = ?1 AND host_identity = ?2
-                     ORDER BY ordering_kind DESC, ordering_value DESC, session_id ASC
+                     ORDER BY ordering_kind DESC, ordering_value DESC, ordering_tie DESC, session_id ASC
                      LIMIT -1 OFFSET ?3
                  )",
                 rusqlite::params![host, identity, MAX_LAUNCH_HISTORY],
@@ -12261,7 +12383,7 @@ impl HelmStore {
                 "DELETE FROM folder_history WHERE rowid IN (
                      SELECT rowid FROM folder_history
                      WHERE host_id = ?1 AND host_identity = ?2
-                     ORDER BY ordering_kind DESC, ordering_value DESC, ordering_session_id ASC
+                     ORDER BY ordering_kind DESC, ordering_value DESC, ordering_tie DESC, ordering_session_id ASC
                      LIMIT -1 OFFSET ?3
                  )",
                 rusqlite::params![host, identity, MAX_LAUNCH_HISTORY],
@@ -12277,13 +12399,14 @@ impl HelmStore {
                 "DELETE FROM create_history_sessions WHERE rowid IN (
                      SELECT rowid FROM create_history_sessions
                      WHERE host_id = ?1 AND host_identity = ?2
-                     ORDER BY ordering_kind DESC, ordering_value DESC, session_id ASC
+                     ORDER BY ordering_kind DESC, ordering_value DESC, ordering_tie DESC, session_id ASC
                      LIMIT -1 OFFSET ?3
                  ) AND NOT EXISTS (
                      SELECT 1 FROM launch_history
                      WHERE launch_history.host_id = create_history_sessions.host_id
                        AND launch_history.host_identity = create_history_sessions.host_identity
                        AND launch_history.session_id = create_history_sessions.session_id
+                       AND launch_history.agent_instance = create_history_sessions.agent_instance
                  )",
                 rusqlite::params![host, identity, MAX_LAUNCH_HISTORY],
             )
@@ -12331,13 +12454,8 @@ impl HelmStore {
                          AND newer.display_cwd = alias.display_cwd
                          AND newer.canonical_cwd <> ?1
                          AND newer.canonical_proven = 0
-                         AND (newer.ordering_kind > alias.ordering_kind
-                              OR (newer.ordering_kind = alias.ordering_kind
-                                  AND (newer.ordering_value > alias.ordering_value
-                                       OR (newer.ordering_value = alias.ordering_value
-                                           AND (newer.ordering_session_id < alias.ordering_session_id
-                                                OR (newer.ordering_session_id = alias.ordering_session_id
-                                                    AND newer.canonical_cwd < alias.canonical_cwd))))))
+                         AND (newer.ordering_value, newer.ordering_tie, alias.ordering_session_id, alias.canonical_cwd)
+                           > (alias.ordering_value, alias.ordering_tie, newer.ordering_session_id, newer.canonical_cwd)
                    )",
                 rusqlite::params![canonical_cwd, host, identity, display_cwd],
             )
@@ -12358,6 +12476,7 @@ impl HelmStore {
                      creation_seq = alias.creation_seq,
                      ordering_kind = alias.ordering_kind,
                      ordering_value = alias.ordering_value,
+                     ordering_tie = alias.ordering_tie,
                      ordering_session_id = alias.ordering_session_id
                  FROM folder_history AS alias
                  WHERE canonical.host_id = ?2
@@ -12368,11 +12487,8 @@ impl HelmStore {
                    AND alias.display_cwd = ?4
                    AND alias.canonical_cwd <> ?1
                    AND alias.canonical_proven = 0
-                   AND (alias.ordering_kind > canonical.ordering_kind
-                        OR (alias.ordering_kind = canonical.ordering_kind
-                            AND (alias.ordering_value > canonical.ordering_value
-                                 OR (alias.ordering_value = canonical.ordering_value
-                                     AND alias.ordering_session_id < canonical.ordering_session_id))))",
+                   AND (alias.ordering_value, alias.ordering_tie, canonical.ordering_session_id)
+                     > (canonical.ordering_value, canonical.ordering_tie, alias.ordering_session_id)",
                 rusqlite::params![canonical_cwd, host, identity, display_cwd],
             )
             .context("merging a refined folder with its canonical history")?;
@@ -12430,9 +12546,10 @@ impl HelmStore {
                     "SELECT cwd, canonical_cwd, launch_json, launch_history.created_at, launch_history.creation_seq,
                             admission.github_repo
                      FROM launch_history LEFT JOIN create_history_sessions AS admission
-                     USING (host_id, host_identity, session_id)
+                     USING (host_id, host_identity, session_id, agent_instance)
                      WHERE host_id = ?1 AND host_identity = ?2
-                     ORDER BY launch_history.ordering_kind DESC, launch_history.ordering_value DESC, session_id ASC",
+                     ORDER BY launch_history.ordering_kind DESC, launch_history.ordering_value DESC,
+                              launch_history.ordering_tie DESC, session_id ASC",
                 )
                 .context("preparing structured launch history read")?;
             let rows = stmt
@@ -12512,7 +12629,7 @@ impl HelmStore {
                     "SELECT canonical_cwd, canonical_proven, display_cwd, created_at, creation_seq
                      FROM folder_history
                      WHERE host_id = ?1 AND host_identity = ?2
-                     ORDER BY ordering_kind DESC, ordering_value DESC, ordering_session_id ASC",
+                     ORDER BY ordering_kind DESC, ordering_value DESC, ordering_tie DESC, ordering_session_id ASC",
                 )
                 .context("preparing folder history read")?;
                     let rows = stmt
@@ -13085,6 +13202,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            agent_instance: None,
             restart_settling: false,
             has_background_work: false,
             background_work_unknown: false,
@@ -17070,6 +17188,280 @@ mod tests {
             .into_iter()
             .map(|launch| launch.cwd)
             .collect()
+    }
+
+    /// Upgrade a populated history from before agent keys. A fresh schema
+    /// alone cannot show that the old Create still counts exactly once or
+    /// that its setup and replay cutoff survived the table rebuild.
+    #[farhelm_testtrace::test]
+    async fn migrating_from_v121_preserves_launch_admissions() {
+        let (dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "history.example", "identity-a").await;
+        let mut kept = own_setup("kept", 1);
+        assert!(
+            store
+                .record_create_history(host, "identity-a", &kept)
+                .await
+                .unwrap()
+        );
+        admit_command_launches(&store, host, 2..=102).await;
+        assert_eq!(history_counts(&store, host, "identity-a"), (101, 1, 1, 100));
+        let schema = schema_objects(&store.conn.lock());
+        let before = store.launch_history(host, "identity-a").await.unwrap();
+        let folders = store.folder_history(host, "identity-a").await.unwrap();
+        // Rebuild the two tables with their old primary keys. Rewinding
+        // user_version alone leaves the migration nothing to do.
+        store.conn.lock().execute_batch(
+            "ALTER TABLE launch_history RENAME TO launches;
+             ALTER TABLE create_history_sessions RENAME TO admissions;
+             CREATE TABLE launch_history (
+                 host_id INTEGER NOT NULL REFERENCES hosts (id) ON DELETE CASCADE,
+                 host_identity TEXT NOT NULL, session_id TEXT NOT NULL,
+                 created_at INTEGER NOT NULL, creation_seq INTEGER,
+                 ordering_kind INTEGER NOT NULL, ordering_value INTEGER NOT NULL,
+                 cwd TEXT NOT NULL, canonical_cwd TEXT, launch_json TEXT NOT NULL,
+                 PRIMARY KEY (host_id, host_identity, session_id)
+             ) STRICT;
+             INSERT INTO launch_history SELECT host_id, host_identity, session_id, created_at, creation_seq,
+                 ordering_kind, ordering_value, cwd, canonical_cwd, launch_json FROM launches;
+             DROP TABLE launches;
+             CREATE INDEX launch_history_recent ON launch_history
+                 (host_id, host_identity, ordering_kind DESC, ordering_value DESC, session_id ASC);
+             CREATE TABLE create_history_sessions (
+                 host_id INTEGER NOT NULL REFERENCES hosts (id) ON DELETE CASCADE,
+                 host_identity TEXT NOT NULL, session_id TEXT NOT NULL,
+                 creation_seq INTEGER, created_at INTEGER NOT NULL,
+                 ordering_kind INTEGER NOT NULL, ordering_value INTEGER NOT NULL, github_repo TEXT,
+                 PRIMARY KEY (host_id, host_identity, session_id)
+             ) STRICT;
+             INSERT INTO create_history_sessions SELECT host_id, host_identity, session_id, creation_seq,
+                 created_at, ordering_kind, ordering_value, github_repo FROM admissions;
+             DROP TABLE admissions;
+             CREATE INDEX create_history_sessions_recent ON create_history_sessions
+                 (host_id, host_identity, ordering_kind DESC, ordering_value DESC, session_id ASC);
+             ALTER TABLE create_history_cutoffs DROP COLUMN cutoff_tie;
+             ALTER TABLE create_history_cutoffs DROP COLUMN fallback_cutoff_tie;
+             DROP INDEX folder_history_recent;
+             ALTER TABLE folder_history DROP COLUMN ordering_tie;
+             CREATE INDEX folder_history_recent ON folder_history
+                 (host_id, host_identity, ordering_kind DESC, ordering_value DESC, ordering_session_id ASC);
+             PRAGMA user_version = 121;"
+        ).unwrap();
+        drop(store);
+        let store = HelmStore::open_fixture(&dir.path().join("helm.db"))
+            .await
+            .unwrap();
+        assert_eq!(schema_objects(&store.conn.lock()), schema);
+        assert_eq!(history_counts(&store, host, "identity-a"), (101, 1, 1, 100));
+        assert_eq!(
+            store.launch_history(host, "identity-a").await.unwrap(),
+            before
+        );
+        assert_eq!(
+            store.folder_history(host, "identity-a").await.unwrap(),
+            folders
+        );
+        assert!(
+            !store
+                .record_create_history(host, "identity-a", &kept)
+                .await
+                .unwrap()
+        );
+        kept.agent_instance = Some("new".into());
+        assert!(record_replacement(&store, host, &kept, &before[0].selection).await);
+        assert_eq!(
+            recent_launch_folders(&store, host).await,
+            ["/kept", "/kept"]
+        );
+    }
+
+    /// Simulate the guarded write for one successful Replace with. Use the
+    /// same session ID and age for every replacement, as the supervisor does.
+    async fn record_replacement(
+        store: &HelmStore,
+        host: HostId,
+        entry: &SessionInfo,
+        selection: &LaunchSelection,
+    ) -> bool {
+        store
+            .record_create_history_with_environment_if_current(
+                host,
+                "identity-a",
+                &admitted_row(host, entry),
+                HistoryPaths {
+                    canonical_cwd: &entry.cwd,
+                    display_cwd: &entry.cwd,
+                },
+                None,
+                Some(selection),
+                None,
+                None,
+                || Some(((), HistoryScope::ReplaceWith)),
+            )
+            .await
+            .unwrap()
+    }
+
+    /// Reusing a session must teach New each choice once. The same session's
+    /// older setups must remain distinct, and its age must neither bury the
+    /// replacement nor allow it to outrank the next Create.
+    #[farhelm_testtrace::test]
+    async fn replace_with_remembers_each_new_agent_in_the_same_session() {
+        use farhelm_proto::LaunchHarness::Codex;
+        let (_dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "history.example", "identity-a").await;
+        let mut kept = own_setup("z", 1);
+        assert!(
+            store
+                .record_create_history(host, "identity-a", &kept)
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .record_create_history(host, "identity-a", &own_setup("a", 2))
+                .await
+                .unwrap()
+        );
+        assert_eq!(recent_launch_folders(&store, host).await, ["/a", "/z"]);
+
+        let first = wrapped_selection(Codex, None, Some(&["first"]));
+        let second = LaunchSelection {
+            permissions: Some(farhelm_proto::LaunchPermission::Yolo),
+            ..wrapped_selection(Codex, None, Some(&["second"]))
+        };
+        kept.agent_instance = Some("one".into());
+        assert!(record_replacement(&store, host, &kept, &first).await);
+        kept.agent_instance = Some("two".into());
+        assert!(record_replacement(&store, host, &kept, &second).await);
+        assert!(!record_replacement(&store, host, &kept, &first).await);
+        assert!(
+            !store
+                .record_create_history(host, "identity-a", &kept)
+                .await
+                .unwrap()
+        );
+        let launches = store.launch_history(host, "identity-a").await.unwrap();
+        assert_eq!(launches.len(), 4);
+        assert_eq!(launches[0].selection, second);
+        assert_eq!(launches[1].selection, first);
+        assert_eq!(launches[0].creation_seq, Some(2));
+        let prefs = store.preferences().await.unwrap();
+        assert_eq!(prefs.remembered_permissions.as_deref(), Some("yolo"));
+        assert_eq!(prefs.remembered_wrapper_prefixes[&Codex], ["second"]);
+
+        // The canonical row wins a tie by session ID alone. The replacement
+        // must still supply the display spelling after alias refinement.
+        assert_eq!(
+            store.folder_history(host, "identity-a").await.unwrap()[0].display_cwd,
+            "/z"
+        );
+        store
+            .refine_folder_history(host, "identity-a", "/z", "/a")
+            .await
+            .unwrap();
+        let folders = store.folder_history(host, "identity-a").await.unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].display_cwd, "/z");
+        assert!(
+            store
+                .record_create_history(host, "identity-a", &own_setup("next", 3))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            recent_launch_folders(&store, host).await,
+            ["/next", "/z", "/z", "/a", "/z"]
+        );
+    }
+
+    /// The newest timestamp can belong to a command long since evicted.
+    /// Replace with must clear that frontier even when its own Create cannot
+    /// reenter. A later switch to time and another replacement must preserve
+    /// that order across reopen.
+    #[farhelm_testtrace::test]
+    async fn replace_with_includes_the_evicted_clock_frontier() {
+        let (dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "history.example", "identity-a").await;
+        let mut kept = SessionInfo {
+            creation_seq: Some(1),
+            ..session("kept", 1)
+        };
+        let ahead = SessionInfo {
+            creation_seq: Some(2),
+            ..session("ahead", 500)
+        };
+        for row in [&kept, &ahead] {
+            assert!(
+                store
+                    .record_create_history(host, "identity-a", row)
+                    .await
+                    .unwrap()
+            );
+        }
+        admit_command_launches(&store, host, 3..=103).await;
+        assert_eq!(history_counts(&store, host, "identity-a"), (100, 1, 0, 100));
+        kept.agent_instance = Some("one".into());
+        assert!(
+            !store
+                .record_create_history(host, "identity-a", &kept)
+                .await
+                .unwrap()
+        );
+        let selection = wrapped_selection(farhelm_proto::LaunchHarness::Codex, None, None);
+        assert!(record_replacement(&store, host, &kept, &selection).await);
+        let launches = store.launch_history(host, "identity-a").await.unwrap();
+        assert_eq!(
+            (launches[0].created_at, launches[0].creation_seq),
+            (500, Some(103))
+        );
+
+        // Displace exactly this replacement. Its setup stays visible,
+        // but both admission frontiers must advance through its tie.
+        admit_command_launches(&store, host, 104..=203).await;
+        let ties: (i64, i64) = store
+            .conn
+            .lock()
+            .query_row(
+                "SELECT cutoff_tie, fallback_cutoff_tie FROM create_history_cutoffs
+                 WHERE host_id = ?1 AND host_identity = 'identity-a'",
+                [host],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(ties, (1, 1));
+
+        let legacy = SessionInfo {
+            creation_seq: None,
+            created_at: 501,
+            ..own_setup("legacy", 1)
+        };
+        assert!(
+            store
+                .record_create_history(host, "identity-a", &legacy)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            recent_launch_folders(&store, host).await,
+            ["/legacy", "/kept"]
+        );
+        drop(store);
+        let store = HelmStore::open_fixture(&dir.path().join("helm.db"))
+            .await
+            .unwrap();
+        kept.agent_instance = Some("two".into());
+        assert!(record_replacement(&store, host, &kept, &selection).await);
+        assert_eq!(
+            recent_launch_folders(&store, host).await,
+            ["/kept", "/legacy", "/kept"]
+        );
+        assert!(
+            !store
+                .record_create_history(host, "identity-a", &ahead)
+                .await
+                .unwrap()
+        );
     }
 
     /// An agent that starts many sessions, or a user who runs many commands,
@@ -29627,6 +30019,8 @@ mod tests {
     /// through the same atomic replacement that updates the rest of a row.
     /// A later definite status must then win, or the preserved answer would
     /// become a permanent stale badge instead of a brief startup bridge.
+    /// A new agent in the same session starts with no status to borrow,
+    /// and the next read must recover its ID from the stored JSON.
     #[farhelm_testtrace::test]
     async fn provisional_refresh_keeps_status_until_a_definite_reply() {
         let (_dir, store) = fresh_store().await;
@@ -29681,6 +30075,20 @@ mod tests {
         let cached = store.cached_sessions(host).await.unwrap();
         assert_eq!(cached[0].status, SessionStatus::Running);
         assert!(!cached[0].restart_settling);
+
+        let mut replacement = cached[0].clone();
+        replacement.agent_instance = Some("next".into());
+        replacement.status = SessionStatus::Unknown;
+        store
+            .replace_host_sessions(
+                host,
+                "startup-identity",
+                admitted_rows(host, vec![replacement.clone()]),
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(store.cached_sessions(host).await.unwrap()[0], replacement);
     }
 
     /// A rename sampled before the supervisor gave up on status must still

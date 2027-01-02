@@ -466,7 +466,8 @@ fn a_rename_is_refused_while_a_delete_of_that_session_is_in_flight(cx: &mut Test
         cx.update(|_, cx| {
             let operations = session::current_operations(cx).expect("a UI session is live");
             let delete =
-                crate::session_list::delete::command("a", DeleteGuard::Unconditional).unwrap();
+                crate::session_list::delete::command("a", DeleteGuard::Unconditional, None)
+                    .unwrap();
             operations.update(cx, |operations, cx| {
                 operations.start(&OpKey::session("a"), delete, cx, |_, _| {})
             })

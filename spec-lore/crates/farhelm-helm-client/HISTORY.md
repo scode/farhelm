@@ -9,6 +9,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2027-01-02 (R-GTBE3) The list and terminal socket connect independently. Either can show a replacement first, so even
+  a reconnect has to check which agent sent the replay before giving the view a way to type.
+
 - 2026-12-24 (R-GTBE3): a stop can now take back a message by its prompt ID even before the app learns that it queued.
   The ID survives a reconnect, so the stop still belongs only to the attachment the user acted on. Source is the
   `keep-typed-messages` plan.

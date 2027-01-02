@@ -964,6 +964,8 @@ impl GaugeState {
 /// can be woken and torn down without that write ever completing.
 #[derive(Debug)]
 pub struct TermStream {
+    /// From this channel's attach reply. A separate list request could already name another agent.
+    pub(crate) agent_instance: Option<String>,
     events: mpsc::Receiver<TermEvent>,
     detach: watch::Receiver<Option<Detach>>,
     ended: bool,
@@ -1485,7 +1487,8 @@ pub(crate) struct HelmOwnershipRefused {
 #[derive(Clone)]
 struct AgentUpcalls {
     handler: crate::agent_requests::AgentRequestSlot,
-    origin: crate::agent_requests::AgentOrigin,
+    host: crate::store::HostId,
+    connection: u64,
     /// [`AGENT_ANSWER_SLOTS`] permits, shared by every answer on this
     /// connection.
     permits: Arc<Semaphore>,
@@ -1958,10 +1961,8 @@ impl SupervisorClient {
         let tailscale_peer = agent.as_mut().and_then(|host| host.tailscale_peer.take());
         let agent = agent.map(|HostHandshake { handler, host, .. }| AgentUpcalls {
             handler,
-            origin: crate::agent_requests::AgentOrigin {
-                host,
-                connection: connection_id,
-            },
+            host,
+            connection: connection_id,
             permits: Arc::new(Semaphore::new(AGENT_ANSWER_SLOTS)),
         });
 
@@ -2606,9 +2607,17 @@ impl SupervisorClient {
                     ControlMsg::AgentRequest {
                         req_id,
                         session_id,
+                        agent_instance,
+                        generation,
                         request,
                     } => {
-                        self.spawn_agent_answer(*req_id, session_id.clone(), request.clone());
+                        self.spawn_agent_answer(
+                            *req_id,
+                            session_id.clone(),
+                            agent_instance.clone(),
+                            *generation,
+                            request.clone(),
+                        );
                     }
                     // Counted, never acted on here: whoever shows this host's
                     // sessions decides what a hint means (see `Self::hints`).
@@ -2900,6 +2909,8 @@ impl SupervisorClient {
         &self,
         req_id: u64,
         session_id: String,
+        agent_instance: Option<String>,
+        generation: i64,
         request: farhelm_proto::AgentVerb,
     ) {
         let Some(agent) = self.agent.clone() else {
@@ -2943,7 +2954,16 @@ impl SupervisorClient {
             }
             match agent.handler.get() {
                 Some(handler) => {
-                    let outcome = handler.handle(agent.origin, &session_id, request).await;
+                    // Only the supervisor can identify the agent that held the
+                    // session when it asked. A listing here could already show
+                    // its replacement.
+                    let origin = crate::agent_requests::AgentOrigin {
+                        host: agent.host,
+                        connection: agent.connection,
+                        agent_instance: agent_instance.as_deref(),
+                        generation,
+                    };
+                    let outcome = handler.handle(origin, &session_id, request).await;
                     // Re-checked here rather than left to the handler's own
                     // entry check: the lookup that produced this answer has
                     // been awaiting all along, and the question that matters
@@ -2952,7 +2972,7 @@ impl SupervisorClient {
                     // mutation — see this method's docs.
                     match outcome {
                         farhelm_proto::AgentOutcome::Ok { .. }
-                            if !is_mutation && !handler.origin_is_live(agent.origin) =>
+                            if !is_mutation && !handler.origin_is_live(origin) =>
                         {
                             not_ready("the host connection was replaced; retry")
                         }
@@ -3094,7 +3114,7 @@ impl SupervisorClient {
             {
                 warn!(
                     req_id,
-                    host = self.agent.as_ref().map(|agent| agent.origin.host),
+                    host = self.agent.as_ref().map(|agent| agent.host),
                     "the writer queue was full and an agent refusal could not be enqueued; \
                      retiring the connection so the asking session is told something (logged \
                      once per connection)"
@@ -3862,7 +3882,7 @@ impl SupervisorClient {
         }
     }
 
-    /// Kill the agent's whole process tree while leaving the session and
+    /// Kill the first agent's whole process tree while leaving the session and
     /// its terminal in place, closing its terminal tabs (R-B6ZV0's "stop").
     /// Unresolved tab cleanup returns its notice as an error; callers that
     /// present partial outcomes separately use [`Self::stop_session_guarded`].
@@ -3893,8 +3913,9 @@ impl SupervisorClient {
         Ok(())
     }
 
-    /// Stop when the caller authorizes stopping work, subject to the displayed agent and tab state.
-    /// Desktop requests carry a separate condition on work and use [`Self::stop_session_with_request`].
+    /// Stop the session's first agent when the caller authorizes stopping work,
+    /// subject to the displayed agent and tab state. Desktop requests carry a
+    /// separate condition on work and can target a replacement agent.
     /// `refuse_if_tabs_open` protects a display with no tabs.
     /// `refuse_if_agent_running` protects a display with an ended agent.
     /// A direct Error instead binds Stop to the failed launch. A failed
@@ -3911,6 +3932,7 @@ impl SupervisorClient {
         self.stop_session_with_request(
             id,
             farhelm_proto::SessionStopRequest {
+                expected_agent_instance: None,
                 refuse_if_tabs_open,
                 refuse_if_agent_running,
                 refuse_if_working: false,
@@ -3927,11 +3949,27 @@ impl SupervisorClient {
         id: &str,
         request: farhelm_proto::SessionStopRequest,
     ) -> anyhow::Result<farhelm_proto::SessionStopOutcome> {
+        let target = farhelm_proto::AgentTarget::Exact(request.expected_agent_instance.clone());
+        let (_, outcome) = self.stop_session_targeted(id, request, target).await?;
+        Ok(outcome)
+    }
+
+    /// The agent relay can have approval for a Stop whose card lacked
+    /// target details. Keep that case out of the desktop request format.
+    /// Return the stopped agent's ID separately for the helm's bookkeeping.
+    /// Only the cleanup outcome goes back to the caller.
+    pub(crate) async fn stop_session_targeted(
+        &self,
+        id: &str,
+        request: farhelm_proto::SessionStopRequest,
+        expected_agent: farhelm_proto::AgentTarget,
+    ) -> anyhow::Result<(Option<String>, farhelm_proto::SessionStopOutcome)> {
         let req_id = self.req_id();
         match self
             .request(
                 req_id,
                 ControlMsg::StopSession {
+                    expected_agent,
                     req_id,
                     session_id: id.to_string(),
                     refuse_if_tabs_open: request.refuse_if_tabs_open,
@@ -3942,9 +3980,11 @@ impl SupervisorClient {
             )
             .await?
         {
-            ControlMsg::SessionStopped { notice, .. } => {
-                Ok(farhelm_proto::SessionStopOutcome { notice })
-            }
+            ControlMsg::SessionStopped {
+                agent_instance,
+                notice,
+                ..
+            } => Ok((agent_instance, farhelm_proto::SessionStopOutcome { notice })),
             other => Err(wrong_reply("StopSession", &other)),
         }
     }
@@ -4025,9 +4065,16 @@ impl SupervisorClient {
     }
 
     /// Confirm the prompt's paste and submit input, without waiting for agent work.
+    /// The supervisor checks the agent from the card before sending input.
+    /// No ID here means the session's first agent, even after a restart.
     /// A missing or wrong acknowledgement leaves delivery unknown: some input
     /// may already have reached the agent, and retrying sends another prompt.
-    pub async fn prompt_session(&self, id: &str, prompt: &str) -> anyhow::Result<()> {
+    pub async fn prompt_session(
+        &self,
+        id: &str,
+        prompt: &str,
+        expected_agent_instance: Option<String>,
+    ) -> anyhow::Result<()> {
         let req_id = self.req_id();
         match self
             .request(
@@ -4035,6 +4082,7 @@ impl SupervisorClient {
                 ControlMsg::PromptSession {
                     req_id,
                     session_id: id.to_string(),
+                    expected_agent_instance,
                     prompt: prompt.to_string(),
                 },
             )
@@ -4045,7 +4093,7 @@ impl SupervisorClient {
         }
     }
 
-    /// Relaunch a session's agent (R-75ND8's restart, PLAN_M3.md item 9),
+    /// Relaunch a session's first agent (R-75ND8's restart, PLAN_M3.md item 9),
     /// returning the session's freshly recomputed state.
     ///
     /// A restart always resumes the session's own conversation. The
@@ -4067,7 +4115,7 @@ impl SupervisorClient {
             .await
     }
 
-    /// Restart, or Restart with when `with` carries the replacement launch
+    /// Restart the session's first agent, or Restart with when `with` carries the replacement launch
     /// (already resolved by the caller: an agent launch composed by this
     /// helm, or a command launch as the user edited it). `None` is the
     /// ordinary restart wire shape. `expected_launch` is the stored launch
@@ -4141,11 +4189,12 @@ impl SupervisorClient {
             Some(inspection),
             Default::default(),
             None,
+            None,
         )
         .await
     }
 
-    /// Restart with a resolved one-time selector without changing stored choices.
+    /// Restart the first agent with a resolved one-time selector without changing stored choices.
     pub async fn restart_session_named(
         &self,
         id: &str,
@@ -4163,6 +4212,7 @@ impl SupervisorClient {
             named_start,
             None,
             Default::default(),
+            None,
             None,
         )
         .await
@@ -4182,12 +4232,14 @@ impl SupervisorClient {
         goal_consent: Option<farhelm_proto::ResumeGoalConsent>,
         setup_persistent_hooks: farhelm_proto::PersistentHookOptIns,
         extra_instructions: Option<String>,
+        expected_agent_instance: Option<String>,
     ) -> anyhow::Result<SessionInfo> {
         let req_id = self.req_id();
         match self
             .request(
                 req_id,
                 ControlMsg::RestartSession {
+                    expected_agent_instance,
                     goal_consent,
                     bulk,
                     setup_persistent_hooks,
@@ -4251,8 +4303,8 @@ impl SupervisorClient {
         }
     }
 
-    /// Remove a session and all its stored state, in any state (R-K3WPG's
-    /// "delete"). After this returns `Ok`, the session no longer appears
+    /// Remove a session still on its first agent and all its stored state
+    /// (R-K3WPG's "delete"). After this returns `Ok`, the session no longer appears
     /// in `list_sessions` and `attach` against its id fails as unknown.
     ///
     /// `Err` is not only "the supervisor rejected the request" (an unknown
@@ -4282,7 +4334,7 @@ impl SupervisorClient {
         id: &str,
         guard: farhelm_proto::DeleteGuard,
     ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
-        self.delete_session_fenced(id, guard, false, false, false)
+        self.delete_session_fenced(id, guard, false, false, false, None)
             .await
     }
 
@@ -4299,9 +4351,11 @@ impl SupervisorClient {
         refuse_if_agent_request_in_flight: bool,
         bulk_replace: bool,
         force_damaged_records: bool,
+        expected_agent_instance: Option<String>,
     ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
         let req_id = self.req_id();
         let request = ControlMsg::DeleteSession {
+            expected_agent_instance,
             bulk_replace,
             force_damaged_records,
             req_id,
@@ -4363,6 +4417,7 @@ impl SupervisorClient {
         &self,
         id: &str,
         failed_run: Option<farhelm_proto::FailedRun>,
+        expected_agent_instance: Option<String>,
         receiver: &mut Option<oneshot::Receiver<ControlMsg>>,
     ) -> anyhow::Result<(farhelm_proto::SealOutcome, Option<String>, Vec<String>)> {
         let req_id = self.req_id();
@@ -4370,6 +4425,7 @@ impl SupervisorClient {
             .request_with_receiver(
                 req_id,
                 ControlMsg::DeleteSessionOrSeal {
+                    expected_agent_instance,
                     req_id,
                     session_id: id.to_string(),
                     failed_run,
@@ -4571,7 +4627,8 @@ impl SupervisorClient {
         let (events_tx, events_rx) = mpsc::channel(GRID_EVENT_QUEUE);
         let (detach_tx, detach_rx) = watch::channel(None);
         let gauge = QueueGauge::new();
-        let stream = TermStream {
+        let mut stream = TermStream {
+            agent_instance: None,
             events: events_rx,
             detach: detach_rx,
             ended: false,
@@ -4616,7 +4673,12 @@ impl SupervisorClient {
         // attachment, or the caller waits on a terminal nobody is
         // feeding.
         match result? {
-            ControlMsg::Attached { stream: echoed, .. } if echoed == stream_kind => {
+            ControlMsg::Attached {
+                stream: echoed,
+                agent_instance,
+                ..
+            } if echoed == stream_kind => {
+                stream.agent_instance = agent_instance;
                 // Frames the demultiplexer routed before the reply already
                 // count, so the pause decides from them at once.
                 if let Some(decisions) = stream.gauge.start_grid_flow() {
@@ -5423,6 +5485,7 @@ mod tests {
             },
         );
         TermStream {
+            agent_instance: None,
             events: events_rx,
             detach: detach_rx,
             ended: false,
@@ -5496,6 +5559,7 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            agent_instance: None,
             restart_settling: false,
             has_background_work: false,
             background_work_unknown: false,
@@ -6268,6 +6332,7 @@ mod tests {
         };
         writer
             .write_control(&ControlMsg::SessionStopped {
+                agent_instance: None,
                 req_id,
                 notice: None,
             })
@@ -6610,6 +6675,7 @@ mod tests {
             let first = next_stop(&mut reader).await;
             writer
                 .write_control(&ControlMsg::SessionStopped {
+                    agent_instance: None,
                     req_id: first,
                     notice: None,
                 })
@@ -6619,6 +6685,7 @@ mod tests {
             // indistinguishable from a late answer.
             writer
                 .write_control(&ControlMsg::SessionStopped {
+                    agent_instance: None,
                     req_id: first,
                     notice: None,
                 })
@@ -6629,6 +6696,7 @@ mod tests {
             // Correlated to nothing this connection ever sent.
             writer
                 .write_control(&ControlMsg::SessionStopped {
+                    agent_instance: None,
                     req_id: second + 1_000,
                     notice: None,
                 })
@@ -6969,6 +7037,7 @@ mod tests {
                 .unwrap();
             writer
                 .write_control(&ControlMsg::Attached {
+                    agent_instance: None,
                     req_id,
                     channel,
                     stream: farhelm_proto::StreamKind::Grid,
@@ -7012,6 +7081,7 @@ mod tests {
                 .unwrap();
             writer
                 .write_control(&ControlMsg::Attached {
+                    agent_instance: None,
                     req_id,
                     channel,
                     stream: farhelm_proto::StreamKind::Grid,
@@ -7099,6 +7169,7 @@ mod tests {
             );
             writer
                 .write_control(&ControlMsg::Attached {
+                    agent_instance: None,
                     req_id,
                     channel,
                     stream: farhelm_proto::StreamKind::DirectAgent,
@@ -7257,6 +7328,7 @@ mod tests {
         };
         writer
             .write_control(&ControlMsg::Attached {
+                agent_instance: None,
                 req_id,
                 channel,
                 stream: farhelm_proto::StreamKind::Grid,
@@ -8404,6 +8476,7 @@ mod tests {
             .request(
                 7,
                 ControlMsg::RestartSession {
+                    expected_agent_instance: None,
                     goal_consent: None,
                     extra_instructions: None,
                     setup_persistent_hooks: Default::default(),
@@ -9867,10 +9940,14 @@ mod tests {
     impl crate::agent_requests::AgentRequestHandler for GatedHandler {
         async fn handle(
             &self,
-            _origin: crate::agent_requests::AgentOrigin,
+            origin: crate::agent_requests::AgentOrigin<'_>,
             _session_id: &str,
             _verb: farhelm_proto::AgentVerb,
         ) -> farhelm_proto::AgentOutcome {
+            // A relay that drops either field can misattribute a card
+            // even when the asking session and connection are correct.
+            assert_eq!(origin.agent_instance, Some("second"));
+            assert_eq!(origin.generation, 7);
             let _ = self.entered.send(()).await;
             let _permit = self.gate.acquire().await.expect("the gate is never closed");
             farhelm_proto::AgentOutcome::Ok {
@@ -9892,6 +9969,8 @@ mod tests {
         async fn ask(&mut self, req_id: u64, verb: farhelm_proto::AgentVerb) {
             self.writer
                 .write_control(&ControlMsg::AgentRequest {
+                    agent_instance: Some("second".into()),
+                    generation: 7,
                     req_id,
                     session_id: "s1".to_string(),
                     request: verb,
@@ -10085,7 +10164,7 @@ mod tests {
     impl crate::agent_requests::AgentRequestHandler for RecordingHandler {
         async fn handle(
             &self,
-            _origin: crate::agent_requests::AgentOrigin,
+            _origin: crate::agent_requests::AgentOrigin<'_>,
             _session_id: &str,
             _verb: farhelm_proto::AgentVerb,
         ) -> farhelm_proto::AgentOutcome {
@@ -10200,7 +10279,7 @@ mod tests {
     impl crate::agent_requests::AgentRequestHandler for ParkedMutation {
         async fn handle(
             &self,
-            _origin: crate::agent_requests::AgentOrigin,
+            _origin: crate::agent_requests::AgentOrigin<'_>,
             _session_id: &str,
             _verb: farhelm_proto::AgentVerb,
         ) -> farhelm_proto::AgentOutcome {
@@ -10287,7 +10366,7 @@ mod tests {
     impl crate::agent_requests::AgentRequestHandler for StaleExitHandler {
         async fn handle(
             &self,
-            _origin: crate::agent_requests::AgentOrigin,
+            _origin: crate::agent_requests::AgentOrigin<'_>,
             _session_id: &str,
             _verb: farhelm_proto::AgentVerb,
         ) -> farhelm_proto::AgentOutcome {
@@ -10296,7 +10375,7 @@ mod tests {
             }
         }
 
-        fn origin_is_live(&self, _origin: crate::agent_requests::AgentOrigin) -> bool {
+        fn origin_is_live(&self, _origin: crate::agent_requests::AgentOrigin<'_>) -> bool {
             false
         }
     }
@@ -10402,6 +10481,7 @@ mod tests {
     /// Give each mutation reply a distinct session so a dropped or substituted ID is visible.
     fn mutation_session(id: &str) -> farhelm_proto::AgentSession {
         farhelm_proto::AgentSession {
+            agent_instance: None,
             id: id.to_string(),
             host_id: "1".to_string(),
             host: Some("this machine".to_string()),
@@ -10511,7 +10591,7 @@ mod tests {
     impl crate::agent_requests::AgentRequestHandler for PanickingHandler {
         async fn handle(
             &self,
-            _origin: crate::agent_requests::AgentOrigin,
+            _origin: crate::agent_requests::AgentOrigin<'_>,
             _session_id: &str,
             _verb: farhelm_proto::AgentVerb,
         ) -> farhelm_proto::AgentOutcome {
@@ -10688,6 +10768,7 @@ mod tests {
         let huge = farhelm_proto::AgentReply::Sessions {
             caller_host_id: "host-local".to_string(),
             sessions: vec![farhelm_proto::AgentSession {
+                agent_instance: None,
                 id: "s1".to_string(),
                 host_id: "1".to_string(),
                 host: Some("this machine".to_string()),

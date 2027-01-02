@@ -204,6 +204,7 @@ fn approval_spawn() -> farhelm_proto::approvals::PendingApproval {
         host_id: 1,
         host_name: "this machine".to_owned(),
         session: ApprovalSession {
+            agent_instance: None,
             id: "7f8c2b1e-6d0e-4c51-9a8e-1e2f3a4b5c6d:a75bff30-1c2d-4e5f-8a9b-0c1d2e3f27a4"
                 .to_owned(),
             title: Some("Review agent request".to_owned()),

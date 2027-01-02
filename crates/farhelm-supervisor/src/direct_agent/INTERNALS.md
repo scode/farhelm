@@ -62,7 +62,7 @@ reclaim do with agent hosts.
   interrupted preferred load (R-A6JEC), conversation and (on plain Restart) any persisted model/effort overrides, and
   ends the old host while keeping shell tabs (Restart with clears the overrides, refusal and unwind matrix in detail).
   An in-place Replace between directly integrated agents carries only the undelivered list with its warnings (detail,
-  R-6T2HM). With consent to stop the agent whatever its state, proceed without what can't be read (R-FWBYQ).
+  R-6T2HM). With consent to end an agent Farhelm can't judge, proceed without what can't be read (R-FWBYQ).
 - R-BYFGV: Stop blocks new input except queue-only stops (R-HCKBW) atomically with its liveness and work check. Release
   the block on refusal or failure before the reap completes. Once reaped, keep it until the exit is observed. Stop
   sweeps the pinned child tree and keeps the runtime and host open for the final transcript. Delete preflights all
@@ -291,8 +291,8 @@ the row to the first one still present only if verified as the current agent's a
 session, current agent and that launch generation before the socket is confirmed in the row and a runtime adopts the
 host. The adopted runtime resumes from the host's checkpoint (R-650Q4), so it retries only input the host never
 accepted. A Restart or in-place Replace refused because it found the agent working adopts that host the same way
-(R-BQ832). An in-place Replace that read an idle chat also reconnects it if another launch makes the consent
-insufficient.
+(R-BQ832). An in-place Replace refused because the requested conversation's goal changed also reconnects the idle chat
+it read.
 
 While the launch directory cannot be listed in full, reload asks a confirmed row's socket once, under the same folder,
 tag and checkpoint checks, and starts a runtime only if the host reports its agent still running (R-6EKEX). Once the
@@ -437,8 +437,8 @@ send those prompts to the replacement. Delete and a Replace that creates another
 list with the session.
 
 An in-place Replace reads the newest host where Restart would. When the new agent too is directly integrated, carry only
-the undelivered list with its warnings. Start a new record. Never send those prompts automatically. With consent to stop
-the agent whatever its state, proceed without what can't be read (R-FWBYQ).
+the undelivered list with its warnings. Start a new record. Never send those prompts automatically. With consent to end
+an agent Farhelm can't judge, proceed without what can't be read (R-FWBYQ).
 
 Before the old agent is stopped, settle the session's terminal launches too (R-RZ3CE). Fence each start, accept only a
 gone host or the recorded agent launch, and pin its running child over the verified connection. Sweep the launch's scope

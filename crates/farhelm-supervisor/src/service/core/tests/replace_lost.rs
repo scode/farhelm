@@ -2,7 +2,7 @@
 //! with real hosts and check the processes separately from the session row.
 
 use super::super::relaunch::ReplaceFailure;
-use super::super::replace::Consent;
+use super::super::replace::{Consent, NeedsUnknownConsent};
 use super::direct_agents::{
     HeldStopped, KillProcess, direct_row, published_runtime, write_agent_launch_record,
     write_terminal_launch_record,
@@ -24,15 +24,19 @@ use crate::hosts::{self, HostConnection, HostProcess, HostTag};
 const FUTURE_TAG: &[u8] = b"FHTG\xff\xff";
 const FUTURE_HISTORY: &[u8] = b"FHDA\xff\xfffrom the future";
 
-/// An exit stored before losing the host can't establish what runs now.
-/// Both weaker forms of consent must leave the same launch in place.
+/// Even permission to stop work must leave the launch alone. The
+/// refusal tells the caller which additional question to ask.
 async fn refuse_limited_consent(sup: &Arc<Supervisor>, id: &str) {
     let before = sup.store.session(id).await.unwrap().unwrap();
-    for consent in [Consent::Ended, Consent::Idle] {
+    for consent in [Consent::Ended, Consent::Idle, Consent::Always] {
         let mut attempt = request(sup, id, Terminal).await;
         attempt.consent = consent;
+        attempt.allow_unknown = false;
         let err = sup.replace_agent(attempt).await.unwrap_err();
-        assert!(matches!(err, ReplaceFailure::Refused(_)), "{err:?}");
+        assert!(
+            matches!(&err, ReplaceFailure::Refused(reason) if reason.is::<NeedsUnknownConsent>()),
+            "{err:?}"
+        );
         assert_eq!(sup.store.session(id).await.unwrap().unwrap(), before);
     }
 }
@@ -98,7 +102,7 @@ async fn replace_ends_a_terminal_with_an_unreadable_tag() {
 }
 
 /// A chat that never completed adoption can still have work running.
-/// Only unconditional consent allows ending its silent host.
+/// Ending its silent host needs separate permission.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn replace_ends_a_silent_chat_host() {
     replace_unreadable(Chat, false).await;
@@ -321,11 +325,58 @@ async fn a_refused_chat_overrides_an_earlier_exit() {
     assert!(agent_host_info(&socket).await.child_exit.is_some());
     assert!(listed(&sup, &id).await.unknown_authoritative);
     refuse_limited_consent(&sup, &id).await;
+    // This failure to read the host isn't a failed run. Even a
+    // confirmed request drawn from an unidentified Error must refuse.
+    let mut stale = request(&sup, &id, Terminal).await;
+    stale.failed_run = Some(farhelm_proto::FailedRun::Unknown);
+    let why = farhelm_proto::FailedRun::Unknown.check(None).unwrap_err();
+    super::replace_checks::refused(&sup, stale, why).await;
     assert_eq!(host.is_running(), Ok(true));
     sup.replace_agent(request(&sup, &id, Terminal).await)
         .await
         .unwrap();
     assert_eq!(host.is_running(), Ok(false));
+    assert!(!record.exists());
+    fresh(&sup, &id, Terminal).await;
+}
+
+/// A missing checkpoint leaves no identity to compare, even though
+/// the launch error still describes a failure. The extra answer must
+/// cover that failure at admission and when the runtime closes.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn replace_requires_consent_for_an_unidentified_failure() {
+    use farhelm_proto::FailedRun;
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(state.path(), &id, 1, "exit 127", None).await;
+    let record = write_agent_launch_record(&state, &id, 1, &socket);
+    let mut row = direct_row(&id, 1);
+    row.terminal_address = socket.file_name().unwrap().to_str().unwrap().into();
+    row.launch_scoped = false;
+    row.cwd = state.path().to_str().unwrap().into();
+    row.outcome = LastOutcome::Error {
+        detail: "launch failed".into(),
+    };
+    store_row(&state, row).await;
+    let sup = supervisor(&state, scopeless_seams()).await;
+    let runtime = published_runtime(&sup, &id).await;
+    until(&runtime, "missing checkpoint", |s| {
+        s.stopped_for_good() == Some(Stopped::MissingCheckpoint)
+    })
+    .await;
+    let mut req = request(&sup, &id, Terminal).await;
+    req.failed_run = listed(&sup, &id).await.failed_run_guard();
+    assert_eq!(req.failed_run, Some(FailedRun::Unknown));
+    req.allow_unknown = false;
+    let err = sup.replace_agent(req.clone()).await.unwrap_err();
+    assert!(
+        matches!(&err, ReplaceFailure::Refused(reason) if reason.is::<NeedsUnknownConsent>()),
+        "{err:?}"
+    );
+    assert!(!runtime.is_closed());
+    assert!(record.exists());
+    req.allow_unknown = true;
+    sup.replace_agent(req).await.unwrap();
     assert!(!record.exists());
     fresh(&sup, &id, Terminal).await;
 }

@@ -708,7 +708,7 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap. With a tag identifying this
-  session, an explicit Delete or an in-place Replace with consent to stop the agent whatever its state can still end the
+  session, an explicit Delete or an in-place Replace with consent to end an agent Farhelm can't judge can still end the
   host (R-FYA95).
 - R-PS4ZX: Checkpoints stay under the 16 MiB slot including the current compaction (shedding oldest transcript past 2
   MiB / 8192 events and fitting tool events before keeping; meta and plan updates are cut live and not kept, and
@@ -1452,7 +1452,7 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_one_
 A newer supervisor may have written it, and the agent may still be working. The runtime reports authoritative Unknown
 unless an Error outcome applies (R-N0Z5E, R-BDDCN), sends the host no input, writes no checkpoint over it and never
 shuts it down. Once the host's tag reads as this session's, an explicit Delete or an in-place Replace with consent to
-stop the agent whatever its state can still end it (R-FYA95, R-KMFRF, R-JGQCF). Restored blobs are untrusted (R-N3SAM,
+end an agent Farhelm can't judge can still end it (R-FYA95, R-KMFRF, R-JGQCF). Restored blobs are untrusted (R-N3SAM,
 R-VTYRT, R-4QTDA): a malformed, truncated or hostile blob is refused without a panic, and an event inside it that this
 build cannot read, or cannot fit to the event bound (R-PS4ZX), becomes one notice while the rest are kept, never a
 silent gap.

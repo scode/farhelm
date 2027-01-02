@@ -122,7 +122,7 @@ impl Other {
     }
 }
 
-/// Only the app with unconditional stop consent may resolve the conflict.
+/// Only the app with separate permission may resolve the conflict.
 /// Submit the agent request first so a refusal by the app can't make
 /// that request fail merely by marking the launch unconfirmed.
 async fn refusals(sup: &Arc<Supervisor>, row: &StoredSession, other: &Other, next: Surface) {
@@ -131,11 +131,13 @@ async fn refusals(sup: &Arc<Supervisor>, row: &StoredSession, other: &Other, nex
         (Source::Agent, Consent::Always),
         (Source::App, Consent::Ended),
         (Source::App, Consent::Idle),
+        (Source::App, Consent::Always),
     ] {
         other.untouched();
         let mut attempt = req.clone();
         attempt.source = source;
         attempt.consent = consent;
+        attempt.allow_unknown = source == Source::Agent;
         if source == Source::Agent {
             attempt.approved_cwd = Some(
                 std::fs::canonicalize(&row.cwd)
@@ -260,6 +262,29 @@ async fn replace_compares_the_placeholder_and_recorded_terminal_tags() {
     super::replace_checks::refused(&sup, request(&sup, &row.id, Chat).await, "two terminals").await;
     first.assert_running(true);
     second.untouched();
+}
+
+/// A lost runtime doesn't erase a recorded exit. A matching live
+/// host rediscovered at that launch is a verified leftover, so even
+/// an ended-only request must sweep its child before starting.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn replace_ends_a_verified_run_after_losing_its_runtime() {
+    for surface in [Terminal, Chat] {
+        let state = StateDir::new();
+        let sup = supervisor(&state, scopeless_seams()).await;
+        let mut row = backup(&state, surface);
+        row.agent_instance = (surface == Terminal).then(|| "other".into());
+        let other = Other::start(&state, &row.id, surface, row.generation, false).await;
+        let placeholder = (surface == Terminal).then_some(other.socket.as_path());
+        let row = publish_exit(&sup, row, placeholder).await;
+        other.untouched();
+        let mut req = request(&sup, &row.id, Terminal).await;
+        req.consent = Consent::Ended;
+        req.allow_unknown = false;
+        sup.replace_agent(req).await.unwrap();
+        other.ended().await;
+        fresh(&sup, &row.id, Terminal).await;
+    }
 }
 
 /// An exited listing doesn't authorize displacing a different agent,

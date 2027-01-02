@@ -43,7 +43,11 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   lease (R-SXBM3). Independently, the pane parks the whole set while the attachment can settle submitted work or a note
   names or counts returned prompts outside the editor (a closed run's note until the user returns). The note about
   actions a reconnect cut off (R-A70GF) never parks the set. An answer to a form (R-YC4WY) counts until its outcome is
-  known. When protection ends only a recent hidden surface stays attached.
+  known. Protection also ends when a terminal agent takes over the session. When protection ends only a recent hidden
+  surface stays attached.
+- R-5NGMH: A different agent ID means a new agent. Follow the list and stream even without a Replace reply. Between
+  chats keep the draft and messages the old agent didn't get or may not have got. Settle the app's copies against the
+  new snapshot and never send them.
 - R-A70GF: Beyond R-PXT0D, nothing is resent. The app keeps a copy of each prompt until the supervisor says it is saved,
   refused or taken back. With `Steer`, saved starts and steers still need an answer. Keep the last observed queue
   separately for reboot recovery (R-F20D9). A take-back waits for its own answer. For a saved prompt listed as
@@ -239,6 +243,20 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_goes_whe
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_a_session_in_its_recovery_card_parks_nothing,
 test:tests.rs::a_save_that_ends_in_a_parked_chat_reports_in_a_notice, review
 
+### R-5NGMH: Another agent in the same session
+
+Another client can replace the agent, and even this window's answer can get lost. Follow the listed agent, including
+while hidden (R-75PZX). The stream must agree before the view can use it (R-GTBE3). Restart keeps the agent ID.
+
+Between chats return prompts held for a `/clear` as unsent. Forget delivered prompts even if the echo wasn't saved. The
+new agent can't roll back to the old checkpoint. Keep outstanding sends, including those still awaiting acceptance, and
+settle them by ID against the new snapshot (R-A70GF). Keep any recovery copy of an earlier launch message with its own
+delivery status. Even if the new launch uses exactly the same words, only its own copy can be settled by the new stream.
+Never send a recovery copy.
+
+enforced_by: test:outbox.rs::replacement_keeps_only_unconfirmed_or_unsent_prompts,
+test:tests/undelivered.rs::a_listed_replacement_separates_launch_copies_and_keeps_the_chat_draft, review
+
 ### R-A70GF: A prompt is never resent
 
 Beyond R-PXT0D, a prompt goes out once, stamped for the live attachment. Several can be on their way at once. The outbox
@@ -281,7 +299,7 @@ text they describe. A local fallback for an omitted list field expires with that
 | Same, no longer listed                                     | Drop the copy. A clear removed the entry or the list filled up and the host warned. |
 | Missing, same record, at most 64 accepted since the send   | Give it back.                                                                       |
 | Missing otherwise, including an unknown count at send      | Keep its text in history and say it may have been delivered.                        |
-| No further answer because the run closed                   | Keep its text in history as possibly delivered and settle it by ID after Restart.   |
+| No further answer because the run closed                   | Keep as possibly delivered in history. Settle by ID after Restart or Replace.       |
 
 The app holds prompts from the moment it asks for a `/clear` and while the supervisor reports a clear that has not
 switched to its new conversation yet (`named` is false, R-6A50T). They show as `sending…`. Escape can take one back
@@ -349,7 +367,8 @@ What the note says is checked again with every snapshot and live event, and each
 Sending a message, a `/clear`, a stop, a take-back or a Restart from this app clears the whole note. A setting change
 that was sent clears only what the note says about that setting, and a command the app refused itself clears nothing. If
 the run is replaced any other way, or the session closes, only a message that has already gone to the agent is still
-noted. The note outlives a session switch and ends with the UI session (R-F8PMQ).
+noted. If another agent took its place, drop the whole note. The note outlives a session switch and ends with the UI
+session (R-F8PMQ).
 
 Accepted gap: a `session/load` replay has no prompt IDs. A possibly delivered prompt that did arrive can then be under
 Up twice.
@@ -494,6 +513,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restar
 test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_prompt_reaches_only_the_attachment_it_was_stamped_for
 
 ### R-48NJ4: The catch-up's shape is enforced
+
+The client checks the agent ID control before catch-up (R-GTBE3). It isn't a stream message.
 
 Beyond R-6A50T, each attachment starts with one snapshot followed by the prompt record and undelivered list, through the
 message marked `last`. An undecodable binary frame, a second snapshot, any message before the snapshot, a live event or

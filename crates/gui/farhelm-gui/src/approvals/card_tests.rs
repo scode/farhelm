@@ -54,6 +54,7 @@ fn launch(host: &str) -> PendingApproval {
         host_id: 3,
         host_name: host.to_owned(),
         session: ApprovalSession {
+            agent_instance: None,
             id: reference("1234567890abcdefghijkl"),
             title: Some("asker title".to_owned()),
             host_name: Some(host.to_owned()),
@@ -267,6 +268,7 @@ fn stop_exposes_the_target_status_and_tabs(cx: &mut TestAppContext) {
     let note = "stopped by user\u{202e}";
     approval.action = ApprovalAction::Stop {
         target: ApprovalSession {
+            agent_instance: None,
             id: reference("target"),
             title: Some("target".into()),
             host_name: Some("box".into()),
@@ -313,6 +315,7 @@ fn stop_reads_the_tab_summary_before_allow(cx: &mut TestAppContext) {
         approval.id = id.into();
         approval.action = ApprovalAction::Stop {
             target: ApprovalSession {
+                agent_instance: None,
                 id: reference("target"),
                 title: None,
                 host_name: Some("box".into()),
@@ -360,6 +363,7 @@ fn each_stop_grant_explains_what_a_retry_can_close(cx: &mut TestAppContext) {
             approval.own_host_session_action = own_host;
             approval.action = ApprovalAction::Stop {
                 target: ApprovalSession {
+                    agent_instance: None,
                     id: reference("target"),
                     title: None,
                     host_name: Some(if own_host { "box" } else { "other" }.into()),

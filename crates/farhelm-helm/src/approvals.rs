@@ -9,9 +9,12 @@
 //! per-host setting, the GUI check and the wait for the user's answer all
 //! live here, keyed by the host connection the request arrived on
 //! ([`crate::agent_requests::AgentOrigin`]) and never by anything the request
-//! claims. The verb handlers call [`ask`] after they have resolved what they
-//! are about to do and before they do any of it, so the card shows exactly
-//! what an approval lets happen. A goal check itself runs the command,
+//! claims. Within that host, the supervisor identifies which session and
+//! which agent asked. Those IDs can disqualify a stale request but can
+//! never move it onto another host. The verb handlers call [`ask`] after
+//! they have resolved what they are about to do and before they do any
+//! of it, so the card shows exactly what an approval lets happen.
+//! A goal check itself runs the command,
 //! so command approval precedes the check. A second card, when needed,
 //! asks only about resuming and shares the first card's deadline.
 //! The card's host-local grant offer is the same resolved fact used by the
@@ -32,11 +35,9 @@
 //!
 //! An entry leaves the table exactly once, by whichever comes first: the
 //! user's answer (`POST /api/approvals/{id}`), the asking session's deletion
-//! ([`Approvals::deny_session`]), the requesting host's connection going away
-//! (the wait watches it, see [`ask`]), or the wait expiring. The last two, and
-//! the parked handler being dropped at helm shutdown, all end in one drop
-//! guard, so no ending can leave a card on screen for a request nobody is
-//! waiting on.
+//! ([`Approvals::deny_session`]), replacement of the asking agent, loss of
+//! its host connection, or expiry. A drop guard in [`ask`] removes any entry
+//! still present when the wait ends, even at helm shutdown.
 //!
 //! The connection has to be watched rather than left to cancellation: every
 //! command mutation that asks must retain its answer task during teardown;
@@ -68,7 +69,7 @@ use farhelm_proto::approvals::{
 use farhelm_proto::{ErrorKind, SessionInfo};
 use tokio::sync::{oneshot, watch};
 
-use crate::agent_requests::AgentOrigin;
+use crate::agent_requests::{AgentOrigin, AgentSource};
 use crate::store::SessionKey;
 use crate::{AppState, http_error};
 use farhelm_proto::SessionRef;
@@ -116,7 +117,7 @@ fn origin_gone(effect: &str) -> anyhow::Error {
 /// Recheck both before acting on an answer.
 pub(crate) fn check_asking_session(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking: &str,
     effect: &str,
 ) -> anyhow::Result<()> {
@@ -125,7 +126,7 @@ pub(crate) fn check_asking_session(
     }
     if state
         .approvals
-        .session_is_being_deleted(&SessionKey::new(origin.host, asking))
+        .agent_is_being_deleted(&SessionKey::new(origin.host, asking), origin.agent_instance)
     {
         return Err(deleting_refusal(effect));
     }
@@ -140,10 +141,8 @@ fn deleting_refusal(effect: &str) -> anyhow::Error {
     )
 }
 
-/// How often a waiting request rechecks its connection when the feed is
-/// quiet. The feed is what normally wakes the check (a connection's phase and
-/// incarnation are published through it); this only bounds how long a missed
-/// wake-up could leave a dead connection's card up.
+/// How often to recheck the connection and asking agent on a quiet feed.
+/// Normally the feed wakes the wait on a connection or listing change.
 const ORIGIN_RECHECK: Duration = Duration::from_secs(5);
 
 /// A waiting handler acknowledges an ordinary answer when it takes it.
@@ -163,6 +162,9 @@ enum Verdict {
     Deny(oneshot::Sender<()>),
     /// The asking session is being deleted.
     SessionDeleted,
+    /// A newer listing or a failed read prevented us from authorizing
+    /// the answer. Return the same refusal as at card creation.
+    Withdrawn(anyhow::Error),
 }
 
 /// One waiting request.
@@ -171,9 +173,9 @@ struct Entry {
     /// host busy until the answer or cancellation has settled, even then.
     _activity: crate::manager::activity::MutationGuard,
     view: PendingApproval,
-    /// The connection the request arrived on: what "Always allow" checks is
-    /// still live, and what the wait watches.
-    origin: AgentOrigin,
+    /// A later agent can ask on the very same connection. Both identities
+    /// have to survive until the answer, even for a link with no request fence.
+    origin: AgentSource<String>,
     /// The install identity the registry held for the origin's row when the
     /// request arrived. "Always allow" writes the setting only while the row
     /// still holds it (see `HelmStore::allow_commands_for_identity`).
@@ -190,7 +192,7 @@ struct Entry {
 /// Eligibility comes from the stored view; the answer must not recover host
 /// ownership from display labels or maintain a second eligibility value.
 struct WaitingOrigin {
-    origin: AgentOrigin,
+    origin: AgentSource<String>,
     identity: Option<String>,
     action: ApprovalAction,
     asking_session: SessionKey,
@@ -221,9 +223,9 @@ struct Inner {
     /// request of the new process; this only orders the listing.
     next_seq: u64,
     pending: BTreeMap<u64, Entry>,
-    /// Sessions with a delete in flight. A request from one of them is refused
-    /// rather than carded (see [`Approvals::deny_session`]).
-    deleting: HashMap<SessionKey, DeletesInFlight>,
+    /// A stale Delete sent for a previous agent can overlap a new agent's
+    /// first request. Only the agent the user saw loses its waiting cards.
+    deleting: HashMap<(SessionKey, Option<String>), DeletesInFlight>,
 }
 
 /// The deletes of one session in flight, counted because two can overlap: the
@@ -354,7 +356,7 @@ impl Approvals {
             .values()
             .find(|entry| entry.view.id == id)
             .map(|entry| WaitingOrigin {
-                origin: entry.origin,
+                origin: entry.origin.clone(),
                 identity: entry.identity.clone(),
                 action: entry.view.action.clone(),
                 asking_session: entry.asking_session.clone(),
@@ -362,7 +364,7 @@ impl Approvals {
             })
     }
 
-    /// Deny every request from `key` waiting, and refuse new ones, for
+    /// Deny waiting requests from this agent and refuse new ones for
     /// as long as the returned mark lives: the caller holds it across the
     /// delete it is about to send.
     ///
@@ -382,11 +384,13 @@ impl Approvals {
     pub(crate) fn deny_session(
         &self,
         key: &SessionKey,
+        agent_instance: Option<&str>,
         launch_waits: LaunchWaits,
     ) -> DeleteMark<'_> {
+        let agent = (key.clone(), agent_instance.map(str::to_owned));
         let settled: Vec<Entry> = {
             let mut inner = self.lock();
-            let deletes = inner.deleting.entry(key.clone()).or_default();
+            let deletes = inner.deleting.entry(agent.clone()).or_default();
             deletes.all += 1;
             if launch_waits == LaunchWaits::End {
                 deletes.ending_launch_waits += 1;
@@ -394,7 +398,10 @@ impl Approvals {
             let seqs: Vec<u64> = inner
                 .pending
                 .iter()
-                .filter(|(_, entry)| &entry.asking_session == key)
+                .filter(|(_, entry)| {
+                    &entry.asking_session == key
+                        && entry.origin.agent_instance.as_deref() == agent_instance
+                })
                 .map(|(seq, _)| *seq)
                 .collect();
             seqs.into_iter()
@@ -409,7 +416,7 @@ impl Approvals {
         }
         DeleteMark {
             approvals: self,
-            key: key.clone(),
+            key: agent,
             launch_waits,
         }
     }
@@ -423,7 +430,8 @@ impl Approvals {
     /// unseen. That costs nothing. Either no request was sent, or its supervisor
     /// answered it, so nothing waits for the fence, or the host's connection
     /// was lost, which releases the fence as well (R-XMMNT).
-    pub(crate) async fn launch_wait_ended(&self, key: &SessionKey) {
+    pub(crate) async fn launch_wait_ended(&self, key: &SessionKey, agent_instance: Option<&str>) {
+        let agent = (key.clone(), agent_instance.map(str::to_owned));
         // Subscribed before the table is read, so a mark added between the
         // read and the wait still wakes this.
         let mut marks = self.launch_waits_ended.subscribe();
@@ -431,7 +439,7 @@ impl Approvals {
             let ended = self
                 .lock()
                 .deleting
-                .get(key)
+                .get(&agent)
                 .is_some_and(|deletes| deletes.ending_launch_waits > 0);
             if ended {
                 return;
@@ -441,10 +449,21 @@ impl Approvals {
         }
     }
 
+    /// A card or launch wait belongs to an agent. Viewer writes below
+    /// belong to the whole session, independent of who currently runs in it.
+    fn agent_is_being_deleted(&self, key: &SessionKey, agent_instance: Option<&str>) -> bool {
+        self.lock()
+            .deleting
+            .contains_key(&(key.clone(), agent_instance.map(str::to_owned)))
+    }
+
     /// A marked source is being removed. A viewer write must not succeed
     /// after Replace has carried the source's state to its replacement.
     pub(crate) fn session_is_being_deleted(&self, key: &SessionKey) -> bool {
-        self.lock().deleting.contains_key(key)
+        self.lock()
+            .deleting
+            .keys()
+            .any(|(session, _)| session == key)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -489,7 +508,7 @@ pub(crate) struct HostWriteGate {
 #[must_use = "the mark refuses the session's new requests only while it is held"]
 pub(crate) struct DeleteMark<'a> {
     approvals: &'a Approvals,
-    key: SessionKey,
+    key: (SessionKey, Option<String>),
     /// What this mark was counted under, so dropping it takes back exactly
     /// what taking it added.
     launch_waits: LaunchWaits,
@@ -513,11 +532,10 @@ impl Drop for DeleteMark<'_> {
 /// Removes an entry from the table when its parked handler stops waiting
 /// for any reason, and announces the change.
 ///
-/// The expiry, a dead connection and a dropped handler all end the wait by
-/// leaving the scope that holds this, so all of them are covered here rather
-/// than at each ending. An entry already settled by an answer or a deletion is
-/// gone from the table, and the removal is a no-op apart from the feed bump,
-/// which tells clients to drop the card.
+/// Expiry, a dead connection, a newer agent in the listing and a dropped
+/// handler all leave the scope that holds this guard. An answer or a
+/// deletion has already removed the entry, but clients still need the
+/// feed bump to know to drop the card.
 struct PendingGuard<'a> {
     state: &'a AppState,
     seq: u64,
@@ -564,7 +582,7 @@ pub(crate) enum Allowed {
 /// deadline. The origin recheck and refusal rules of [`ask`] still apply.
 pub(crate) async fn ask_with_answer(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_session: &str,
     own_host_session_action: bool,
     action: ApprovalAction,
@@ -592,6 +610,8 @@ pub(crate) async fn ask_with_answer(
 /// - no GUI connected: `Unavailable`, at once (see [`gui_connected`]);
 /// - the asking session being deleted: `Unauthorized`, at once or during the
 ///   wait;
+/// - a listing showing a successor to the asking agent: `Unauthorized`,
+///   even if the connection stayed up and nobody answered the card;
 /// - the requesting connection gone during the wait: `Unavailable`;
 /// - not answered within the wait: `Unavailable`, the action is refused;
 /// - denied: `Unauthorized`.
@@ -607,7 +627,7 @@ pub(crate) async fn ask_with_answer(
 /// session. Only the time budget carries over from an earlier question.
 pub(crate) async fn ask(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     asking_session: &str,
     own_host_session_action: bool,
     mut action: ApprovalAction,
@@ -634,7 +654,13 @@ pub(crate) async fn ask(
     // the asking suffix. Equal suffixes on other entries are unrelated cards.
     let asking_key = SessionKey::new(origin.host, asking_session);
     let asking_full_id = SessionRef::new(&row.entry_uuid, asking_session)?.to_string();
-    if state.approvals.session_is_being_deleted(&asking_key) {
+    // Resolve names before checking the mark. A Replace can finish while
+    // these reads are in flight. Standing grants use the same check.
+    let title = asking_session_title(state, origin, asking_session, effect).await?;
+    if state
+        .approvals
+        .agent_is_being_deleted(&asking_key, origin.agent_instance)
+    {
         return Err(deleting_refusal(effect));
     }
     let direct_allow = action.requires_direct_allow();
@@ -684,19 +710,21 @@ pub(crate) async fn ask(
         ));
     }
     let host_name = row.display_name();
-    let title = asking_session_title(state, origin, asking_session).await;
     if tokio::time::Instant::now() >= deadline.until {
         return Err(expired());
     }
-    let (tx, mut rx) = oneshot::channel();
+    let (tx, rx) = oneshot::channel();
     // Subscribed before the entry exists, so a connection change published
     // between the insert and the first wait is not missed.
     let mut changes = state.manager.events().subscribe();
     let seq = {
         let mut inner = state.approvals.lock();
-        // Resolving the card's title can yield. Check deletion again while
-        // holding the same lock as the pending entry insertion.
-        if inner.deleting.contains_key(&asking_key) {
+        // Another thread can start a delete just after the standing grant
+        // check. Hold the mark's lock through insertion this time.
+        if inner
+            .deleting
+            .contains_key(&(asking_key.clone(), origin.agent_instance.map(str::to_owned)))
+        {
             return Err(deleting_refusal(effect));
         }
         inner.next_seq += 1;
@@ -710,6 +738,7 @@ pub(crate) async fn ask(
                     host_id: origin.host,
                     host_name: host_name.clone(),
                     session: ApprovalSession {
+                        agent_instance: origin.agent_instance.map(str::to_owned),
                         id: asking_full_id,
                         title,
                         host_name: Some(host_name),
@@ -719,7 +748,7 @@ pub(crate) async fn ask(
                     own_host_session_action,
                     expires_at_ms: deadline.expires_at_ms,
                 },
-                origin,
+                origin: origin.into_owned(),
                 identity: row.host_identity.clone(),
                 asking_session: asking_key,
                 answer: tx,
@@ -735,17 +764,29 @@ pub(crate) async fn ask(
         asking = crate::agent_requests::escape_for_log(asking_session).as_str(),
         "an agent request is waiting for the user's approval"
     );
-    let ending = loop {
-        tokio::select! {
-            biased;
-            () = tokio::time::sleep_until(deadline.until) => break Ending::Expired,
-            verdict = &mut rx => break Ending::Answered(verdict.ok()),
-            _ = changes.changed() => {}
-            () = tokio::time::sleep(ORIGIN_RECHECK) => {}
+    // A link request doesn't fence Replace. If the reply to Replace is
+    // lost, a listing can be the only evidence the asking agent changed.
+    // Our own insertion bump also covers a listing that raced the title read.
+    let watch_origin = async {
+        loop {
+            tokio::select! {
+                _ = changes.changed() => {}
+                () = tokio::time::sleep(ORIGIN_RECHECK) => {}
+            }
+            if !crate::agent_requests::origin_is_live(state, origin) {
+                break origin_gone(effect);
+            }
+            if let Err(error) = asking_session_title(state, origin, asking_session, effect).await {
+                break error;
+            }
         }
-        if !crate::agent_requests::origin_is_live(state, origin) {
-            break Ending::OriginGone;
-        }
+    };
+    // A cache read in flight mustn't delay expiry or an answer.
+    let ending = tokio::select! {
+        biased;
+        () = tokio::time::sleep_until(deadline.until) => Ending::Expired,
+        verdict = rx => Ending::Answered(verdict.ok()),
+        error = watch_origin => Ending::Withdrawn(error),
     };
     tracing::info!(approval = seq, outcome = ?ending, "an agent approval request ended");
     match ending {
@@ -777,13 +818,13 @@ pub(crate) async fn ask(
             ))
         }
         Ending::Answered(Some(Verdict::SessionDeleted)) => Err(deleting_refusal(effect)),
+        Ending::Answered(Some(Verdict::Withdrawn(error))) | Ending::Withdrawn(error) => Err(error),
         // The sender is dropped only with the entry, and every path that
         // removes an entry sends first; this arm is defensive.
         Ending::Answered(None) => Err(refusal(
             ErrorKind::Unavailable,
             format!("the approval request was withdrawn, so {effect}"),
         )),
-        Ending::OriginGone => Err(origin_gone(effect)),
         Ending::Expired => Err(expired()),
     }
 }
@@ -792,7 +833,7 @@ pub(crate) async fn ask(
 #[derive(Debug)]
 enum Ending {
     Answered(Option<Verdict>),
-    OriginGone,
+    Withdrawn(anyhow::Error),
     Expired,
 }
 
@@ -804,7 +845,10 @@ fn describe_wait(wait: Duration) -> String {
     }
 }
 
-/// The asking session's title as the ORIGIN host's cache knows it.
+/// The asking session's title as the ORIGIN host's cache knows it. Refuse
+/// the request if that host has already reported a successor. The new
+/// agent can ask before its first listing, so a different ID alone proves
+/// nothing. Neither does a disputed generation or a restart of this agent.
 ///
 /// Looked up on that host only. The session id is the requesting
 /// supervisor's claim, believed about its own host and nothing else
@@ -813,16 +857,35 @@ fn describe_wait(wait: Duration) -> String {
 /// with that session's title on the card.
 async fn asking_session_title(
     state: &AppState,
-    origin: AgentOrigin,
+    origin: AgentOrigin<'_>,
     session_id: &str,
-) -> Option<String> {
-    state
-        .store
-        .cached_session(origin.host, session_id)
-        .await
-        .ok()
-        .flatten()
-        .map(|info| info.title)
+    effect: &str,
+) -> anyhow::Result<Option<String>> {
+    // Identity-less hosts publish only an in-memory listing. A missing
+    // row on either path is normal for a session that just started.
+    let info = match state
+        .manager
+        .status(origin.host)
+        .and_then(|status| status.live_sessions)
+    {
+        Some(live) => live.iter().find(|info| info.id == session_id).cloned(),
+        None => state.store.cached_session(origin.host, session_id).await?,
+    };
+    let Some(info) = info else { return Ok(None) };
+    if info.agent_instance.as_deref() != origin.agent_instance
+        && matches!(info.launch_order, farhelm_proto::LaunchOrder::Known(generation) if generation > origin.generation)
+    {
+        return Err(replaced_refusal(effect));
+    }
+    Ok(Some(info.title))
+}
+
+/// The session still exists, but its new agent didn't ask for this action.
+fn replaced_refusal(effect: &str) -> anyhow::Error {
+    refusal(
+        ErrorKind::Unauthorized,
+        format!("the agent that asked was replaced, so {effect}"),
+    )
 }
 
 /// Describe the already resolved target without searching for its bare ID.
@@ -854,6 +917,7 @@ pub(crate) async fn describe_session_with_info(
     info: Option<&SessionInfo>,
 ) -> ApprovalSession {
     let mut described = ApprovalSession {
+        agent_instance: info.and_then(|info| info.agent_instance.clone()),
         id: SessionRef::new(entry_uuid, &key.session_id)
             .expect("a routed target has an admitted ID and validated entry UUID")
             .to_string(),
@@ -977,7 +1041,14 @@ pub(crate) async fn answer_approval(
     AxPath(id): AxPath<String>,
     axum::Json(request): axum::Json<ApprovalAnswerRequest>,
 ) -> impl IntoResponse {
-    let Some(WaitingOrigin { action, .. }) = state.approvals.origin_of(&id) else {
+    let Some(WaitingOrigin {
+        action,
+        origin,
+        asking_session,
+        identity,
+        own_host_session_action,
+    }) = state.approvals.origin_of(&id)
+    else {
         return gone(&id);
     };
     // The answer carries what this window showed (R-98CDX). The stored
@@ -1040,23 +1111,14 @@ pub(crate) async fn answer_approval(
         },
         ApprovalAnswer::Deny => Verdict::Deny(receipt_tx),
         ApprovalAnswer::TunnelAndOpen => {
-            let Some(WaitingOrigin {
-                origin,
-                action,
-                asking_session: asking,
-                ..
-            }) = state.approvals.origin_of(&id)
-            else {
-                return gone(&id);
-            };
             // Validate before taking the entry: an invalid answer must leave the
             // request answerable. The manager repeats consent/ownership checks
             // when opening, so revocation cannot race into a new listener.
-            let eligible = match action {
+            let eligible = match &action {
                 ApprovalAction::OpenUrl { url, .. } => {
                     state.link_opener.is_some()
-                        && crate::tunnels::classify_url(&url).is_ok()
-                        && crate::agent_requests::origin_is_live(&state, origin)
+                        && crate::tunnels::classify_url(url).is_ok()
+                        && crate::agent_requests::origin_is_live(&state, origin.as_origin())
                         && match state.store.list_hosts().await {
                             Ok(rows) => rows
                                 .iter()
@@ -1072,7 +1134,9 @@ pub(crate) async fn answer_approval(
                     "this request cannot open through a tunnel".into(),
                 ));
             }
-            match crate::browser::tunnel_origin_matches(&state, origin, &asking).await {
+            match crate::browser::tunnel_origin_matches(&state, origin.as_origin(), &asking_session)
+                .await
+            {
                 Ok(true) => {}
                 Ok(false) => {
                     return http_error(refusal(
@@ -1095,16 +1159,6 @@ pub(crate) async fn answer_approval(
             Verdict::TunnelAndOpen(receipt_tx)
         }
         ApprovalAnswer::AlwaysAllow | ApprovalAnswer::AlwaysAllowOwnHost => {
-            let Some(WaitingOrigin {
-                origin,
-                identity,
-                action,
-                own_host_session_action,
-                ..
-            }) = state.approvals.origin_of(&id)
-            else {
-                return gone(&id);
-            };
             let own_host_only = request.answer == ApprovalAnswer::AlwaysAllowOwnHost;
             // Worded for every kind that needs a direct Allow (an agent's
             // wrapper, a host change), so no card is answered with a reason
@@ -1125,13 +1179,17 @@ pub(crate) async fn answer_approval(
                     "this request cannot grant permission to manage sessions on the requesting host".into(),
                 ));
             }
-            if !crate::agent_requests::origin_is_live(&state, origin) {
+            if !crate::agent_requests::origin_is_live(&state, origin.as_origin()) {
                 return http_error(refusal(
                     ErrorKind::Conflict,
                     ORIGIN_GONE_REFUSAL.to_string(),
                 ));
             }
             let serialized = state.manager.host_write_lock(origin.host).await;
+            // A stale Always allow mustn't save a host permission.
+            if !asking_agent_still_current(&state, &id, &origin, &asking_session, &action).await {
+                return gone(&id);
+            }
             let allowed = match action {
                 ApprovalAction::OpenUrl { local_network, .. } => {
                     let permission = if local_network {
@@ -1182,6 +1240,11 @@ pub(crate) async fn answer_approval(
             }
         }
     };
+    // An answer can beat the waiter's next listing check. Recheck even
+    // for a plain Allow, and again if writing a grant took time.
+    if !asking_agent_still_current(&state, &id, &origin, &asking_session, &action).await {
+        return gone(&id);
+    }
     match state.approvals.take(&id) {
         Some(entry) => {
             // Expiry can win after the entry leaves the table. A receipt
@@ -1193,6 +1256,36 @@ pub(crate) async fn answer_approval(
         }
         None => gone(&id),
     }
+}
+
+/// A replaced agent's request can no longer be answered. A concurrent
+/// denial or expiry also wins if it removed the card during the read.
+async fn asking_agent_still_current(
+    state: &AppState,
+    id: &str,
+    origin: &AgentSource<String>,
+    key: &SessionKey,
+    action: &ApprovalAction,
+) -> bool {
+    if let Err(error) = asking_session_title(
+        state,
+        origin.as_origin(),
+        &key.session_id,
+        refusal_effect(action),
+    )
+    .await
+    {
+        if let Some(entry) = state.approvals.take(id) {
+            let _ = entry.answer.send(Verdict::Withdrawn(error));
+        }
+        return false;
+    }
+    state
+        .approvals
+        .lock()
+        .pending
+        .values()
+        .any(|entry| entry.view.id == id)
 }
 
 /// The answer to an answer that arrived after its request stopped waiting.
@@ -1215,7 +1308,7 @@ pub(crate) mod tests {
     /// interval configured by the harness.
     async fn ask(
         state: &AppState,
-        origin: AgentOrigin,
+        origin: AgentOrigin<'_>,
         asking_session: &str,
         own_host_session_action: bool,
         action: ApprovalAction,
@@ -1450,7 +1543,10 @@ pub(crate) mod tests {
     /// The local host's LIVE connection as a request's origin, the way the
     /// relay hands it to a verb handler. The premise every waiting test
     /// rests on: `ask` ends a wait whose connection is not live.
-    fn live_origin(harness: &rest_harness::Harness, host: crate::store::HostId) -> AgentOrigin {
+    fn live_origin(
+        harness: &rest_harness::Harness,
+        host: crate::store::HostId,
+    ) -> AgentOrigin<'static> {
         let client = harness
             .manager
             .status(host)
@@ -1458,6 +1554,8 @@ pub(crate) mod tests {
             .client
             .expect("premise: the host is connected");
         let origin = AgentOrigin {
+            agent_instance: None,
+            generation: 0,
             host,
             connection: client.connection_id(),
         };
@@ -1468,7 +1566,7 @@ pub(crate) mod tests {
         origin
     }
 
-    pub(crate) async fn local_origin(harness: &rest_harness::Harness) -> AgentOrigin {
+    pub(crate) async fn local_origin(harness: &rest_harness::Harness) -> AgentOrigin<'static> {
         let host = rest_harness::local_id(&harness.store).await;
         live_origin(harness, host)
     }
@@ -1491,6 +1589,7 @@ pub(crate) mod tests {
     /// routes it, so these fixtures need no corresponding live session.
     fn approval_target() -> ApprovalSession {
         ApprovalSession {
+            agent_instance: None,
             id: "00000001-0000-4000-8000-000000000000:target".to_string(),
             title: None,
             host_name: None,
@@ -1512,7 +1611,7 @@ pub(crate) mod tests {
     /// with that refusal, rather than as a timeout with no cause.
     pub(crate) async fn waiting(
         harness: &rest_harness::Harness,
-        origin: AgentOrigin,
+        origin: AgentOrigin<'static>,
         asking: &str,
     ) -> (tokio::task::JoinHandle<anyhow::Result<()>>, String) {
         waiting_for_action(harness, origin, asking, stop_action()).await
@@ -1523,7 +1622,7 @@ pub(crate) mod tests {
     /// without a session mutation fence but follows the same lifecycle.
     pub(crate) async fn waiting_for_action(
         harness: &rest_harness::Harness,
-        origin: AgentOrigin,
+        origin: AgentOrigin<'static>,
         asking: &str,
         action: ApprovalAction,
     ) -> (tokio::task::JoinHandle<anyhow::Result<()>>, String) {
@@ -1535,7 +1634,7 @@ pub(crate) mod tests {
     /// helpers; only the trusted fact differs from other approval tests.
     async fn waiting_for_scoped_action(
         harness: &rest_harness::Harness,
-        origin: AgentOrigin,
+        origin: AgentOrigin<'static>,
         asking: &str,
         own_host_session_action: bool,
         action: ApprovalAction,
@@ -1555,7 +1654,7 @@ pub(crate) mod tests {
     /// A second question must keep the deadline of the first.
     async fn waiting_until(
         harness: &rest_harness::Harness,
-        origin: AgentOrigin,
+        origin: AgentOrigin<'static>,
         asking: &str,
         own_host_session_action: bool,
         action: ApprovalAction,
@@ -1578,13 +1677,10 @@ pub(crate) mod tests {
         let mut changes = harness.state.manager.events().subscribe();
         let found = tokio::time::timeout(STEP, async {
             loop {
-                if let Some(card) = harness
-                    .state
-                    .approvals
-                    .list()
-                    .into_iter()
-                    .find(|card| card.session.id == full_id(harness, origin.host, asking))
-                {
+                if let Some(card) = harness.state.approvals.list().into_iter().find(|card| {
+                    card.session.id == full_id(harness, origin.host, asking)
+                        && card.session.agent_instance.as_deref() == origin.agent_instance
+                }) {
                     return card.id;
                 }
                 if task.is_finished() {
@@ -1625,7 +1721,7 @@ pub(crate) mod tests {
     /// A feed subscription installed first makes readiness independent of scheduling.
     async fn pending_browser(
         harness: &rest_harness::Harness,
-        origin: AgentOrigin,
+        origin: AgentOrigin<'static>,
         url: String,
     ) -> (
         tokio::task::JoinHandle<anyhow::Result<farhelm_proto::AgentReply>>,
@@ -2620,6 +2716,7 @@ pub(crate) mod tests {
             },
             ApprovalAction::RestartWithGoal {
                 target: ApprovalSession {
+                    agent_instance: None,
                     id: full_id(&harness, origin.host, "target"),
                     title: None,
                     host_name: Some("box".into()),
@@ -2782,13 +2879,16 @@ pub(crate) mod tests {
             ..origin
         };
         assert_eq!(
-            asking_session_title(&harness.state, elsewhere, "sess-1").await,
+            asking_session_title(&harness.state, elsewhere, "sess-1", "nothing was done")
+                .await
+                .unwrap(),
             None,
             "a host that does not own sess-1 learns nothing about it"
         );
         assert!(
-            asking_session_title(&harness.state, origin, "sess-1")
+            asking_session_title(&harness.state, origin, "sess-1", "nothing was done")
                 .await
+                .unwrap()
                 .is_some(),
             "premise: the owning host's cache has the title"
         );
@@ -2905,6 +3005,7 @@ pub(crate) mod tests {
         let _gui = harness.state.manager.ui_seat().hold();
         let origin = local_origin(&harness).await;
         let target = ApprovalSession {
+            agent_instance: None,
             id: full_id(&harness, origin.host, "target"),
             title: None,
             host_name: None,
@@ -3004,10 +3105,11 @@ pub(crate) mod tests {
         let origin = local_origin(&harness).await;
         let (doomed, _) = waiting(&harness, origin, "doomed").await;
         let (other, _) = waiting(&harness, origin, "other").await;
-        let mark = harness
-            .state
-            .approvals
-            .deny_session(&SessionKey::new(origin.host, "doomed"), LaunchWaits::Keep);
+        let mark = harness.state.approvals.deny_session(
+            &SessionKey::new(origin.host, "doomed"),
+            None,
+            LaunchWaits::Keep,
+        );
         let refused = refusal_of(ended(doomed).await);
         assert_eq!(refused.message, DELETING_REFUSAL);
         let refused = refusal_of(ask(&harness.state, origin, "doomed", false, stop_action()).await);
@@ -3023,6 +3125,172 @@ pub(crate) mod tests {
         let (again, _) = waiting(&harness, origin, "doomed").await;
         again.abort();
         other.abort();
+    }
+
+    /// A stale Delete can race both the replacement's first card and its
+    /// next request. Neither belongs to the agent the user meant to delete.
+    #[farhelm_testtrace::test]
+    async fn a_delete_for_a_previous_agent_leaves_the_new_agents_cards_answerable() {
+        let harness = rest_harness::idle_helm().await;
+        let _gui = harness.state.manager.ui_seat().hold();
+        let first = local_origin(&harness).await;
+        let next = AgentOrigin {
+            agent_instance: Some("second"),
+            generation: 2,
+            ..first
+        };
+        let (old, old_id) = waiting(&harness, first, "sess-1").await;
+        let (new, new_id) = waiting(&harness, next, "sess-1").await;
+        assert_ne!(new_id, old_id);
+        let _mark = harness.state.approvals.deny_session(
+            &SessionKey::new(first.host, "sess-1"),
+            None,
+            LaunchWaits::End,
+        );
+        assert_eq!(refusal_of(ended(old).await).message, DELETING_REFUSAL);
+        assert_eq!(
+            answer(&harness, &new_id, "allow").await.0,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        ended(new).await.expect("the new agent kept its card");
+        let (later, id) = waiting(&harness, next, "sess-1").await;
+        assert_eq!(
+            answer(&harness, &id, "allow").await.0,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        ended(later)
+            .await
+            .expect("the mark only refuses the first agent");
+    }
+
+    /// Link requests can wait across Replace. Even without its reply or
+    /// a user answer, a listing must retire the old agent's card. The new
+    /// agent's request can get there before that listing and must survive.
+    #[farhelm_testtrace::test]
+    async fn a_listing_retires_only_the_replaced_agents_unanswered_link() {
+        let mut listed = rest_harness::session("session", 1);
+        listed.launch_order = farhelm_proto::LaunchOrder::Known(1);
+        let harness = rest_harness::helm_listing(vec![listed.clone()]).await;
+        let _gui = harness.state.manager.ui_seat().hold();
+        let first = AgentOrigin {
+            generation: 1,
+            ..local_origin(&harness).await
+        };
+        let next = AgentOrigin {
+            agent_instance: Some("second"),
+            generation: 2,
+            ..first
+        };
+        let open = ApprovalAction::OpenUrl {
+            url: "https://example.test/".into(),
+            local_network: false,
+            preapproved: false,
+            tunnel_available: false,
+        };
+        let (old, old_id) = waiting_for_action(&harness, first, "session", open.clone()).await;
+        let (new, new_id) = waiting_for_action(&harness, next, "session", open).await;
+        assert_ne!(old_id, new_id);
+        assert_eq!(harness.state.approvals.list().len(), 2);
+
+        // Publish only the listing and its invalidation, as after a lost reply.
+        listed.agent_instance = Some("second".into());
+        listed.launch_order = farhelm_proto::LaunchOrder::Known(2);
+        let cached = crate::store::CachedRow::new(first.host, listed).unwrap();
+        let row = local_row(&harness).await;
+        assert!(
+            harness
+                .store
+                .remember_session(first.host, row.host_identity.as_deref().unwrap(), &cached)
+                .await
+                .unwrap()
+        );
+        harness.state.manager.events().bump();
+        let result = tokio::time::timeout(STEP, old).await.unwrap_or_else(|_| {
+            panic!(
+                "old link still waiting, connection live: {}, pending cards: {}",
+                crate::agent_requests::origin_is_live(&harness.state, first),
+                harness.state.approvals.list().len()
+            )
+        });
+        let refused = refusal_of(result.unwrap());
+        assert_eq!(refused.kind, ErrorKind::Unauthorized);
+        assert!(refused.message.contains("replaced"));
+        assert!(crate::agent_requests::origin_is_live(&harness.state, first));
+        let remaining = harness.state.approvals.list();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, new_id);
+        assert_eq!(
+            answer(&harness, &new_id, "allow").await.0,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        ended(new).await.expect("the new agent kept its link card");
+    }
+
+    /// A lost Replace reply leaves the listing as the only evidence that
+    /// the asking agent changed. Its old card can't grant host permission,
+    /// nor can a delayed request from it put up another card.
+    #[farhelm_testtrace::test]
+    async fn a_listing_can_overtake_the_asking_agent_before_or_after_its_card() {
+        let mut listed = rest_harness::session("session", 1);
+        listed.launch_order = farhelm_proto::LaunchOrder::Known(1);
+        let harness = rest_harness::helm_listing(vec![listed.clone()]).await;
+        let _gui = harness.state.manager.ui_seat().hold();
+        let first = AgentOrigin {
+            generation: 1,
+            ..local_origin(&harness).await
+        };
+        let (old, id) = waiting(&harness, first, "session").await;
+        let row = local_row(&harness).await;
+        assert!(!row.commands_without_asking);
+        // Write only the cache. The test exercises the check in the
+        // answer itself, without an intervening call to deny_session.
+        listed.agent_instance = Some("second".into());
+        listed.launch_order = farhelm_proto::LaunchOrder::Known(2);
+        let cached = crate::store::CachedRow::new(first.host, listed).unwrap();
+        assert!(
+            harness
+                .store
+                .remember_session(first.host, row.host_identity.as_deref().unwrap(), &cached)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            harness
+                .store
+                .cached_session(first.host, "session")
+                .await
+                .unwrap()
+                .unwrap()
+                .agent_instance
+                .as_deref(),
+            Some("second")
+        );
+        assert_eq!(
+            answer(&harness, &id, "always_allow").await.0,
+            axum::http::StatusCode::GONE
+        );
+        assert!(refusal_of(ended(old).await).message.contains("replaced"));
+        assert!(!local_row(&harness).await.commands_without_asking);
+        let late = tokio::time::timeout(
+            STEP,
+            ask(&harness.state, first, "session", false, stop_action()),
+        )
+        .await
+        .expect("a late request cannot wait on a card");
+        assert!(refusal_of(late).message.contains("replaced"));
+        let fresh = AgentOrigin {
+            generation: 3,
+            agent_instance: Some("third"),
+            ..first
+        };
+        let (task, id) = waiting(&harness, fresh, "session").await;
+        assert_eq!(
+            answer(&harness, &id, "allow").await.0,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        ended(task)
+            .await
+            .expect("a listing behind the request cannot disqualify it");
     }
 
     /// Why: this is what decides whether an environment launch goes on holding
@@ -3045,30 +3313,38 @@ pub(crate) mod tests {
 
         let approvals = Approvals::new(STEP);
         let key = SessionKey::new(1, "doomed");
-        let mut running = std::pin::pin!(approvals.launch_wait_ended(&key));
+        let mut running = std::pin::pin!(approvals.launch_wait_ended(&key, None));
         assert!(pending(running.as_mut()).await, "nothing is being deleted");
-        let _kept = approvals.deny_session(&key, LaunchWaits::Keep);
-        let _elsewhere = approvals.deny_session(&SessionKey::new(2, "doomed"), LaunchWaits::End);
+        let _kept = approvals.deny_session(&key, None, LaunchWaits::Keep);
+        let _elsewhere =
+            approvals.deny_session(&SessionKey::new(2, "doomed"), None, LaunchWaits::End);
         assert!(
             pending(running.as_mut()).await,
             "neither mark concerns this wait"
         );
 
-        let first = approvals.deny_session(&key, LaunchWaits::End);
-        let second = approvals.deny_session(&key, LaunchWaits::End);
+        let first = approvals.deny_session(&key, None, LaunchWaits::End);
+        assert!(
+            pending(std::pin::pin!(
+                approvals.launch_wait_ended(&key, Some("second"))
+            ))
+            .await,
+            "the next agent keeps its wait"
+        );
+        let second = approvals.deny_session(&key, None, LaunchWaits::End);
         assert!(!pending(running.as_mut()).await, "the mark ends the wait");
         assert!(
-            !pending(std::pin::pin!(approvals.launch_wait_ended(&key))).await,
+            !pending(std::pin::pin!(approvals.launch_wait_ended(&key, None))).await,
             "a wait that starts after the mark ends at once"
         );
         drop(first);
         assert!(
-            !pending(std::pin::pin!(approvals.launch_wait_ended(&key))).await,
+            !pending(std::pin::pin!(approvals.launch_wait_ended(&key, None))).await,
             "the second delete still needs the fence"
         );
         drop(second);
         assert!(
-            pending(std::pin::pin!(approvals.launch_wait_ended(&key))).await,
+            pending(std::pin::pin!(approvals.launch_wait_ended(&key, None))).await,
             "no delete that ends launch waits is left"
         );
         assert!(approvals.session_is_being_deleted(&key));
@@ -3091,8 +3367,11 @@ pub(crate) mod tests {
             .await
             .unwrap();
         let approvals = &harness.state.approvals;
-        let _mark =
-            approvals.deny_session(&SessionKey::new(origin.host, "doomed"), LaunchWaits::Keep);
+        let _mark = approvals.deny_session(
+            &SessionKey::new(origin.host, "doomed"),
+            None,
+            LaunchWaits::Keep,
+        );
         let open = ApprovalAction::OpenUrl {
             url: "https://example.test/".into(),
             local_network: false,
@@ -3159,10 +3438,11 @@ pub(crate) mod tests {
             2,
             "premise: both entries have a waiting card"
         );
-        let _deleting = harness
-            .state
-            .approvals
-            .deny_session(&SessionKey::new(local, "shared"), LaunchWaits::Keep);
+        let _deleting = harness.state.approvals.deny_session(
+            &SessionKey::new(local, "shared"),
+            None,
+            LaunchWaits::Keep,
+        );
         assert_eq!(
             refusal_of(ended(local_wait).await).message,
             DELETING_REFUSAL

@@ -19,18 +19,20 @@ bulk bar and marks in the session-list part.
   warning or recovery promise (R-A24HN). A destructive confirmation otherwise authorizes only what the prompt on screen
   at the click said, and a skipped prompt authorizes only the state the screen showed. Both have exceptions (R-7KJS4,
   R-A4QZ1, R-M5PQW, work that starts after a Stop click with confirmations skipped and verified unreachable leftover
-  agent runs on Delete or Replace under R-9BG71, and accepted same-text failed-run re-arming in R-G7ACS and R-2PHC8).
-  Ask separately before each Codex (Farhelm) resume with an active or unknown goal (R-D5TWK).
+  agent runs on Delete or Replace under R-9BG71, and accepted same-text failed-run re-arming in R-G7ACS and R-2PHC8). An
+  answer to a question or card about an agent applies only to that agent, except a Stop card that couldn't describe its
+  target in time (R-5PPQY). Ask separately before each Codex (Farhelm) resume with an active or unknown goal (R-D5TWK).
 - R-9BG71: Destructive requests carry the shown state as a precondition (verified no-tabs on Stop/Delete/Replace showing
   no tabs; same failed run on Stop/Delete/Replace for non-ended direct Errors), enforced in bulk and with confirmations
-  skipped, except on a single session's Delete the user confirms again after an override warning (detail).
-  Delete/Replace ended-agent and failed-run preconditions cover the displayed run (and unconfirmed launches) without
-  refusing verified unreachable leftover agent runs (warnings, an unanswering main terminal or covered tab, and the
-  Restart exception, in detail). Restart and desktop Stop (including Stop and suspend) refuse to stop work without
-  consent, even while Waiting. With Skip session confirmations on, Stop can end work that began after the click. Restart
-  can end work only if the session showed work at the click. Recheck the thread, launch and goal on every Codex
-  (Farhelm) resume, including bulk Restart (R-D5TWK). For an agent Stop card, a displayed zero guards against open tabs,
-  but the displayed status never binds approval to an ended agent or a particular failed run (R-1K60C).
+  skipped, except on a single session's Delete the user confirms again after an override warning (detail). Stop, Delete,
+  Restart and Replace from the app always require the same agent, even after that warning. Delete/Replace ended-agent
+  and failed-run preconditions cover the displayed run (and unconfirmed launches) without refusing verified unreachable
+  leftover agent runs (warnings, an unanswering main terminal or covered tab, and the Restart exception, in detail).
+  Restart and desktop Stop (including Stop and suspend) refuse to stop work without consent, even while Waiting. With
+  Skip session confirmations on, Stop can end work the same agent began after the click. Restart can end work only if
+  the session showed work at the click. Recheck the thread, launch and goal on every Codex (Farhelm) resume, including
+  bulk Restart (R-D5TWK). For an agent Stop card, a displayed zero guards against open tabs, but the displayed status
+  never binds approval to an ended agent or a particular failed run (R-1K60C).
 - R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
   tab Close's question names the shell and everything it started as a whole. Session and tab help warns that a tmux
   server first started there can end with it, taking work added from other logins too.
@@ -122,10 +124,10 @@ was asked about, and configuration import (which authorizes only the exact inspe
 Close applies only to the tab its question named, or with the question skipped, to the tab on screen at the click
 (R-453WA, R-M0DN7). It includes a prompt that rewords itself while it is open because the session changed underneath it:
 the answer applies to the wording on screen at the click, never to a state the user was not shown. An accepted gap is
-where a directly integrated agent fails again with the same words on screen: one frame after the change, the answer
-covers the newer failed run, for as long as the question or launcher stays open. This applies to open bulk Stop, Delete,
-and Stop and suspend questions (R-G7ACS), and to an open Replace with launcher before submission (R-2PHC8). When Skip
-session confirmations skips a prompt, the click authorizes only the state the screen showed, under the same guards
+where the same directly integrated agent fails again with the same words on screen: one frame after the change, the
+answer covers the newer failed run, for as long as the question or launcher stays open. This applies to open bulk Stop,
+Delete, and Stop and suspend questions (R-G7ACS), and to an open Replace with launcher before submission (R-2PHC8). When
+Skip session confirmations skips a prompt, the click authorizes only the state the screen showed, under the same guards
 (R-9BG71). The exceptions are work on a Stop target when session confirmations are skipped (R-9BG71), temporary prompt
 attachments removed with their session (R-A24HN), a terminal tab opened too late to be counted where others were shown
 (R-7KJS4), leftover background jobs after the main program exited (R-A4QZ1), processes that ignored hangup after the
@@ -150,6 +152,9 @@ review
 
 On a Codex (Farhelm) resume the supervisor checks the thread, goal state and launch as well (R-D5TWK). Apply this check
 even to an ended session, a bulk request or a Restart that needs no permission to stop work.
+
+The supervisor refuses a Stop, Delete, Restart or Replace from the app, including their variants, if the session's agent
+has changed since the click. This includes each Stop in Stop and suspend. For an agent's request see R-5PPQY.
 
 For an agent Stop card, a displayed zero guards against open tabs, but the displayed status never binds approval to an
 ended agent or a particular failed run (R-1K60C).
@@ -563,15 +568,16 @@ Recheck hosts at reword and dispatch. Never add targets, accept an old answer af
 preference changes alone.
 
 Reword in place on target changes. For environments retain fetched activity and reword on host, phase, launch refusal,
-warning or skip changes. Freeze Stop guards at press and reword. Tab, failed-run or ended-agent changes need a new
-answer even if wording matches. Withhold a host losing a Stop at Confirm. Close without sending when no host remains.
+warning or skip changes. Freeze Stop guards at press and reword. Require a new answer even if the wording matches when
+the tabs or failed run change, the agent ends or runs again, or another agent takes its place. Withhold a host losing a
+Stop at Confirm. Close without sending when no host remains.
 
-Accepted gap: an open bulk Stop, Delete, or Stop and suspend question follows a newer failed run. If it failed with the
-same error text, nothing visible changes, yet Confirm covers it once a reworded frame is on screen (R-45WFZ). Why: open
-bulk questions reword in place the same way for every target change.
+Accepted gap: an open bulk Stop, Delete, or Stop and suspend question follows a newer failed run of the same agent. If
+it failed with the same error text, nothing visible changes, yet Confirm covers it once a reworded frame is on screen
+(R-45WFZ). Why: open bulk questions reword in place the same way for every target change.
 
 A Restart/Replace question (R-4B1FS) does not share this gap: a session whose listed failed run changes, whose agent
-runs again, or that can no longer be started leaves the question with a line on its row.
+runs again or was replaced, or that can no longer be started leaves the question with a line on its row.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_reword_replaces_the_failed_run,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::only_a_refused_read_mark_rewords_the_suspend_question,

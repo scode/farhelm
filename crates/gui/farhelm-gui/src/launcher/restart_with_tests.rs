@@ -156,6 +156,7 @@ fn restart_with_hover_explains_its_sources_other_operation(cx: &mut TestAppConte
                 key: "a".to_owned(),
                 host: 9,
                 guard: farhelm_proto::SessionStopRequest {
+                    expected_agent_instance: None,
                     refuse_if_tabs_open: false,
                     refuse_if_agent_running: false,
                     refuse_if_working: false,
@@ -3909,4 +3910,22 @@ fn a_waiting_restart_with_comes_back_only_through_restart_with(cx: &mut TestAppC
         shown_refusal(cx).as_deref(),
         Some("Not launched. the replace was refused")
     );
+}
+
+/// The replacement can use exactly the same settings. Restart with must
+/// still tell the user to reopen the form, including in the alert after a refused press.
+#[gpui::test]
+fn restart_with_requires_reopening_for_a_replacement(cx: &mut TestAppContext) {
+    let (mut helm, cx) = ready_to_restart(cx);
+    let a = session("a").host(9).tabs(1).agent_instance("second");
+    let mut changes = change(listing_meta(&["a", "b", "c", "d"], 5, false), &[a], &[]);
+    changes.upsert[0].value["host_identity"] = json!("identity9");
+    helm.push(changes);
+    settle(cx);
+    let reason = launch_help(cx).unwrap();
+    assert!(reason.contains("main program was replaced"));
+    assert!(reason.contains("Close this dialog and open Restart with… again."));
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(shown_refusal(cx), Some(format!("Restart error. {reason}")));
+    assert!(restarts(&mut helm, cx).is_empty());
 }

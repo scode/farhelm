@@ -17,12 +17,15 @@
 use farhelm_proto::{SessionInfo, SessionStatus};
 use std::cmp::Reverse;
 
-/// A list, rename or restart can overtake the supervisor's answer.
+/// A list, Rename, Restart or Replace can overtake the supervisor's answer.
 /// Merge only warnings under the connection's cache lock. Never replace
 /// unrelated fields or restore a positive reading from an older reply.
 /// A later authoritative listing can clear a pending warning.
 pub(crate) fn record_permission_warning(cached: &mut SessionInfo, reply: &SessionInfo) {
-    if cached.creation_seq != reply.creation_seq || cached.created_at != reply.created_at {
+    if cached.creation_seq != reply.creation_seq
+        || cached.created_at != reply.created_at
+        || cached.agent_instance != reply.agent_instance
+    {
         return;
     }
     let receipt = reply.permission_summary.and_then(|s| s.listed_generation);
@@ -76,9 +79,13 @@ pub(crate) fn unordered_permissions(
     if previous.creation_seq != reply.creation_seq || previous.created_at != reply.created_at {
         return false;
     }
+    // Replace can repeat the exact same command. Even then the two
+    // agents' status and permission samples have nothing in common.
+    let same_agent = previous.agent_instance == reply.agent_instance;
     // A Rename cannot withdraw a loss that makes Delete ask. A definite
     // answer may have been sampled before that loss (R-PR742).
-    if rename
+    if same_agent
+        && rename
         && reply.status != SessionStatus::Unknown
         && previous.status == SessionStatus::Unknown
         && previous.unknown_authoritative
@@ -88,9 +95,11 @@ pub(crate) fn unordered_permissions(
     }
     let prior_run = previous
         .permission_summary
+        .filter(|_| same_agent)
         .and_then(|s| s.listed_generation);
     let new_run = reply.permission_summary.and_then(|s| s.listed_generation);
-    let different = previous.launch != reply.launch || previous.invocation != reply.invocation;
+    let different =
+        !same_agent || previous.launch != reply.launch || previous.invocation != reply.invocation;
     let old_number = previous.launch_order.generation();
     let new_number = reply.launch_order.generation();
     match (old_number, new_number) {
@@ -99,7 +108,7 @@ pub(crate) fn unordered_permissions(
             // older launch number. Keep the loss with its own flags, but
             // never borrow the older run's command or permission evidence.
             let older = std::mem::replace(reply, previous.clone());
-            if older.status == SessionStatus::Unknown && older.unknown_authoritative {
+            if same_agent && older.status == SessionStatus::Unknown && older.unknown_authoritative {
                 retain_status(&older, reply);
                 reply.unknown_authoritative = true;
             }
@@ -119,7 +128,7 @@ pub(crate) fn unordered_permissions(
                 return false;
             }
         }
-        // Only a successful Restart proves a new launch over an
+        // Only a successful Restart or Replace proves a new launch over an
         // unnumbered terminal row. Even a modern Rename can describe
         // restored backup settings for the same running host (R-6BT3F).
         (None, Some(new)) if (!rename && !unordered) || prior_run.is_some_and(|old| old < new) => {
@@ -135,6 +144,11 @@ pub(crate) fn unordered_permissions(
         }
         (Some(_), None) => reply.launch_order = previous.launch_order,
         _ => {}
+    }
+    // A tie can leave the launch disputed. Keep the reply's agent ID
+    // with its own launch and warnings until a fresh listing settles it.
+    if !same_agent {
+        return true;
     }
     if previous.permission_summary == reply.permission_summary
         && previous.screen_yolo == reply.screen_yolo
@@ -268,8 +282,9 @@ pub fn eviction_victim<'a>(
 }
 
 /// Keep the cached status and its restart flag together when a listing or
-/// mutation reply carries a provisional `Unknown` (R-PR742). Keeping just
-/// `Running` would turn startup back into work for the sound rules (R-36NEP).
+/// mutation reply for the same agent carries a provisional `Unknown`
+/// (R-PR742). Keeping just `Running` would turn startup back into work
+/// for the sound rules (R-36NEP).
 ///
 /// The asymmetry is the protocol's, not this helm's invention.
 /// `SessionStatus::Unknown`'s own contract is explicit that the value means
@@ -298,10 +313,17 @@ pub fn eviction_victim<'a>(
 /// long as the supervisor runs, so "briefly stale" could too. There the `Unknown`
 /// is the truth, and the cached status is what must go: a kept `exited` offers a
 /// Delete that promises nothing is running, which the supervisor keeps refusing.
-pub fn retain_provisional_status(previous: &SessionInfo, incoming: &mut SessionInfo) {
-    if incoming.has_provisional_unknown_status() {
+///
+/// Return whether we kept the previous sample. Only mutation replies
+/// also keep that sample's authoritative mark.
+pub fn retain_provisional_status(previous: &SessionInfo, incoming: &mut SessionInfo) -> bool {
+    if previous.agent_instance == incoming.agent_instance
+        && incoming.has_provisional_unknown_status()
+    {
         retain_status(previous, incoming);
+        return true;
     }
+    false
 }
 
 /// The restart and background flags describe one status sample. Whether a
@@ -324,11 +346,11 @@ fn retain_status(previous: &SessionInfo, incoming: &mut SessionInfo) {
 /// same rules either way, and two copies of them is how the two shapes
 /// come to disagree about what a reply is evidence of.
 ///
-/// Create and Restart can replace the run's permission evidence. Rename
-/// needs the additional protections in [`unordered_permissions`]. All three
+/// Create, Restart and Replace can replace the run's permission evidence. Rename
+/// needs the additional protections in [`unordered_permissions`]. All four
 /// can carry old samples. [`retain_provisional_status`] handles
 /// the status and its flag. Activity age and work-start ordering are the supervisor's
-/// sampler's, and a create/rename/restart reply merely copies
+/// sampler's, and a mutation reply merely copies
 /// whatever the entry happened to hold when it was built — which can be
 /// OLDER than what a `ListSessions` drain already committed here, because
 /// replies and drains race and nothing orders them. (`terminal_missing`
@@ -355,9 +377,12 @@ fn retain_status(previous: &SessionInfo, incoming: &mut SessionInfo) {
 /// hand; writing a synthesized value into the cache would make a guess
 /// indistinguishable from an observation for every later merge.
 pub fn merge_cached_session(previous: &SessionInfo, incoming: &mut SessionInfo) {
-    let provisional = incoming.has_provisional_unknown_status();
-    retain_provisional_status(previous, incoming);
-    if provisional && previous.status == SessionStatus::Unknown && previous.unknown_authoritative {
+    // A status loss belongs to one agent. The activity stamps below
+    // belong to the session, which outlives that agent.
+    if retain_provisional_status(previous, incoming)
+        && previous.status == SessionStatus::Unknown
+        && previous.unknown_authoritative
+    {
         incoming.unknown_authoritative = true;
     }
     incoming.last_activity_at = previous.last_activity_at.max(incoming.last_activity_at);
@@ -452,6 +477,115 @@ mod tests {
             assert_eq!(incoming.status, SessionStatus::Unknown);
             assert!(!incoming.restart_settling);
         }
+    }
+
+    /// A Replace can repeat the same command and still be waiting for
+    /// its first status. Neither a listing nor a mutation should give
+    /// that agent its predecessor's work, failed run or status loss.
+    #[farhelm_testtrace::test]
+    fn provisional_status_never_borrows_from_another_agent() {
+        use farhelm_proto::LaunchOrder::Known;
+
+        let replacement = SessionInfo {
+            agent_instance: Some("next".into()),
+            launch_order: Known(2),
+            status: SessionStatus::Unknown,
+            ..crate::rest_harness::session("s1", 100)
+        };
+        for status in [
+            SessionStatus::Unknown,
+            SessionStatus::Running,
+            SessionStatus::Error {
+                detail: "failed".into(),
+                failed_run: Some(farhelm_proto::FailedRun::Id([1; 16])),
+                agent_ended: false,
+            },
+        ] {
+            let previous = SessionInfo {
+                launch_order: Known(1),
+                unknown_authoritative: status == SessionStatus::Unknown,
+                restart_settling: status == SessionStatus::Running,
+                has_background_work: true,
+                background_work_unknown: true,
+                status,
+                ..crate::rest_harness::session("s1", 100)
+            };
+            let mut listing = replacement.clone();
+            retain_provisional_status(&previous, &mut listing);
+            assert_eq!(listing, replacement);
+            let mut reply = replacement.clone();
+            unordered_permissions(&previous, &mut reply, false, false);
+            merge_cached_session(&previous, &mut reply);
+            assert_eq!(reply, replacement);
+        }
+    }
+
+    /// A Rename sampled before Replace can report authoritative loss,
+    /// but only its title still applies. In the other order a definite
+    /// new sample must clear that loss even if it comes from Rename.
+    #[farhelm_testtrace::test]
+    fn a_late_rename_cannot_report_loss_for_the_replacement() {
+        use farhelm_proto::LaunchOrder::Known;
+
+        let lost = SessionInfo {
+            title: "renamed".into(),
+            agent_instance: Some("earlier".into()),
+            launch_order: Known(2),
+            status: SessionStatus::Unknown,
+            unknown_authoritative: true,
+            background_work_unknown: true,
+            screen_yolo: true,
+            ..crate::rest_harness::session("s1", 100)
+        };
+        let current = SessionInfo {
+            agent_instance: Some("next".into()),
+            launch_order: Known(3),
+            ..crate::rest_harness::session("s1", 100)
+        };
+        let mut late = lost.clone();
+        merge_renamed_session(&current, &mut late);
+        assert_eq!(
+            late,
+            SessionInfo {
+                title: lost.title.clone(),
+                ..current.clone()
+            }
+        );
+        let mut fresh = current.clone();
+        merge_renamed_session(&lost, &mut fresh);
+        assert_eq!(fresh, current);
+        record_permission_warning(&mut fresh, &lost);
+        assert_eq!(fresh, current);
+    }
+
+    /// A launch number alone cannot order two agents after a rollback.
+    /// Even identical settings leave a dispute, and neither agent can
+    /// supply the other's screen warning or status pending a fresh list.
+    #[farhelm_testtrace::test]
+    fn a_tied_launch_keeps_the_incoming_agent_and_disputes_the_launch() {
+        use farhelm_proto::LaunchOrder::{Disputed, Known};
+
+        let previous = SessionInfo {
+            launch_order: Known(2),
+            screen_yolo: true,
+            ..crate::rest_harness::session("s1", 100)
+        };
+        let next = SessionInfo {
+            agent_instance: Some("next".into()),
+            launch_order: Known(2),
+            status: SessionStatus::Unknown,
+            ..crate::rest_harness::session("s1", 100)
+        };
+        let mut reply = next.clone();
+        assert!(unordered_permissions(&previous, &mut reply, false, true));
+        merge_cached_session(&previous, &mut reply);
+        assert_eq!(
+            reply,
+            SessionInfo {
+                launch_order: Disputed(Some(2)),
+                ..next
+            }
+        );
     }
 
     /// A provisional mutation can predate a listing that established status loss.

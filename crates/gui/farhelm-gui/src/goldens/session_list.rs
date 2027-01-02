@@ -1024,7 +1024,7 @@ fn stage_deleting_rows(_: &Entity<SessionList>, state: &SceneState, _: &mut Wind
         return;
     };
     let start = |key: &str, cx: &mut App| {
-        let command = crate::session_list::delete::command(key, DeleteGuard::Unconditional)
+        let command = crate::session_list::delete::command(key, DeleteGuard::Unconditional, None)
             .expect("the fixture can build the Delete command");
         operations
             .update(cx, |operations, cx| {

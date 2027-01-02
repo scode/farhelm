@@ -220,22 +220,23 @@ impl Asked {
 
 // ---- Sending and settling ---------------------------------------------------------------------------------------
 
-/// A connected session Delete can only stop the failed run the row showed. A separate whole-environment
+/// A connected session Delete keeps the displayed agent and any failed run. A separate whole-environment
 /// confirmation authorizes destroying even unlisted sessions and makes no promise about any single run.
 pub(crate) fn command(
     session: &str,
     lane: Lane,
     failed_run: Option<FailedRun>,
+    agent: Option<&str>,
 ) -> Result<Command, PathError> {
-    let (flag, run) = match lane {
-        Lane::Session => ("delete_environment_session", failed_run),
-        Lane::Whole => ("delete_sandbox", None),
+    let (flag, run, agent) = match lane {
+        Lane::Session => ("delete_environment_session", failed_run, agent),
+        Lane::Whole => ("delete_sandbox", None, None),
     };
     let path = ApiPath::api(&["sessions", session])?.with_query(&[(flag, "true")])?;
     Ok(Command::new(
         Work::EnvironmentDelete,
         Method::Delete,
-        delete::with_failed_run(path, run)?,
+        delete::with_target(path, run, agent)?,
         None,
         format!("DELETE /api/sessions/[session]?{flag}=true"),
     ))
@@ -291,7 +292,12 @@ pub(super) fn start(
     let labels = delete_notice::Labels::capture(&frozen.key, Some(&frozen.source), cx);
     super::start_request(
         &OpKey::session(&frozen.key),
-        command(&frozen.key, asked.lane, frozen.guard.failed_run()),
+        command(
+            &frozen.key,
+            asked.lane,
+            frozen.guard.failed_run(),
+            frozen.source.agent_instance.as_deref(),
+        ),
         cx,
         move |settled, cx| {
             let carries_on = settle(frozen, asked, again, labels, settled, cx);
@@ -369,6 +375,7 @@ fn settle(
         }
     } else if asked.lane == Lane::Session
         && refusal.has(HelmMarker::EnvironmentUnasked)
+        && frozen.source.still_current(&frozen.key, cx)
         && !settled.user_moved_on
         && let Some(again) = again
     {

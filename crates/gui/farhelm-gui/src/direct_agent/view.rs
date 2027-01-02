@@ -238,7 +238,11 @@
 //! a note says that it was not added ([`LATE_PASTE_TEXT`], R-5W6NH). [`WaitingPaste`] tracks the paste for the note.
 //! Even if editing resumes before the read answers, the editor gives it up ([`TextInputState::abandon_paste`]).
 //!
-//! Only a paste the lock itself cut off gets the note, one that would still have landed at that moment. A paste the
+//! A reconnect can skip the exit entirely. A changed run cuts off the same reads even if the editor never closed.
+//! When a new view takes over, the old one leaves its note on the session's attachment strip. If the
+//! clipboard hasn't answered yet, the UI session takes over the wait for that note. A reset cancels it.
+//!
+//! Only a paste that would still have landed when cut off gets the note. A paste the
 //! user had already given up, by typing or moving the caret, is dropped silently as in an open editor, and so is one
 //! whose read failed or found nothing (R-3FK26).
 //!
@@ -1586,10 +1590,9 @@ pub(crate) const ATTACHMENT_NOTE_ID: &str = "direct-agent-attachment-note";
 pub(crate) const ATTACHMENT_NOTE_ROW_ID: &str = "direct-agent-attachment-note-row";
 pub(crate) const LATE_PASTE_ID: &str = "direct-agent-late-paste";
 pub(crate) const LATE_PASTE_ROW_ID: &str = "direct-agent-late-paste-row";
-/// Text pasted into the prompt editor reached it only after it became read-only (R-5W6NH). It does not say that the
+/// A lock or a change of run overtook a paste (R-5W6NH). The note doesn't say the
 /// text is still on the clipboard, since the user may have copied something else meanwhile.
-pub(crate) const LATE_PASTE_TEXT: &str =
-    "The prompt box became read-only before your paste finished, so the text wasn't added.";
+pub(crate) const LATE_PASTE_TEXT: &str = "The agent stopped or the prompt box became read-only before your paste finished. The text wasn't added.";
 pub(crate) const STATUS_ID: &str = "direct-agent-status";
 pub(crate) const NEW_LINES_ID: &str = "direct-agent-new-lines";
 pub(crate) const ENDED_ID: &str = "direct-agent-ended";
@@ -1740,6 +1743,9 @@ pub(crate) struct UnavailableMessage {
     pub(crate) files: usize,
     pub(crate) delivery: Delivery,
     pub(crate) first: bool,
+    /// An earlier agent's first message keeps its own delivery status,
+    /// even if the current launch has a first message too.
+    pub(crate) earlier: bool,
 }
 
 /// A put-back note can outlive an edit replacing every word. Only the
@@ -1784,6 +1790,7 @@ pub(crate) fn unavailable_messages(
                 Delivery::Draft
             },
             first: false,
+            earlier: false,
         });
     }
 
@@ -1802,7 +1809,24 @@ pub(crate) fn unavailable_messages(
                 Delivery::Uncertain
             },
             first: true,
+            earlier: false,
         });
+    }
+    if let Some(queue) = &queue {
+        for (index, copy) in queue.earlier.iter().enumerate() {
+            messages.push(UnavailableMessage {
+                id: format!("earlier-{index}"),
+                text: copy.text.clone(),
+                files: 0,
+                delivery: if copy.not_sent {
+                    Delivery::NotSent
+                } else {
+                    Delivery::Uncertain
+                },
+                first: true,
+                earlier: true,
+            });
+        }
     }
     if let Some(outbox) = &outbox {
         for entry in &outbox.entries {
@@ -1823,6 +1847,7 @@ pub(crate) fn unavailable_messages(
                     Delivery::Uncertain
                 },
                 first: false,
+                earlier: false,
             });
         }
     }
@@ -1837,6 +1862,7 @@ pub(crate) fn unavailable_messages(
                     files: prompt.attachments.len(),
                     delivery: Delivery::Uncertain,
                     first: false,
+                    earlier: false,
                 });
             }
         }
@@ -1845,6 +1871,19 @@ pub(crate) fn unavailable_messages(
 }
 
 impl SessionOutbox {
+    /// Detach all clones in the retiring view. Only the messages and their
+    /// local chip names can survive into the new snapshot. The answers to
+    /// interrupted actions belong to the old agent alone.
+    pub(crate) fn replaced(&mut self) {
+        let mut outbox = self.outbox.take();
+        outbox.replaced();
+        *self = Self {
+            outbox: Rc::new(RefCell::new(outbox)),
+            recall: Rc::new(RefCell::new(self.recall.take())),
+            actions: Default::default(),
+        };
+    }
+
     /// Takeover can reach a session even while its editor is unmounted.
     pub(crate) fn return_held(&self) -> bool {
         self.outbox.borrow_mut().return_held()
@@ -2515,12 +2554,22 @@ enum AttachmentRefusal {
     Limit(String),
 }
 
+/// Where a read can still report after the editor is gone. The UI session
+/// can reset while the other program is answering a clipboard request.
+struct ReplacedPaste {
+    owner: gpui::EntityId,
+    session: String,
+}
+
 /// An ordinary paste whose text may still be on its way. Keep it so the user can be told when the editor turns
 /// read-only meanwhile (the module docs, "A paste that comes too late"). Only the newest is kept. Pasting
 /// again gives up the older paste's claim to a note. So when the agent closes with two pastes on their way and the newer
 /// one brings no text, nothing says that the older one's text was dropped.
 struct WaitingPaste {
     target: PasteTarget,
+    /// A replacement can retire the view before the clipboard answers. Give
+    /// the pending read its own route to the new view's strip then (R-5W6NH).
+    replaced: Rc<Cell<Option<ReplacedPaste>>>,
     /// The view has handed the text back, and the editor's own read is the one still waiting. The task watches for that
     /// read's turn ([`DirectAgentView::editor_read_answered`]). `None` while the view's own read waits.
     with_editor: Option<Task<()>>,
@@ -3180,6 +3229,8 @@ impl gpui::EventEmitter<PaneMeasured> for DirectAgentView {}
 
 /// A directly integrated agent's main surface. See the module docs.
 pub struct DirectAgentView {
+    /// Fixed for the view's whole lifetime, including reconnects. A replacement gets a new view.
+    agent_instance: Option<String>,
     target: DirectAgentTarget,
     hold: Option<NoticeHold>,
     metrics: CellMetrics,
@@ -3313,7 +3364,7 @@ pub struct DirectAgentView {
     /// only one can say whether the editor still holds focus, or give up what the editor is still reading. Kept apart
     /// from [`Self::waiting_paste`], because the editor can still wait for a paste the view no longer remembers.
     paste_window: Option<AnyWindowHandle>,
-    /// The editor turned read-only before a paste's text arrived ([`LATE_PASTE_TEXT`]). Apart from
+    /// The editor lost a pending paste to a lock or a change of run ([`LATE_PASTE_TEXT`]). Apart from
     /// [`Self::attachment_refusal`], because only a later offer or a submission may replace that one (R-1S9PD). Goes
     /// on Restart or the next edit, paste or prompt. Replace can fail before the user sees the note.
     late_paste: bool,
@@ -3534,6 +3585,7 @@ impl DirectAgentView {
         } = drafts::outbox(&target.session, cx);
         actions.borrow_mut().remount();
         let mut view = DirectAgentView {
+            agent_instance: session::listed_agent(&target.session, cx).flatten(),
             frame: chrome::frame_color(&target.session, cx),
             experimental: is_experimental(&target.session, cx),
             agent: agent_origin(&target.session, cx)
@@ -3673,6 +3725,20 @@ impl DirectAgentView {
     }
 
     // ---- What the session view and the set ask ---------------------------------------------------------------------
+
+    /// Every snapshot must come from this agent, including the first snapshot on a reconnect.
+    pub(crate) fn agent_instance(&self) -> Option<&str> {
+        self.agent_instance.as_deref()
+    }
+
+    /// A replacement shares the session's draft and uploads. Detach this view from the queue before
+    /// retiring it, so retirement can't interrupt work the session still owns.
+    pub(crate) fn retire_replaced(&mut self, cx: &mut Context<Self>) {
+        if !self.retired {
+            self.agent_replaced(cx);
+            self.retire(cx);
+        }
+    }
 
     /// The surface's focus handle, for the focus coordinator, as an attached terminal's is: the session view makes it
     /// home and passes it to [`focus::choose_terminal`]. Focus goes on to the editor, an engaged form or the
@@ -4367,6 +4433,7 @@ impl DirectAgentView {
             return;
         };
         let (handle, mut events) = open(DirectAgentAttach {
+            agent_instance: self.agent_instance.clone(),
             session: self.target.session.clone(),
             lease: self.target.lease.clone(),
         });
@@ -4395,6 +4462,10 @@ impl DirectAgentView {
     /// protocol fault or retirement dropped the handle. As for the terminal, the handle tells this stream's events
     /// from a later one's, because a fault drops it only from inside this delivery.
     fn deliver(&mut self, batch: Vec<DirectAgentEvent>, cx: &mut Context<Self>) -> bool {
+        // A late batch mustn't settle the successor's outbox or clear its draft.
+        if self.retired {
+            return false;
+        }
         let warned = drafts::replacement_loss(&self.target.session, cx);
         for event in batch {
             if self.handle.is_none() {
@@ -4555,6 +4626,9 @@ impl DirectAgentView {
                     .run
                     .is_none_or(|run| run.check(Some(snapshot.run)).is_ok());
                 if !same_run {
+                    // A reconnect can miss the exit and go straight from one
+                    // writable prompt to another, with the same editor and caret.
+                    self.cut_off_paste(cx);
                     self.offline_stop = OfflineStop::default();
                     self.offline_warning = None;
                     self.unanswered = None;
@@ -5363,6 +5437,33 @@ impl DirectAgentView {
         }
         self.open(cx);
         cx.notify();
+    }
+
+    /// Before retiring the view, leave ordinary files on the queue and recordings on
+    /// their bar. Only the UI session can still need a pending clipboard read, to report dropped text.
+    /// Neither this editor nor a queued Send belongs to the new agent.
+    fn agent_replaced(&mut self, cx: &mut Context<Self>) {
+        self.interrupt_voice(Stopped::AgentEnded, cx);
+        let id = cx.entity_id();
+        self.attachments
+            .update(cx, |queue, cx| queue.detach_view(id, cx));
+        let was_late = self.late_paste;
+        self.close_editor(cx);
+        let key = self.target.session.clone();
+        if self.late_paste && !was_late {
+            attachments::paste_cut_off(key, cx);
+        } else if let Some(waiting) = self.waiting_paste.take().filter(|waiting| waiting.cut_off)
+            && let Some(read) = self.paste.take()
+            && let Some(owner) = session::current_ui_session(cx)
+        {
+            // A failed read gets no note. Wait only for the result, without
+            // keeping the view alive or letting a retired editor accept input.
+            waiting.replaced.set(Some(ReplacedPaste {
+                owner,
+                session: key,
+            }));
+            session::finish_replaced_paste(read, cx);
+        }
     }
 
     /// The session retired or went away: close the stream and open no other. The transcript stays drawn.
@@ -7333,6 +7434,10 @@ impl DirectAgentView {
     /// Save ranges already measured in the new text. Restoring a prompt and
     /// inserting a voice instruction both supply their own ranges.
     fn keep_current_ranges(&self, cx: &mut App) {
+        // An editor notification can survive the frame that drew the old conversation.
+        if self.retired {
+            return;
+        }
         let draft = self
             .history
             .as_ref()
@@ -8814,8 +8919,10 @@ impl DirectAgentView {
             self.late_paste = false;
         }
         self.paste_window = Some(window.window_handle());
+        let replaced = Rc::new(Cell::new(None));
         self.waiting_paste = Some(WaitingPaste {
             target: target.clone(),
+            replaced: replaced.clone(),
             with_editor: None,
             cut_off,
             text_only: false,
@@ -8827,6 +8934,18 @@ impl DirectAgentView {
                 earlier.await;
             }
             let item = read.await;
+            if let Some(report) = replaced.take() {
+                if let Ok(Some(item)) = item
+                    && matches!(attachments::classify(&item), Paste::Text(_))
+                {
+                    let _ = cx.update(|_, cx| {
+                        if session::current_ui_session(cx) == Some(report.owner) {
+                            attachments::paste_cut_off(report.session, cx);
+                        }
+                    });
+                }
+                return;
+            }
             let _ = view.update_in(cx, |view, window, cx| match item {
                 Ok(Some(item)) => view.composer_pasted(&target, &item, window, cx),
                 // A failed read is silent, as every clipboard failure is (R-3FK26).
@@ -8887,6 +9006,16 @@ impl DirectAgentView {
     ///
     /// A paste an earlier lock has already cut off keeps waiting for its text, and so for its note.
     fn close_editor(&mut self, cx: &mut Context<Self>) {
+        self.cut_off_paste(cx);
+        if let Some(composer) = &self.composer {
+            composer.state.set_read_only(true, cx);
+        }
+    }
+
+    /// Abandon both stages even if a fresh snapshot keeps the editor open.
+    /// The first read may still have to tell us whether to show a note. The
+    /// second can edit the field on its own, so invalidate it in Kit too.
+    fn cut_off_paste(&mut self, cx: &mut Context<Self>) {
         if let Some(window) = self.paste_window.take()
             && let Some(composer) = &self.composer
         {
@@ -8907,9 +9036,6 @@ impl DirectAgentView {
                     self.waiting_paste = Some(waiting);
                 }
             }
-        }
-        if let Some(composer) = &self.composer {
-            composer.state.set_read_only(true, cx);
         }
     }
 
@@ -9002,6 +9128,9 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.retired {
+            return;
+        }
         let waiting = self.take_waiting_paste(target);
         let text_only = waiting.as_ref().is_some_and(|waiting| waiting.text_only);
         match attachments::classify(item) {
@@ -9046,6 +9175,9 @@ impl DirectAgentView {
     /// A clipboard read started on a read-only editor can't add files after Replace fails.
     /// The live refusal would now be misleading, so explain what happened to this particular paste.
     fn offer_paste(&mut self, offered: Vec<Offered>, read_only: bool, cx: &mut Context<Self>) {
+        if self.retired {
+            return;
+        }
         if read_only && !self.editor_locked(cx) {
             self.refuse_attachment(AttachmentRefusal::ReadOnlyPaste, cx);
         } else {

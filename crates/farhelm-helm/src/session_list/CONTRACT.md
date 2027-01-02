@@ -128,13 +128,16 @@ to a supervisor.
   disqualified outright (accepted gap).
 - R-2VW0Z: The helm carries `terminal_missing` through its session cache into the app's session row; older cached rows
   decode it as false until refreshed.
-- R-PR742: For a provisional `unknown` reply the helm keeps the status, restart and background work flags it has for
-  that row (and, for a mutation reply, also keeps a cached authoritative `unknown` mark) and otherwise updates the row
-  subject to R-86HKJ and R-TA3J8. Even a definite Rename reply keeps a cached authoritative `unknown` and its flags. An
-  authoritative `unknown`, from a permanently refused host, an unreadable later host or launch folder, another agent's
-  later launch or a conflict at the recorded launch (cases in R-6EKEX), or a later launch of the session's own directly
-  integrated agent awaiting its first state (R-N0Z5E), replaces them all. A provisional `unknown` listing clears a
-  cached authoritative mark, and after a disconnect an identity-less host has none to keep.
+- R-PR742: For the same agent, on a provisional `unknown` reply the helm keeps the status, restart and background work
+  flags it has for that row (and, for a mutation reply, also keeps a cached authoritative `unknown` mark) and otherwise
+  updates the row subject to R-86HKJ and R-TA3J8. Even a definite Rename reply keeps a cached authoritative `unknown`
+  and its flags. An authoritative `unknown`, from a permanently refused host, an unreadable later host or launch folder,
+  another agent's later launch or a conflict at the recorded launch (cases in R-6EKEX), or a later launch of the
+  session's own directly integrated agent awaiting its first state (R-N0Z5E), replaces them all. A provisional `unknown`
+  listing clears a cached authoritative mark, and after a disconnect an identity-less host has none to keep. When a
+  listing names a different agent, take its status, flags and failed run as they are. Do the same for a mutation reply
+  unless it carries an older launch number. From another agent's older mutation reply keep only a Rename's title and the
+  session's recency maxima (R-86HKJ), even on authoritative `unknown`.
 - R-BW23J: A cached row offering Resume that its stored launch's restart-compatibility check refuses (old Grok) is
   served as `not_captured`; the stored row is unchanged.
 - R-66338: Listing and detail rows carry `blocked: bool`, read with the other viewer state; the mark never changes
@@ -169,17 +172,19 @@ to a supervisor.
 - R-MCBY4: `PUT /api/sessions/{id}/mute` takes an explicit mute or unmute action, resolves ownership without contacting
   the host, and muting an already-muted session keeps its deadline.
 - R-7MAKJ: `POST /api/sessions/{id}/attention` takes kind `switch` or `interaction` and an optional `age_ms` of at most
-  a minute; it is helm-local, and only a switch clears the blocked mark.
+  a minute. It is helm-local. Only a switch clears a blocked mark, and only for the agent on the chosen row.
 - R-BNZR6: The attention route accepts a retired containerized session, unlike the seen route, since a switch is its
   only way to clear a blocked mark short of Delete.
 
 **Blocked marks**
 
-- R-13P8M: `farhelm agent notify` upserts the blocked row; a host keeps only its `LIST_SESSIONS_CAP` newest marks
-  because the session id comes from an untrusted supervisor.
+- R-13P8M: `farhelm agent notify` upserts the blocked row with the reporting agent's ID and launch number unless another
+  agent is known to have a later launch. A host keeps only its `LIST_SESSIONS_CAP` newest marks because the session id
+  comes from an untrusted supervisor.
 - R-X79PX: The blocked mark clears on user-produced terminal input (including a forwarded direct-agent prompt,
   retraction, answer, stop, clear or manual compaction even if later refused), a successful Stop or Restart, confirmed
-  Delete, Replace's source removal, and accepted listings (list in detail).
+  Delete, Replace's source removal, and accepted listings (including another agent from a later launch, cases in
+  detail).
 
 **Notification read marks**
 
@@ -389,6 +394,10 @@ test:crates/farhelm-helm/src/store.rs::mutation_cache_takes_current_terminal_ava
 
 ### R-PR742: The helm keeps the prior status for a provisional `unknown`
 
+Status belongs to an agent. Only merge it as described below when the agent IDs agree. Otherwise use the incoming row's
+status, flags and failed run, even for provisional `unknown`, unless the mutation reply predates the cached agent
+(R-86HKJ). Even authoritative loss of the earlier agent says nothing about the new one.
+
 Beyond R-GPJJR (a reloaded live terminal reports provisional `unknown` until fresh status evidence): the helm retains
 the prior status, `restart_settling`, `has_background_work` and `background_work_unknown` from its per-host cache for a
 provisional `unknown` reply, if it has one, and otherwise updates the row subject to R-86HKJ and R-TA3J8. A mutation
@@ -556,9 +565,12 @@ enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::mute_route_shares_s
 
 ### R-7MAKJ: The attention route
 
-The body is `{"kind": "switch" | "interaction"}` with an optional `age_ms`: how long ago the user acted, at most a
-minute and refused beyond, which dates the awareness it records. The route is helm-local, so the field needs no protocol
-bump; like the seen route it resolves ownership without contacting the host.
+The body takes `kind` and an optional `age_ms` dating the user's action. Refuse ages over one minute. Like the seen
+route it resolves ownership without contacting the host.
+
+For `switch`, the app sends the waiting row's `agent_instance`, omitted for the session's first agent. Compare it with
+the reporting agent in the transaction that clears the mark. Replace can change the agent under the same session ID
+while the switch is on its way. For `interaction` the app omits the field and the mark stays put.
 
 enforced_by: test:crates/farhelm-helm/src/attention.rs::a_switch_clears_the_mark_and_an_interaction_does_not,
 test:crates/farhelm-helm/src/attention.rs::attention_to_an_unknown_session_is_not_found, review
@@ -595,7 +607,9 @@ Beyond R-KAMR0 (the product's clearing rules), the clearing paths are:
 2. A successful Stop or Restart.
 3. Confirmed Delete and Replace's removal of its source.
 4. Each accepted listing on the current connection, which clears a session reported ended or, when the listing is not
-   truncated, one it does not contain.
+   truncated, one it does not contain. A listing showing a different agent clears the mark only for a known launch
+   number higher than the mark's. A mark without a number predates any known number. An older listing, even one showing
+   an exit, can arrive after the new agent has already reported.
 
 The attention route's switch (R-7MAKJ) clears it too.
 

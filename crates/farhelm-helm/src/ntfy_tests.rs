@@ -22,6 +22,7 @@ const SESSION: &str = "sess-alerted";
 /// A waiting spell of [`SESSION`] titled [`TITLE`] that settled just now, for queueing a waiting alert directly.
 fn settled_now() -> Settled {
     Settled {
+        agent_instance: None,
         id: SESSION.into(),
         title: TITLE.into(),
         since: Instant::now(),
@@ -31,6 +32,8 @@ fn settled_now() -> Settled {
 /// Pure evidence with a distinct title makes accidental id/body substitution visible.
 fn observation(id: &str, status: SessionStatus) -> Observation {
     Observation {
+        agent_instance: None,
+        launch: farhelm_proto::LaunchOrder::Known(1),
         id: id.into(),
         title: format!("title {id}"),
         status,
@@ -1386,6 +1389,7 @@ async fn blocked_alerts_follow_their_switch_and_carry_the_reason() {
     let host = harness.store.list_hosts().await.unwrap()[0].id;
     harness.state.ntfy.enqueue_blocked(
         SessionKey::new(host, SESSION),
+        None,
         TITLE.into(),
         "deploy: no credentials".into(),
         Instant::now(),
@@ -1410,6 +1414,7 @@ async fn blocked_alerts_follow_their_switch_and_carry_the_reason() {
         .unwrap();
     harness.state.ntfy.enqueue_blocked(
         SessionKey::new(host, SESSION),
+        None,
         TITLE.into(),
         "deploy: no credentials".into(),
         Instant::now(),
@@ -1744,7 +1749,12 @@ async fn a_blocked_alert_names_the_session_by_its_cached_title_or_else_its_id() 
     for session_id in ["local-live", "never-listed"] {
         let outcome = handler
             .handle(
-                AgentOrigin { host, connection },
+                AgentOrigin {
+                    host,
+                    connection,
+                    agent_instance: None,
+                    generation: 0,
+                },
                 session_id,
                 AgentVerb::Notify {
                     reason: "deploy: no credentials".into(),
@@ -1816,7 +1826,12 @@ async fn a_notify_from_an_unrepresentable_session_id_marks_nothing_and_sends_no_
         async move {
             handler
                 .handle(
-                    AgentOrigin { host, connection },
+                    AgentOrigin {
+                        host,
+                        connection,
+                        agent_instance: None,
+                        generation: 0,
+                    },
                     &session_id,
                     AgentVerb::Notify {
                         reason: "deploy: no credentials".into(),
@@ -1880,6 +1895,134 @@ async fn a_notify_from_an_unrepresentable_session_id_marks_nothing_and_sends_no_
     );
 }
 
+/// A replacement can get as far as asking for help while the helm still sees its predecessor. The first
+/// report must replace the old mark and alert. An old listing, a late report, a Stop reply or a delayed
+/// clear from typing or switching to the old agent must leave both alone.
+#[farhelm_testtrace::test]
+async fn a_replacement_can_notify_before_the_host_lists_it() {
+    use crate::agent_requests::{AgentOrigin, HelmAgentRequests};
+    use farhelm_proto::{AgentOutcome, AgentVerb, ErrorKind, LaunchOrder};
+
+    let server = stand_in(Answer::Success).await;
+    let harness = FleetBuilder::new()
+        .await
+        .ntfy_client(client())
+        .local(HostScript {
+            identity: Some("identity-local".into()),
+            sessions: vec![SessionInfo {
+                launch_order: LaunchOrder::Known(1),
+                ..session(SESSION, 30)
+            }],
+            ..HostScript::default()
+        })
+        .await
+        .start()
+        .await;
+    let host = crate::rest_harness::local_id(&harness.store).await;
+    harness.await_refreshed(host).await;
+    save_grace(&harness, &server, unreachable_grace()).await;
+    let key = SessionKey::new(host, SESSION);
+    let old = AgentOrigin {
+        host,
+        connection: harness
+            .manager
+            .status(host)
+            .unwrap()
+            .client
+            .unwrap()
+            .connection_id(),
+        agent_instance: None,
+        generation: 1,
+    };
+    let successor = AgentOrigin {
+        agent_instance: Some("00000000-0000-4000-8000-000000000002"),
+        generation: 2,
+        ..old
+    };
+    let handler = HelmAgentRequests::for_state(&harness.state);
+    let notify = || AgentVerb::Notify {
+        reason: "need a decision".into(),
+    };
+    let held_agent = || {
+        harness.state.ntfy.attention().held[&(key.clone(), Kind::Blocked)]
+            .alert
+            .agent_instance
+            .clone()
+    };
+    let report = async |origin: AgentOrigin<'_>, count| {
+        let outcome = handler.handle(origin, SESSION, notify()).await;
+        assert!(matches!(outcome, AgentOutcome::Ok { .. }), "{outcome:?}");
+        taken(&harness, count).await;
+        assert_eq!(held_agent().as_deref(), origin.agent_instance);
+    };
+    report(old, 1).await;
+    // Hold the input task's clear across Replace. The switch took place on the same
+    // row, but its request hasn't even reached the helm yet.
+    let input = harness.store.input_clear(&key).unwrap();
+    let path = format!(
+        "/api/sessions/{}/attention",
+        harness.session_ref(host, SESSION)
+    );
+    let switch = |agent: Option<&str>| {
+        let body = serde_json::json!({"kind": "switch", "agent_instance": agent});
+        harness.router().oneshot(request("POST", &path, body))
+    };
+    report(successor, 2).await;
+    assert!(
+        !crate::attention::clear(
+            &harness.store,
+            harness.manager.events(),
+            &harness.state.ntfy,
+            &key,
+            input,
+        )
+        .await
+        .unwrap()
+    );
+    assert_eq!(
+        switch(old.agent_instance).await.unwrap().status(),
+        StatusCode::OK
+    );
+    assert_eq!(held_agent().as_deref(), successor.agent_instance);
+    harness.fleet.edit(host, |script| {
+        script.sessions[0].status = SessionStatus::Exited { exit_code: Some(0) };
+    });
+    harness.refresh_to_completion(host).await;
+    let listed = harness
+        .store
+        .cached_session(host, SESSION)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(listed.status.has_ended() && listed.agent_instance.is_none());
+    crate::attention::clear_stopped_agent(&harness.state, &key, None).await;
+    let outcome = handler.handle(old, SESSION, notify()).await;
+    assert!(
+        matches!(
+            outcome,
+            AgentOutcome::Err {
+                kind: ErrorKind::Conflict,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    let marks = harness
+        .store
+        .blocked_agents(std::slice::from_ref(&key))
+        .await
+        .unwrap();
+    assert_eq!(marks[&key].as_deref(), successor.agent_instance);
+    assert_eq!(held_agent().as_deref(), successor.agent_instance);
+    assert_eq!(
+        switch(successor.agent_instance).await.unwrap().status(),
+        StatusCode::OK
+    );
+    assert!(!harness.store.may_be_blocked(&key));
+    assert!(!holds(&harness, host, SESSION, Kind::Blocked));
+    nothing_sent(&server);
+}
+
 /// A notify whose answer is dropped while its mark is being written must still finish the report. The helm's relay
 /// client cancels a non-mutating verb's answer when the supervisor connection is withdrawn, and the mark's transaction
 /// commits on the blocking pool regardless; when the steps after it ran inline, that drop left the mark stored with no
@@ -1917,7 +2060,12 @@ async fn a_notify_dropped_while_its_mark_is_written_still_finishes_the_report() 
         .and_then(|status| status.client)
         .expect("the premise: the local host is connected")
         .connection_id();
-    let origin = AgentOrigin { host, connection };
+    let origin = AgentOrigin {
+        host,
+        connection,
+        agent_instance: None,
+        generation: 0,
+    };
     let handler: std::sync::Arc<dyn AgentRequestHandler> =
         HelmAgentRequests::for_state(&harness.state);
     let notify = || AgentVerb::Notify {
@@ -2013,6 +2161,7 @@ const GRACE: Duration = Duration::from_secs(10);
 /// say which they were.
 fn alert(host: HostId, id: &str, kind: AlertKind, started_at: Instant) -> Alert {
     Alert {
+        agent_instance: None,
         key: SessionKey::new(host, id),
         title: format!("title {id}"),
         kind,
@@ -2049,6 +2198,68 @@ fn bodies(alerts: Vec<Alert>) -> Vec<String> {
 /// sent if nothing were withdrawn in between.
 fn due_bodies(attention: &mut Attention, now: Instant) -> Vec<String> {
     bodies(std::iter::from_fn(|| attention.take_due(now)).collect())
+}
+
+/// A session can change agents without ever leaving Waiting. Even if the replacement first reads Unknown,
+/// end the old spell immediately and settle the new agent's wait from its own first Waiting reading.
+#[farhelm_testtrace::test]
+fn replacement_starts_a_fresh_waiting_spell() {
+    for first in [SessionStatus::Unknown, SessionStatus::Waiting] {
+        let now = Instant::now();
+        let mut policy = Policy::default();
+        let old = [observation("s", SessionStatus::Waiting)];
+        assert!(policy.observe(&old, now, true).is_empty(), "baseline");
+        let mut next = observation("s", first);
+        next.agent_instance = Some("next".into());
+        let arrived = now + SETTLE;
+        assert!(
+            policy
+                .observe(std::slice::from_ref(&next), arrived, true)
+                .is_empty()
+        );
+        assert_eq!(policy.take_ended(), [("s".into(), None)]);
+        let start = if next.status == SessionStatus::Waiting {
+            arrived
+        } else {
+            arrived + SETTLE
+        };
+        next.status = SessionStatus::Waiting;
+        let list = [next];
+        assert!(policy.observe(&list, start, true).is_empty());
+        let settled = policy.observe(&list, start + SETTLE, true);
+        assert_eq!(settled.len(), 1);
+        assert_eq!(settled[0].agent_instance.as_deref(), Some("next"));
+        assert_eq!(settled[0].since, start);
+        assert!(policy.take_ended().is_empty());
+    }
+}
+
+/// The mark or spell can change hands before the old withdrawal arrives. The new alert gets its own
+/// grace period, and a queued copy of the old alert cannot displace it after the withdrawal.
+#[farhelm_testtrace::test]
+fn a_late_withdrawal_preserves_the_replacement_alert_and_deadline() {
+    let start = Instant::now();
+    let later = start + Duration::from_secs(1);
+    let key = SessionKey::new(1, "s");
+    for kind in [Kind::Blocked, Kind::Waiting] {
+        let report = |at| match kind {
+            Kind::Blocked => blocked("s", "help", at),
+            Kind::Waiting => waiting("s", at),
+        };
+        let mut attention = Attention::default();
+        assert!(attention.admit(report(start), start, GRACE).is_none());
+        assert_eq!(attention.next_due(), Some(start + GRACE));
+        let mut next = report(later);
+        next.agent_instance = Some("next".into());
+        assert!(attention.admit(next, later, GRACE).is_none());
+        assert_eq!(attention.next_due(), Some(later + GRACE));
+        attention.cancel(&key, kind, None, later);
+        assert!(attention.admit(report(start), later, GRACE).is_none());
+        let survivor = attention.take_due(later + GRACE).unwrap();
+        assert_eq!(survivor.agent_instance.as_deref(), Some("next"));
+        assert_eq!(survivor.started_at, later);
+        assert!(attention.next_due().is_none());
+    }
 }
 
 /// The grace period exists so an alert the user would not need is never sent, which only works if it is really held
@@ -2216,7 +2427,7 @@ fn withdrawals_cancel_their_own_alerts_held_or_queued() {
             .admit(blocked("a", "stuck", start), start, GRACE)
             .is_none()
     );
-    attention.cancel(&key, Kind::Waiting, later);
+    attention.cancel(&key, Kind::Waiting, None, later);
     assert_eq!(
         due_bodies(&mut attention, far),
         ["title a on h is blocked: stuck"],
@@ -2230,7 +2441,7 @@ fn withdrawals_cancel_their_own_alerts_held_or_queued() {
             .admit(blocked("a", "stuck", start), start, GRACE)
             .is_none()
     );
-    attention.cancel(&key, Kind::Blocked, later);
+    attention.cancel(&key, Kind::Blocked, None, later);
     assert_eq!(
         due_bodies(&mut attention, far),
         ["title a on h is waiting for you"],
@@ -2276,7 +2487,7 @@ fn withdrawals_cancel_their_own_alerts_held_or_queued() {
     );
 
     let mut attention = Attention::default();
-    attention.cancel(&key, Kind::Blocked, later);
+    attention.cancel(&key, Kind::Blocked, None, later);
     attention.cancel_host(2, &[Kind::Waiting, Kind::Blocked], later);
     assert!(
         attention
@@ -2374,7 +2585,12 @@ fn alerts_due_together_are_taken_one_at_a_time() {
         bodies(attention.take_due(far).into_iter().collect()),
         ["title a on h is waiting for you"]
     );
-    attention.cancel(&SessionKey::new(1, "b"), Kind::Waiting, start + second * 3);
+    attention.cancel(
+        &SessionKey::new(1, "b"),
+        Kind::Waiting,
+        None,
+        start + second * 3,
+    );
     assert_eq!(
         bodies(attention.take_due(far).into_iter().collect()),
         ["title c on h is waiting for you"],
@@ -2427,7 +2643,7 @@ fn the_policy_reports_every_spell_that_ended() {
         observation("c", SessionStatus::Waiting),
     ];
     assert!(policy.observe(&list, now, true).is_empty());
-    assert_eq!(policy.take_ended(), Vec::<String>::new());
+    assert!(policy.take_ended().is_empty());
     let next = [
         observation("a", SessionStatus::Running),
         observation("c", SessionStatus::Unknown),
@@ -2435,12 +2651,16 @@ fn the_policy_reports_every_spell_that_ended() {
     assert!(policy.observe(&next, now + SETTLE, true).is_empty());
     let mut ended = policy.take_ended();
     ended.sort();
-    assert_eq!(ended, ["a", "b"], "a left Waiting and b left the listing");
-    assert_eq!(policy.take_ended(), Vec::<String>::new(), "reported once");
+    assert_eq!(
+        ended,
+        [("a".into(), None), ("b".into(), None)],
+        "a left Waiting and b left the listing"
+    );
+    assert!(policy.take_ended().is_empty(), "reported once");
     assert!(policy.observe(&next, now + SETTLE, false).is_empty());
     assert_eq!(
         policy.take_ended(),
-        ["c"],
+        [("c".into(), None)],
         "turning alerts off ends c's spell"
     );
 }
@@ -2614,6 +2834,7 @@ async fn attention_keeps_a_held_alert_from_being_sent() {
     harness.state.ntfy.enqueue(
         host,
         Settled {
+            agent_instance: None,
             id: "other".into(),
             title: "other title".into(),
             since: Instant::now(),
@@ -2643,10 +2864,13 @@ async fn a_cleared_mark_withdraws_its_held_blocked_alert() {
     let host = harness.store.list_hosts().await.unwrap()[0].id;
     let key = SessionKey::new(host, SESSION);
     harness.store.mark_blocked(&key).await.unwrap();
-    harness
-        .state
-        .ntfy
-        .enqueue_blocked(key.clone(), TITLE.into(), "stuck".into(), Instant::now());
+    harness.state.ntfy.enqueue_blocked(
+        key.clone(),
+        None,
+        TITLE.into(),
+        "stuck".into(),
+        Instant::now(),
+    );
     taken(&harness, 1).await;
     assert!(
         holds(&harness, host, SESSION, Kind::Blocked),
@@ -2657,7 +2881,8 @@ async fn a_cleared_mark_withdraws_its_held_blocked_alert() {
             &harness.store,
             harness.manager.events(),
             &harness.state.ntfy,
-            &key
+            &key,
+            crate::store::ClearBlock::Session,
         )
         .await
         .unwrap(),
@@ -2696,7 +2921,7 @@ async fn a_disconnect_withdraws_only_its_hosts_held_waiting_alerts() {
     harness
         .state
         .ntfy
-        .enqueue_blocked(key, TITLE.into(), "stuck".into(), Instant::now());
+        .enqueue_blocked(key, None, TITLE.into(), "stuck".into(), Instant::now());
     taken(&harness, 2).await;
     assert!(
         holds(&harness, host, SESSION, Kind::Waiting)
@@ -3000,6 +3225,7 @@ async fn quiet_hours_set_a_sent_alerts_priority() {
     harness.state.ntfy.set_local_hour_for_test(12);
     harness.state.ntfy.enqueue_blocked(
         SessionKey::new(host, SESSION),
+        None,
         TITLE.into(),
         "deploy: no credentials".into(),
         Instant::now(),
@@ -3025,6 +3251,7 @@ async fn quiet_hours_set_to_off_drop_alerts_without_using_the_rate_cap() {
     save_quiet(&harness, &server, quiet(None)).await;
     let host = harness.store.list_hosts().await.unwrap()[0].id;
     let settled = |name: String| Settled {
+        agent_instance: None,
         id: name.clone(),
         title: name,
         since: Instant::now(),
@@ -3136,6 +3363,7 @@ async fn hold_until_due_together(harness: &Harness, host: HostId, ids: &[&str]) 
         harness.state.ntfy.enqueue(
             host,
             Settled {
+                agent_instance: None,
                 id: (*id).into(),
                 title: format!("title {id}"),
                 since: Instant::now(),
@@ -3167,7 +3395,7 @@ async fn a_wait_that_ends_during_a_slow_send_is_not_sent() {
     harness
         .state
         .ntfy
-        .cancel_waiting(&SessionKey::new(host, "b"));
+        .cancel_waiting(&SessionKey::new(host, "b"), None);
     assert!(
         holds(&harness, host, "c", Kind::Waiting),
         "the premise: the first send has not timed out, so the others still wait their turn"

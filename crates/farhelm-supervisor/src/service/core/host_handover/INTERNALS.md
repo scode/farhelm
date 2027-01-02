@@ -40,7 +40,7 @@ contract; how Restart replaces a host is `crates/farhelm-supervisor/src/service/
   adoption requires the same agent. Keep a placeholder at another terminal agent's socket even at the row's generation.
   A chat record there never names the row's host. Without an address judge it like a later chat. If the chat may remain,
   adopt nothing. Keep a unique terminal claiming the same launch only for confirmed Delete and for an in-place Replace
-  with consent to stop the agent whatever its state. Refuse ended-agent Delete before settling (detail).
+  with consent to end an agent Farhelm can't judge. Refuse ended-agent Delete before settling (detail).
 - R-X4F82: An earlier host at the row's `terminal_address` is the row's own only when tagged for that session and its
   current agent (R-6F34G).
 - R-PQ01D: A host found at reload is adopted as recovered (snapshot restored, tail replayed under the replay policy); an
@@ -217,7 +217,7 @@ Duplicate terminals remain an error (R-SS40A). The terminal's exit says nothing 
 Delete requiring an ended agent before settling any start (R-JTD92). A Delete allowed to stop the agent still checks for
 tabs when required (R-NNGTQ).
 
-An in-place Replace with consent to stop the agent whatever its state must check and end both the chat and the unique
+An in-place Replace with consent to end an agent Farhelm can't judge must check and end both the chat and the unique
 terminal claiming the same launch (R-FWBYQ). Two terminals claiming one launch refuse an in-place Replace before
 settlement at every level of consent.
 

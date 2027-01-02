@@ -807,6 +807,7 @@ fn a_centered_stop_is_sent_after_a_filter_hid_its_row(cx: &mut TestAppContext) {
     assert_eq!(
         serde_json::from_value::<SessionStopRequest>(body).unwrap(),
         SessionStopRequest {
+            expected_agent_instance: None,
             refuse_if_tabs_open: false,
             refuse_if_agent_running: true,
             refuse_if_working: true,

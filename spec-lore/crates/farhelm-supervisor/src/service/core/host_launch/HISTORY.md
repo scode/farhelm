@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## An in-place Replace
 
+- 2027-01-01 (R-FWBYQ, R-RZ3CE) The maintainer wanted a question even with confirmations skipped when Farhelm can't tell
+  whether the agent still runs. Agreeing to interrupt work doesn't answer that question. This leaves the 2026-12-13
+  decision on verified leftover runs intact (R-9BG71). See `efforts/replace-agent-in-place.md`.
+
 - 2027-01-01 (R-FWBYQ, R-RZ3CE, R-6T2HM) An unknown agent can have work in a host the session never adopted. With
   consent to stop it regardless, the supervisor can end that host as Delete would. This includes earlier chat hosts that
   a terminal Restart leaves to Delete (R-R68CG, R-SC37A). Undo can put back the record but can't make the old status

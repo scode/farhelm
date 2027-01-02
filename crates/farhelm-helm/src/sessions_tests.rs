@@ -1138,6 +1138,7 @@ async fn create_session_request_with_omitted_dimensions_uses_80x24_defaults() {
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    agent_instance: None,
                     restart_settling: false,
                     has_background_work: false,
                     background_work_unknown: false,
@@ -1262,6 +1263,7 @@ async fn a_yolo_create_on_a_host_that_asks_is_refused_until_confirmed() {
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
+                        agent_instance: None,
                         restart_settling: false,
                         has_background_work: false,
                         background_work_unknown: false,
@@ -1487,6 +1489,7 @@ async fn structured_tilde_create_replay_keeps_all_three_path_facts_distinct() {
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
+                        agent_instance: None,
                         restart_settling: false,
                         has_background_work: false,
                         background_work_unknown: false,
@@ -1634,6 +1637,7 @@ async fn a_custom_agent_create_remembers_its_wrapper_for_that_registration() {
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
+                        agent_instance: None,
                         restart_settling: false,
                         has_background_work: false,
                         background_work_unknown: false,
@@ -1824,6 +1828,7 @@ async fn a_successful_structured_launch_remembers_its_permissions_choice() {
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
+                        agent_instance: None,
                         restart_settling: false,
                         has_background_work: false,
                         background_work_unknown: false,
@@ -2091,6 +2096,7 @@ async fn create_session_forwards_the_bodys_extras_to_the_supervisor() {
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    agent_instance: None,
                     restart_settling: false,
                     has_background_work: false,
                     background_work_unknown: false,
@@ -2178,6 +2184,7 @@ async fn plain_http_stop_refuses_only_the_session_owned_sandbox() {
             assert_eq!(refuse_if_tabs_open, !owned);
             writer
                 .write_control(&ControlMsg::SessionStopped {
+                    agent_instance: None,
                     req_id,
                     notice: None,
                 })
@@ -2204,7 +2211,10 @@ async fn plain_http_stop_refuses_only_the_session_owned_sandbox() {
                     refuse_if_tabs_open: false,
                     ..Default::default()
                 },
-                Some(client.connection_id()),
+                Some((
+                    client.connection_id(),
+                    farhelm_proto::AgentTarget::Exact(None),
+                )),
             )
             .await
             .unwrap();
@@ -2306,6 +2316,7 @@ async fn stop_session_happy_path_returns_200_with_empty_object_body() {
             let ControlMsg::StopSession {
                 req_id,
                 session_id,
+                expected_agent: farhelm_proto::AgentTarget::Exact(None),
                 refuse_if_tabs_open,
                 refuse_if_agent_running,
                 refuse_if_working: false,
@@ -2325,6 +2336,7 @@ async fn stop_session_happy_path_returns_200_with_empty_object_body() {
             );
             writer
                 .write_control(&ControlMsg::SessionStopped {
+                    agent_instance: None,
                     req_id,
                     notice: None,
                 })
@@ -2353,7 +2365,7 @@ async fn stop_session_happy_path_returns_200_with_empty_object_body() {
             &harness.state,
             &key,
             farhelm_proto::SessionStopRequest::default(),
-            Some(other_connection),
+            Some((other_connection, farhelm_proto::AgentTarget::Exact(None))),
         )
         .await
         .expect_err("the live route must refuse an unmatched approval");
@@ -2402,6 +2414,116 @@ async fn stop_session_happy_path_returns_200_with_empty_object_body() {
     }
 }
 
+/// A successful Stop describes the agent it stopped. The helm can learn
+/// about a replacement and get a blocked report from it before the Stop
+/// reply arrives. Neither fact should disappear on completion, even
+/// when the card didn't identify the target. An unchecked Stop that
+/// actually reached the replacement must still clear both.
+#[farhelm_testtrace::test]
+async fn stop_reply_leaves_the_replacement_running_and_blocked() {
+    use farhelm_proto::{AgentTarget, ControlMsg, LaunchOrder};
+
+    for (target, stopped) in [
+        (AgentTarget::Exact(None), None),
+        (AgentTarget::Unchecked, None),
+        (AgentTarget::Unchecked, Some("second")),
+    ] {
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (helm, mut peer) = tokio::join!(
+            rest_harness::spliced_helm(client),
+            rest_harness::FakeSupervisor::accept(server)
+        );
+        let host = rest_harness::local_id(&helm.store).await;
+        let key = store::SessionKey::new(host, "sess-1");
+        let (claim, client) = super::route_active_session(&helm.state, &key)
+            .await
+            .unwrap();
+        let approval = match &target {
+            AgentTarget::Exact(_) => None,
+            AgentTarget::Unchecked => Some((client.connection_id(), target.clone())),
+        };
+        let _held = helm.fleet.hold_next_list(host);
+        let request = farhelm_proto::SessionStopRequest {
+            refuse_if_tabs_open: approval.is_none(),
+            ..Default::default()
+        };
+        let stop = super::do_stop_session(&helm.state, &key, request, approval);
+        let replace = async {
+            let ControlMsg::StopSession {
+                req_id,
+                expected_agent,
+                ..
+            } = rest_harness::within_reply_bound(peer.recv()).await
+            else {
+                panic!("expected Stop");
+            };
+            assert_eq!(expected_agent, target);
+            let mut next = rest_harness::session("sess-1", 1_700_000_000);
+            next.agent_instance = Some("second".into());
+            next.launch_order = LaunchOrder::Known(2);
+            next.tabs.push(farhelm_proto::TabInfo {
+                id: "new".into(),
+                number: None,
+            });
+            helm.fleet
+                .edit(host, |script| script.sessions = vec![next.clone()]);
+            helm.manager
+                .edit_session(&claim, "sess-1", |info| *info = next)
+                .await
+                .unwrap();
+            let marked = helm
+                .store
+                .mark_agent_blocked(&key, Some("second".into()), 2, || None)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(marked.newly_blocked);
+            let cached = helm
+                .store
+                .cached_session(host, "sess-1")
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(cached.agent_instance.as_deref(), Some("second"));
+            assert!(cached.status.is_live());
+            assert_eq!(cached.tabs[0].id, "new");
+            peer.send(&ControlMsg::SessionStopped {
+                agent_instance: stopped.map(str::to_owned),
+                req_id,
+                notice: None,
+            })
+            .await;
+        };
+        let (answer, ()) = tokio::join!(stop, replace);
+        answer.unwrap();
+        let cached = helm
+            .store
+            .cached_session(host, "sess-1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cached.agent_instance.as_deref(), Some("second"));
+        let blocked = helm
+            .store
+            .blocked_sessions(std::slice::from_ref(&key))
+            .await
+            .unwrap()
+            .contains(&key);
+        if stopped == Some("second") {
+            assert_eq!(
+                cached.status,
+                farhelm_proto::SessionStatus::Exited { exit_code: None }
+            );
+            assert!(cached.tabs.is_empty());
+            assert!(!blocked);
+        } else {
+            assert!(cached.status.is_live());
+            assert_eq!(cached.tabs[0].id, "new");
+            assert!(blocked);
+        }
+    }
+}
+
 /// The HTTP edge must preserve partial cleanup notices. Permission to close
 /// tabs must leave both the exit and the work check intact at the supervisor.
 #[farhelm_testtrace::test]
@@ -2422,6 +2544,7 @@ async fn stop_session_forwards_tab_guard_and_cleanup_notice() {
         let ControlMsg::StopSession {
             req_id,
             session_id,
+            expected_agent: farhelm_proto::AgentTarget::Exact(None),
             refuse_if_tabs_open,
             refuse_if_agent_running,
             refuse_if_working: true,
@@ -2435,6 +2558,7 @@ async fn stop_session_forwards_tab_guard_and_cleanup_notice() {
         assert!(refuse_if_agent_running, "ended-agent consent is forwarded");
         writer
             .write_control(&ControlMsg::SessionStopped {
+                agent_instance: None,
                 req_id,
                 notice: Some("terminal tab t1 could not be closed".into()),
             })
@@ -2483,6 +2607,7 @@ async fn a_late_stop_keeps_its_tab_notice_in_the_feed() {
     let notice = late
         .notice_once_ended(|late| {
             late.answer(|req_id| farhelm_proto::ControlMsg::SessionStopped {
+                agent_instance: None,
                 req_id,
                 notice: Some(DETAIL.into()),
             });
@@ -2529,6 +2654,7 @@ async fn a_late_stop_whose_caller_left_keeps_its_tab_notice() {
     let notice = late
         .notice_once_ended(|late| {
             late.answer(|req_id| farhelm_proto::ControlMsg::SessionStopped {
+                agent_instance: None,
                 req_id,
                 notice: Some("tab t1 stayed open".into()),
             });
@@ -2561,6 +2687,7 @@ async fn a_late_stop_that_closed_every_tab_adds_nothing_to_the_feed() {
         "premise: the Stop still runs after its reply"
     );
     late.answer(|req_id| farhelm_proto::ControlMsg::SessionStopped {
+        agent_instance: None,
         req_id,
         notice: None,
     });
@@ -2597,6 +2724,7 @@ async fn stop_forwards_the_failed_run_and_the_tab_guard_together() {
         let ControlMsg::StopSession {
             req_id,
             session_id,
+            expected_agent: farhelm_proto::AgentTarget::Exact(None),
             refuse_if_tabs_open: true,
             refuse_if_agent_running: false,
             refuse_if_working: true,
@@ -2609,6 +2737,7 @@ async fn stop_forwards_the_failed_run_and_the_tab_guard_together() {
         assert_eq!(expected, run);
         writer
             .write_control(&ControlMsg::SessionStopped {
+                agent_instance: None,
                 req_id,
                 notice: None,
             })
@@ -3151,6 +3280,7 @@ async fn late_replace_reports_unconfirmed_removal_without_ids() {
     let notice = late
         .notice_once_ended(|late| {
             late.answer(|req_id| farhelm_proto::ControlMsg::SessionStopped {
+                agent_instance: None,
                 req_id,
                 notice: None,
             });
@@ -3509,6 +3639,7 @@ async fn agent_replace_keeps_the_guard_and_saves_only_relevant_notices() {
             None
         };
         let request = super::AgentReplacement {
+            expected_agent_instance: source.agent_instance,
             target_incarnation: claim.incarnation,
             entry_uuid: claim.entry_uuid,
             source_title: source.title,
@@ -5059,6 +5190,7 @@ async fn only_the_action_that_succeeded_late_advances() {
                     LateAction::Restart => ControlMsg::SessionRestarted { req_id, session },
                     LateAction::Rename => ControlMsg::SessionRenamed { req_id, session },
                     LateAction::Stop => ControlMsg::SessionStopped {
+                        agent_instance: None,
                         req_id,
                         notice: None,
                     },
@@ -5590,16 +5722,13 @@ fn delete_refusal(req_id: u64, kind: farhelm_proto::ErrorKind) -> farhelm_proto:
 }
 
 /// The same sandbox provider supports both kinds of host. Exercise
-/// each with a live connection so ownership alone decides which Delete
-/// can reach the host and what a refusal can offer.
+/// each with a live connection and a replacement agent. That way a
+/// dropped agent ID would change which Delete can reach the host.
 async fn sandbox_delete_host(owned: bool) -> ActionHost {
     let (client, peer) = tokio::io::duplex(64 * 1024);
-    let (helm, host) = environment_checkout_harness(
-        Some(client),
-        vec![rest_harness::session("sess-1", 100)],
-        owned,
-    )
-    .await;
+    let mut session = rest_harness::session("sess-1", 100);
+    session.agent_instance = Some("second".into());
+    let (helm, host) = environment_checkout_harness(Some(client), vec![session], owned).await;
     helm.manager.sync_registry().await.unwrap();
     let (_, peer) = tokio::join!(
         helm.await_refreshed_as(host, "fresh-recipe-install", 1),
@@ -5607,6 +5736,40 @@ async fn sandbox_delete_host(owned: bool) -> ActionHost {
     );
     assert_eq!(helm.manager.status(host).unwrap().is_session_owned, owned);
     ActionHost { helm, peer, host }
+}
+
+/// The helm already knows the first agent is gone. Neither a force-delete
+/// nor permission to destroy the environment if empty covers its successor.
+/// Catch an accidental dispatch directly, even if it would time out.
+#[farhelm_testtrace::test]
+async fn delete_refuses_a_known_agent_change_before_dispatch() {
+    for (owned, query) in [
+        (false, "force_damaged_records=true"),
+        (true, "delete_environment_session=true"),
+    ] {
+        let ActionHost {
+            helm,
+            host,
+            mut peer,
+        } = sandbox_delete_host(owned).await;
+        let info = helm
+            .store
+            .cached_session(host, "sess-1")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(info.agent_instance.as_deref(), Some("second"));
+        let uri = helm.session_uri(host, &format!("/api/sessions/sess-1?{query}"));
+        tokio::select! {
+            biased;
+            request = peer.recv() => panic!("unexpected dispatch: {request:?}"),
+            (status, headers, text) = delete_text_headers(&helm, &uri) => {
+                assert_eq!(status, axum::http::StatusCode::CONFLICT, "{text}");
+                assert!(text.contains("different agent"), "{text}");
+                assert_delete_confirmation(&headers, None);
+            }
+        }
+    }
 }
 
 /// A standalone sandbox gets ordinary Delete, including force-delete.
@@ -5639,13 +5802,18 @@ async fn standalone_delete_only_offers_stronger_consent() {
         ("", Some(Conflict), None),
         (FORCE, None, None),
     ] {
-        let uri = helm.session_uri(host, &format!("/api/sessions/sess-1{query}"));
+        let separator = if query.is_empty() { '?' } else { '&' };
+        let uri = helm.session_uri(
+            host,
+            &format!("/api/sessions/sess-1{query}{separator}expected_agent_instance=second"),
+        );
         let ((status, headers, text), ()) = tokio::join!(delete_text_headers(&helm, &uri), async {
             let request = rest_harness::within_reply_bound(peer.recv()).await;
             let ControlMsg::DeleteSession {
                 req_id,
                 guard,
                 force_damaged_records,
+                expected_agent_instance,
                 ..
             } = request
             else {
@@ -5659,6 +5827,7 @@ async fn standalone_delete_only_offers_stronger_consent() {
                     DeleteGuard::Unconditional
                 }
             );
+            assert_eq!(expected_agent_instance.as_deref(), Some("second"));
             assert_eq!(force_damaged_records, query == FORCE);
             let reply = match refusal {
                 Some(kind) => delete_refusal(req_id, kind),
@@ -5700,7 +5869,7 @@ async fn environment_delete_points_to_hosts_instead_of_offering_force() {
         delete_text_headers(&helm, &format!("{base}?force_damaged_records=true")).await;
     assert_eq!(status, axum::http::StatusCode::CONFLICT, "{text}");
     assert_delete_confirmation(&headers, None);
-    let uri = format!("{base}?delete_environment_session=true");
+    let uri = format!("{base}?delete_environment_session=true&expected_agent_instance=second");
     for kind in [
         ErrorKind::DeleteNeedsForce,
         ErrorKind::DeleteNeedsUnconditional,
@@ -5708,9 +5877,15 @@ async fn environment_delete_points_to_hosts_instead_of_offering_force() {
     ] {
         let ((status, headers, text), ()) = tokio::join!(delete_text_headers(&helm, &uri), async {
             let request = rest_harness::within_reply_bound(peer.recv()).await;
-            let ControlMsg::DeleteSessionOrSeal { req_id, .. } = request else {
+            let ControlMsg::DeleteSessionOrSeal {
+                req_id,
+                expected_agent_instance,
+                ..
+            } = request
+            else {
                 panic!("expected environment Delete, got {request:?}");
             };
+            assert_eq!(expected_agent_instance.as_deref(), Some("second"));
             peer.send(&delete_refusal(req_id, kind)).await;
         });
         assert_eq!(status, axum::http::StatusCode::CONFLICT, "{text}");
@@ -8342,6 +8517,7 @@ async fn replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old() {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            agent_instance: None,
             restart_settling: false,
             has_background_work: false,
             background_work_unknown: false,
@@ -8642,6 +8818,7 @@ async fn a_create_reply_that_replays_the_source_id_is_refused_before_any_delete(
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    agent_instance: None,
                     restart_settling: false,
                     has_background_work: false,
                     background_work_unknown: false,
@@ -9084,6 +9261,81 @@ fn yolo_command(command: &str) -> farhelm_proto::SessionLaunch {
     })
 }
 
+/// A command with an initial prompt must fail before the app is asked
+/// about YOLO. Removing the prompt leaves a launch the user can confirm,
+/// but an agent making the same request must still get Replace's refusal.
+/// Otherwise the shared dispatch check could offer an override to an agent
+/// or ask the user to authorize a launch that can't work. When the host
+/// permits the command, only the agent's Replace binds its approved path.
+#[farhelm_testtrace::test]
+async fn launch_dispatch_checks_the_prompt_before_applying_the_callers_yolo_rule() {
+    use super::{CreateOrigin, LaunchForDispatch, check_launch_for_dispatch};
+    use crate::SupervisorError;
+    use farhelm_proto::ErrorKind;
+
+    let h = rest_harness::idle_helm().await;
+    let (claim, client) = super::create_target(&h.state, None).await.unwrap();
+    assert!(!host_yolo_without_asking(&h.store, claim.host).await);
+    let mode = crate::workspace_trust::try_without_workspace_trust(yolo_command("run")).unwrap();
+    assert_eq!(mode.as_launch().yolo(), Some(true));
+    let request = || LaunchForDispatch {
+        mode: &mode,
+        prompt: None,
+        named_start: None,
+        goal_consent: None,
+        cwd: Some("/project"),
+        expected_cwd: None,
+        origin: CreateOrigin::User,
+        agent_replace: false,
+        confirm_yolo: false,
+        settings_from_source: false,
+        custom_registration: None,
+    };
+    let check = |request| check_launch_for_dispatch(&h.state, &claim, &client, request);
+    let invalid = check(LaunchForDispatch {
+        prompt: Some("hello"),
+        ..request()
+    })
+    .await
+    .err()
+    .expect("a command cannot take a first message");
+    let invalid = invalid.downcast_ref::<SupervisorError>().unwrap();
+    assert_eq!(invalid.kind(), ErrorKind::InvalidRequest);
+    assert!(invalid.message().contains("initial prompt"));
+
+    let unconfirmed = check(request()).await.err().expect("missing confirmation");
+    assert!(unconfirmed.is::<crate::yolo_guard::YoloNeedsConfirmation>());
+    let user = check(LaunchForDispatch {
+        confirm_yolo: true,
+        ..request()
+    })
+    .await
+    .expect("the user's confirmed command can run");
+    assert_eq!(user.approved_cwd, None);
+    // Deliberately leave the confirmation set. Only the origin decides
+    // whether the caller gets to use it.
+    let agent = || LaunchForDispatch {
+        origin: CreateOrigin::Agent {
+            agent_wrapper_supplied: false,
+            wrapper_approved: false,
+        },
+        agent_replace: true,
+        confirm_yolo: true,
+        ..request()
+    };
+    let refused = check(agent())
+        .await
+        .err()
+        .expect("an agent cannot use the user's override");
+    let refused = refused.downcast_ref::<SupervisorError>().unwrap();
+    assert_eq!(refused.kind(), ErrorKind::Unauthorized);
+    assert!(refused.message().contains("farhelm agent replace"));
+
+    allow_yolo_here(&h.store).await;
+    let approved = check(agent()).await.unwrap();
+    assert_eq!(approved.approved_cwd.as_deref(), Some("/project"));
+}
+
 /// A YOLO approval covers the launch its question showed (R-WCVME,
 /// R-QT4W7). The app's listing can lag behind the host, so only the helm's
 /// live read can notice that the session's launch is another one by now;
@@ -9457,6 +9709,7 @@ async fn a_delete_failure_after_a_successful_create_explains_cleanup_and_leaves_
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            agent_instance: None,
             restart_settling: false,
             has_background_work: false,
             background_work_unknown: false,
@@ -9992,6 +10245,7 @@ async fn a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcom
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            agent_instance: None,
             restart_settling: false,
             has_background_work: false,
             background_work_unknown: false,
@@ -10436,6 +10690,7 @@ async fn a_replace_retried_with_the_same_intent_key_after_a_delete_failure_creat
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            agent_instance: None,
             restart_settling: false,
             has_background_work: false,
             background_work_unknown: false,
@@ -10675,6 +10930,7 @@ async fn a_replace_with_override_keeps_the_source_folder_and_removes_the_source(
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            agent_instance: None,
             restart_settling: false,
             has_background_work: false,
             background_work_unknown: false,
@@ -10815,6 +11071,7 @@ async fn a_replace_with_body_forwards_its_initial_prompt_to_the_create() {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            agent_instance: None,
             restart_settling: false,
             has_background_work: false,
             background_work_unknown: false,
@@ -11183,6 +11440,7 @@ async fn a_replace_with_override_whose_delete_fails_after_a_successful_create_ex
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            agent_instance: None,
             restart_settling: false,
             has_background_work: false,
             background_work_unknown: false,
@@ -11429,6 +11687,7 @@ async fn a_replace_with_create_reply_that_replays_the_source_id_is_refused_befor
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    agent_instance: None,
                     restart_settling: false,
                     has_background_work: false,
                     background_work_unknown: false,
@@ -11630,6 +11889,7 @@ async fn get_session_passes_a_non_empty_tabs_list_through() {
         claude_trust_prompt: false,
         unknown_authoritative: false,
         workspace_trust_prompt: false,
+        agent_instance: None,
         restart_settling: false,
         has_background_work: false,
         background_work_unknown: false,
@@ -12025,13 +12285,15 @@ async fn claude_create_pins_the_folder_shown_in_the_launcher() {
 }
 
 /// A plain Restart can stop a live Claude session. The supervisor must
-/// receive the exact launch the helm checked. Revoking either switch
-/// must keep the same request from reaching the supervisor at all.
+/// receive both the agent the user saw and the launch the helm checked.
+/// Revoking either switch must keep the same request from reaching the
+/// supervisor at all.
 #[farhelm_testtrace::test]
 async fn claude_restart_binds_the_saved_launch_and_checks_current_consent() {
     use farhelm_proto::{ControlMsg, LaunchHarness, LaunchPermission, LaunchSelection};
 
     let mut session = rest_harness::session("sess-1", 100);
+    session.agent_instance = Some("second".into());
     session.launch = crate::launches::compile(LaunchSelection {
         custom_agent: None,
         guarded_reviewer: None,
@@ -12053,7 +12315,13 @@ async fn claude_restart_binds_the_saved_launch_and_checks_current_consent() {
         rest_harness::FakeSupervisor::accept(peer)
     );
     let uri = helm.local_session_uri("/api/sessions/sess-1/restart");
-    let restart = || post_text(&helm, &uri, serde_json::json!({"stop_if_running": true}));
+    let restart = || {
+        post_text(
+            &helm,
+            &uri,
+            serde_json::json!({"stop_if_running": true, "expected_agent_instance": "second"}),
+        )
+    };
     let consent = |enabled| {
         helm.store
             .update_preferences(crate::store::PreferencePatch {
@@ -12072,6 +12340,7 @@ async fn claude_restart_binds_the_saved_launch_and_checks_current_consent() {
     let ControlMsg::RestartSession {
         req_id,
         expected_launch: Some(saved),
+        expected_agent_instance,
         with: None,
         stop_if_running: true,
         ..
@@ -12079,6 +12348,7 @@ async fn claude_restart_binds_the_saved_launch_and_checks_current_consent() {
     else {
         panic!("plain Restart must bind the saved launch");
     };
+    assert_eq!(expected_agent_instance, session.agent_instance);
     assert_eq!(saved, session.launch);
     peer.send(&ControlMsg::SessionRestarted { req_id, session })
         .await;
@@ -12160,6 +12430,7 @@ async fn restart_session_passes_consent_through_and_returns_the_session() {
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    agent_instance: None,
                     restart_settling: false,
                     has_background_work: false,
                     background_work_unknown: false,
@@ -13046,6 +13317,7 @@ async fn rename_session_forwards_the_title_verbatim() {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
+            agent_instance: None,
             restart_settling: false,
             has_background_work: false,
             background_work_unknown: false,
@@ -13239,6 +13511,7 @@ async fn rename_session_missing_title_is_422_but_an_explicit_empty_title_is_acce
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
+                        agent_instance: None,
                         restart_settling: false,
                         has_background_work: false,
                         background_work_unknown: false,
@@ -13686,6 +13959,7 @@ async fn a_create_prepared_against_a_replaced_connection_reaches_no_supervisor()
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    agent_instance: None,
                     restart_settling: false,
                     has_background_work: false,
                     background_work_unknown: false,
@@ -14148,6 +14422,7 @@ async fn a_session_operation_routes_to_the_host_that_owns_it() {
         assert_eq!(session_id, "beta-1");
         writer
             .write_control(&ControlMsg::SessionStopped {
+                agent_instance: None,
                 req_id,
                 notice: None,
             })
@@ -15342,6 +15617,7 @@ async fn a_session_created_here_is_routable_before_any_refresh() {
                     assert_eq!(session_id, "brand-new");
                     writer
                         .write_control(&ControlMsg::SessionStopped {
+                            agent_instance: None,
                             req_id,
                             notice: None,
                         })
@@ -15444,6 +15720,7 @@ async fn an_identity_less_hosts_sessions_serve_while_connected_and_vanish_after(
         assert_eq!(session_id, "unbound-1");
         writer
             .write_control(&ControlMsg::SessionStopped {
+                agent_instance: None,
                 req_id,
                 notice: None,
             })
@@ -16135,6 +16412,7 @@ async fn a_session_created_on_an_identity_less_host_is_routable_at_once() {
                     assert_eq!(session_id, "unbound-new");
                     writer
                         .write_control(&ControlMsg::SessionStopped {
+                            agent_instance: None,
                             req_id,
                             notice: None,
                         })
@@ -16209,6 +16487,7 @@ async fn obliging_peer(peer_side: tokio::io::DuplexStream, notice: Option<&'stat
     while let Ok(Some(frame)) = reader.read_frame().await {
         let reply = match parse_control(&frame).unwrap() {
             ControlMsg::StopSession { req_id, .. } => ControlMsg::SessionStopped {
+                agent_instance: None,
                 req_id,
                 notice: notice.map(str::to_owned),
             },
@@ -16562,6 +16841,7 @@ async fn a_session_created_before_an_identity_less_hosts_first_refresh_is_routab
                     assert_eq!(session_id, "early-new");
                     writer
                         .write_control(&ControlMsg::SessionStopped {
+                            agent_instance: None,
                             req_id,
                             notice: None,
                         })
@@ -17038,6 +17318,7 @@ async fn a_stale_sessions_detail_is_served_from_the_cache_and_marked_stale() {
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
+                    agent_instance: None,
                     restart_settling: false,
                     has_background_work: false,
                     background_work_unknown: false,
@@ -19543,6 +19824,7 @@ async fn removed_entry_reference_never_dispatches_to_its_replacement() {
         };
         assert_eq!(session_id, "same-suffix");
         peer.send(&ControlMsg::SessionStopped {
+            agent_instance: None,
             req_id,
             notice: None,
         })
@@ -20241,6 +20523,7 @@ mod client_bodies {
     fn a_restart_body_decodes_into_the_helms_restart_request() {
         for (with, with_command) in [(Some(selection()), None), (None, Some(command()))] {
             let body = RestartSessionBody {
+                expected_agent_instance: Some("second".into()),
                 goal_consent: Some(Box::new(inspection())),
                 bulk: false,
                 expected_incarnation: Some(14),
@@ -20267,6 +20550,7 @@ mod client_bodies {
             assert_eq!(request.with_command, req.with_command);
             // Without `..`, so a new client field must be checked here.
             let RestartSessionBody {
+                expected_agent_instance,
                 goal_consent,
                 bulk,
                 expected_incarnation,
@@ -20276,6 +20560,7 @@ mod client_bodies {
                 with_command,
                 confirm_yolo,
             } = body;
+            assert_eq!(req.expected_agent_instance, expected_agent_instance);
             assert_eq!(req.goal_consent.as_ref(), goal_consent.as_deref());
             assert_eq!(req.bulk, bulk);
             assert_eq!(req.expected_incarnation, expected_incarnation);
@@ -20293,6 +20578,7 @@ mod client_bodies {
     fn a_plain_restart_body_decodes_with_only_its_consent() {
         for (stop_if_running, bulk) in [(false, false), (true, false), (false, true)] {
             let body = RestartSessionBody {
+                expected_agent_instance: None,
                 goal_consent: None,
                 bulk,
                 expected_incarnation: None,
@@ -20335,6 +20621,7 @@ mod client_bodies {
             ),
         ] {
             let body = ReplaceSessionBody {
+                expected_agent_instance: Some("second".into()),
                 bulk: true,
                 confirm_yolo: true,
                 with,
@@ -20348,6 +20635,7 @@ mod client_bodies {
             let req: ReplaceReq = decode(&body);
             // Without `..`, so a new client field must be checked here.
             let ReplaceSessionBody {
+                expected_agent_instance,
                 bulk,
                 confirm_yolo,
                 with,
@@ -20358,6 +20646,7 @@ mod client_bodies {
                 failed_run,
                 expected_launch,
             } = &body;
+            assert_eq!(&req.expected_agent_instance, expected_agent_instance);
             assert_eq!(&req.bulk, bulk);
             assert_eq!(&req.expected_launch, expected_launch);
             assert_eq!(&req.confirm_yolo, confirm_yolo);

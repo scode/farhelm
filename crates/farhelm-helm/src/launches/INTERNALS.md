@@ -137,13 +137,15 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
 **Composer history**
 
 - R-6AHDZ: Per host installation, composer history keeps the user's newest 100 own agent or shell launches, which the
-  recent setups are grouped from (R-SDCQG), and one window of the newest 100 creates of any kind, which each accepted
-  session ID enters once and which recognizes repeats; a kept launch's row in it stays past those 100.
+  recent setups are grouped from (R-SDCQG), and one window of the newest 100 creates and Replace-with launches. Each
+  session enters once when created and once more for each agent the user gives it with Replace with. The window
+  recognizes repeats. A kept launch's row stays past those 100.
 - R-4G3AJ: Folder suggestions are bounded separately, at 100 canonical destinations.
-- R-VBKH2: Records sort by `creation_seq` until a sequence-less legacy record enters, which switches the whole partition
-  and its cutoff to `(created_at, session_id)` order.
+- R-VBKH2: Creates sort by `creation_seq` until a sequence-less legacy create enters, which switches the whole partition
+  and its cutoff to `(created_at, session_id)` order. A Replace-with entry sorts right after the newest entry there was
+  when it was recorded, in either order. Its tie number comes before the session ID, including for folders.
 - R-2BTA1: The eviction cutoff stores the full active key and creation time, plus, from the start, a monotonic
-  timestamp/ID frontier that a later legacy switch uses.
+  timestamp/ID frontier that a later legacy switch uses. Both frontiers include the tie number.
 - R-V8Z0H: An evicted identity never reappears: a new legacy create that sorts behind an evicted clock-ahead row is
   refused, and replays stay rejected after eviction and reopen.
 - R-P31HZ: Adoption purges every composer history partition of the host that does not match the new recorded identity,
@@ -163,7 +165,7 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
 - R-8RHAP: The helm-wide repository history is bounded; new entries need a user-initiated checkout, follow create
   admission order, and survive host removal and adoption; a confirmed configuration import replaces the whole history
   with the bundle's (R-YQD2C).
-- R-V97RC: Later creates inside an existing session-owned environment (Replace, an agent's create) record no history.
+- R-V97RC: Later creates and replacements inside an existing session-owned environment record no history.
 
 ## Rules
 
@@ -589,9 +591,11 @@ start use up the window and never such a launch. A launch's admission row stays 
 holds a fresh checkout's repository (R-S3MJX). Keeping it does not change which repeated creates are refused: when it
 leaves the newest 100, it counts for the eviction cutoff like any other row (R-2BTA1). Recent folders have a bound of
 their own, which every create that records a folder counts against. Setups for new environments are bounded separately
-(R-A5HE0).
+(R-A5HE0). R-VBKH2 orders each Replace-with entry.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::create_history_admits_each_structured_session_once,
+test:crates/farhelm-helm/src/store.rs::replace_with_remembers_each_new_agent_in_the_same_session,
+test:crates/farhelm-helm/src/store.rs::migrating_from_v121_preserves_launch_admissions,
 test:crates/farhelm-helm/src/store.rs::other_creates_leave_recent_setups,
 test:crates/farhelm-helm/src/store.rs::the_users_own_101st_setup_pushes_out_the_oldest,
 test:crates/farhelm-helm/src/store.rs::a_checkout_setup_keeps_its_repository_behind_the_window,
@@ -607,15 +611,25 @@ enforced_by: review
 
 ### R-VBKH2: Durable admission order
 
-A record with `creation_seq` sorts by its sequence until a sequence-less record enters the partition. That accepted
+A create with `creation_seq` sorts by its sequence until a sequence-less create enters the partition. That accepted
 legacy record switches the whole retained partition and its cutoff to the protocol fallback `(created_at, session_id)`,
 where an equal timestamp sorts the lexically smaller session ID newer. No arrival counter or zero-valued synthetic
 sequence is used.
+
+A Replace-with entry is the one exception, since its session's own values are as old as the session. It copies the
+sequence and the creation time that are highest in the partition at that moment, its eviction frontiers included (its
+session's own if there are none), and gets a tie number one higher than any entry or frontier with that sequence or that
+time, and at least 1. Ordinary creates have tie number 0. A higher tie number sorts newer, and the session ID decides
+after that. Recent folders keep the tie number of the entry that ordered them and compare it before the session ID too,
+in their order, their refinement and their eviction. A Replace-with entry never switches the order. The host's next
+create has a higher sequence and sorts after it in sequence order.
 
 Why: the switch avoids a pairwise "sequence when available" comparator, which could be non-transitive when clocks and
 sequence order disagree.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::create_history_evicts_by_creation_sequence_before_arrival_order,
+test:crates/farhelm-helm/src/store.rs::replace_with_remembers_each_new_agent_in_the_same_session,
+test:crates/farhelm-helm/src/store.rs::replace_with_includes_the_evicted_clock_frontier,
 test:crates/farhelm-helm/src/store.rs::legacy_observation_switches_mixed_history_to_timestamp_order,
 test:crates/farhelm-helm/src/store.rs::legacy_history_uses_timestamp_and_id_order_across_reopen,
 test:crates/farhelm-helm/src/store.rs::legacy_equal_timestamp_cutoff_uses_the_sql_id_direction
@@ -624,11 +638,11 @@ test:crates/farhelm-helm/src/store.rs::legacy_equal_timestamp_cutoff_uses_the_sq
 
 While sequence order is active the cutoff also keeps a separate timestamp/ID frontier for every eviction. A later legacy
 switch uses that monotonic fallback frontier rather than reinterpreting the timestamp on the latest sequence cutoff, so
-it never has to reconstruct one.
+it never has to reconstruct one. Both frontiers include the tie number of a Replace-with entry (R-VBKH2).
 
 Why: sequence order and wall-clock order can disagree.
 
-enforced_by:
+enforced_by: test:crates/farhelm-helm/src/store.rs::replace_with_includes_the_evicted_clock_frontier,
 test:crates/farhelm-helm/src/store.rs::fallback_switch_rejects_a_clock_disordered_evicted_replay_after_reopen
 
 ### R-V8Z0H: An evicted identity never reappears

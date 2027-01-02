@@ -29,12 +29,13 @@ links are found and followed.
 - R-Z072P: Skip leading unquoted blank prose lines (empty or ASCII spaces after layout) outside tables and fenced code
   as each reply grows. Keep indentation, interior and trailing blank lines. The first retained row gets the bullet and
   any age. Without one, draw neither and still count the reply for grouping and turn completion.
-- R-W4Y0S: Manual folds, full-body expansion and lines opened to their full text survive updates and reattachment. A
-  growing line closes unless its new text already has an open fold. Identical lines share a fold. Work-group folds,
-  exploration-group folds, drawer folds and full-body folds are stored apart, and closing the outer row leaves the rest
-  untouched. Exploration folds follow surviving calls, and work folds surviving calls and thoughts, across appends,
-  trims and snapshot cuts, even once a Restart separator is gone. Conflicting choices split a group. Match thoughts by
-  item ID, even with the start of the turn missing. A settled form's row (R-YC4WY) keeps its fold by its form.
+- R-W4Y0S: Manual folds, full-body expansion and lines opened to their full text survive updates and reattachment.
+  Another agent's transcript starts with none of them. A growing line closes unless its new text already has an open
+  fold. Identical lines share a fold. Work-group folds, exploration-group folds, drawer folds and full-body folds are
+  stored apart, and closing the outer row leaves the rest untouched. Exploration folds follow surviving calls, and work
+  folds surviving calls and thoughts, across appends, trims and snapshot cuts, even once a Restart separator is gone.
+  Conflicting choices split a group. Match thoughts by item ID, even with the start of the turn missing. A settled
+  form's row (R-YC4WY) keeps its fold by its form.
 - R-Q76YA: Bottom-align short transcripts above the prompt with a non-interactive leading gap (`max(0, V - H)` for
   viewport height V and content height H, vanishing on overflow without placing rows above offset zero, counted once in
   row layout). Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets, upward scroll clears). A
@@ -145,35 +146,36 @@ links are found and followed.
   and then the guarded Submit button on a separate review showing every field, option and description beside the
   answers. Offer only actions the form accepts.
 - R-1S9PD: Each draft has 32 attachment slots shared across chips and in-flight uploads, including uploads started
-  before the user left and came back. Refuse over-budget offers whole before upload, keep refusals beside prompt notes,
-  and send only finished chips' paths. On closed surfaces refuse new offers before upload and say nothing was attached
-  and why. The draft's chips (file uploads admitted before closure that finish after it included; a dictated recording
-  waits instead, R-27FD6) stay visible and removable beside the closed line unless inert (detail). A history walk keeps
-  each upload and its slot with its receiving draft, even if that draft moves into history, except that a voice upload
-  whose owning draft is still in history when it finishes makes no chip there and stays on the saved-recording bar
-  instead (R-27FD6). While Replace holds a live editor read-only (R-DEXZZ), visibly refuse new drops, file and image
-  pastes and Paste via file upload before upload. Keep the draft's chips, including ordinary files that finish
-  meanwhile, visible and unavailable for removal but keyboard-reachable. If a recording finishes uploading, keep it
-  locally (R-27FD6). When removal is possible, only the × removes a chip. Hovering its name shows the whole escaped
-  name.
+  before the user left and came back. Only the kept draft's ordinary uploads can follow it to another chat (R-6YTCT).
+  Refuse over-budget offers whole before upload, keep refusals beside prompt notes, and send only finished chips' paths.
+  On closed surfaces refuse new offers before upload and say nothing was attached and why. The draft's chips (file
+  uploads admitted before closure that finish after it included; a dictated recording waits instead, R-27FD6) stay
+  visible and removable beside the closed line unless inert (detail). A history walk keeps each upload and its slot with
+  its receiving draft, even if that draft moves into history, except that a voice upload whose owning draft is still in
+  history when it finishes makes no chip there and stays on the saved-recording bar instead (R-27FD6). While Replace
+  holds a live editor read-only (R-DEXZZ), visibly refuse new drops, file and image pastes and Paste via file upload
+  before upload. Keep the draft's chips, including ordinary files that finish meanwhile, visible and unavailable for
+  removal but keyboard-reachable. If a recording finishes uploading, keep it locally (R-27FD6). When removal is
+  possible, only the × removes a chip. Hovering its name shows the whole escaped name.
 - R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with what the draft is
-  (R-51AQN), and a view made again opens on them with the caret visible at the draft's end, including after Restart. On
-  exit keep the draft text available to copy under the same session key. A history walk skips entries with neither
-  nonblank text nor restorable chips. Each choice carries its own chips and recordings. Keep the set-aside draft's
-  selections for stepping back out (R-ATSYP). Moving the caret or selecting text alone keeps the walk open. Editing the
-  shown choice, including adding or removing a chip, ends the walk. The kept draft is the whole draft set aside, never
-  the entry shown, and leaving a walk without restoring it saves a non-empty set-aside draft to the session's prompt
-  history, kept alongside the outbox (R-A70GF) for the UI session. What the user filled into a waiting form (R-YC4WY) is
-  kept beside it, for that form only. Check all sessions for unfinished input under R-WP6AH, excluding history alone.
-  Merge undelivered prompts into history by ID after the prompt last seen when settled. Up collapses adjacent identical
-  recall choices (missing rows, replay and list limits in detail). Actions a reconnect cut off and the note about them
-  (R-A70GF) stay in the same store until the UI session ends, so a view made again shows the note without parking the
-  set (R-CZFGC). Keep a form submission in place until it settles. Otherwise offer the oldest blocking question first,
-  then the oldest optional one. Restore a displaced optional draft minimized. When Replace locks the editor (R-DEXZZ),
-  step out of any history walk to the set-aside draft without adding it to history. Disable walking until the editor
-  unlocks. Keep a recalled agent prompt's source through edits and remounts. Clearing text even with files attached
-  starts human input. Undoing that clear restores the source. Removing the last file from a file-only draft starts
-  fresh.
+  (R-51AQN), and a view made again opens on them with the caret visible at the draft's end, including after Restart or
+  replacement by another chat. A new agent drops delivered history and form answers. A terminal taking over drops the
+  chat's drafts and recovery copies too. On exit keep the draft text available to copy under the same session key. A
+  history walk skips entries with neither nonblank text nor restorable chips. Each choice carries its own chips and
+  recordings. Keep the set-aside draft's selections for stepping back out (R-ATSYP). Moving the caret or selecting text
+  alone keeps the walk open. Editing the shown choice, including adding or removing a chip, ends the walk. The kept
+  draft is the whole draft set aside, never the entry shown, and leaving a walk without restoring it saves a non-empty
+  set-aside draft to the session's prompt history, kept alongside the outbox (R-A70GF) for the UI session. What the user
+  filled into a waiting form (R-YC4WY) is kept beside it, for that form only. Check all sessions for unfinished input
+  under R-WP6AH, excluding history alone. Merge undelivered prompts into history by ID after the prompt last seen when
+  settled. Up collapses adjacent identical recall choices (missing rows, replay and list limits in detail). Actions a
+  reconnect cut off and the note about them (R-A70GF) stay in the same store until the agent changes or the UI session
+  ends, so a view made again shows the note without parking the set (R-CZFGC). Keep a form submission in place until it
+  settles. Otherwise offer the oldest blocking question first, then the oldest optional one. Restore a displaced
+  optional draft minimized. When Replace locks the editor (R-DEXZZ), step out of any history walk to the set-aside draft
+  without adding it to history. Disable walking until the editor unlocks. Keep a recalled agent prompt's source through
+  edits and remounts. Clearing text even with files attached starts human input. Undoing that clear restores the source.
+  Removing the last file from a file-only draft starts fresh.
 - R-2TX7X: What a form asks, holds and may send (R-YC4WY) is a model without GPUI (`question.rs`), which guesses nothing
   about how fields relate and tells no answer from an empty one. It trims surrounding whitespace from numbers and
   formatted text before validation, review and submission. Whitespace alone there means no answer. Plain text stays as
@@ -394,6 +396,8 @@ test:transcript.rs::padding_alone_finishes_without_a_row, test:transcript.rs::pa
 test:tests/tables.rs::a_table_after_reply_padding_counts_only_its_heading_until_the_first_value
 
 ### R-W4Y0S: Folds are the user's
+
+All of these choices belong to one agent. Even the same item ID in another agent's transcript starts afresh.
 
 Beyond R-P2FZ3, key each tool or thought drawer and its full-body choice by the supervisor's ID (R-5B6V2). Preserve the
 choice on a replacement or replay, including one that omits the start of a turn or restores it after a cut. A thought
@@ -1445,7 +1449,8 @@ escaped filename even if the chip shows only the start. Pasted images and text s
 Beyond R-PGWZB, a chat's ordinary file uploads go on when the user leaves it (R-6YTCT). One that finishes while no view
 of the chat is open adds its chip to the draft that owns its slot (R-F8PMQ), even if that draft is now in history, after
 the chips already there, so that each recording stays with its own chip (R-04EA0). Each ordinary upload that finishes
-makes exactly one chip, even if a new view opens at the same time.
+makes exactly one chip, even if a new view opens at the same time, except when a change of agent leaves only a path to
+copy (R-6YTCT).
 
 An ordinary paste in the editor offers files and images before the editor takes text. A drop and Paste via file upload
 use the same admission rule, including text offered as a file. An agent still starting can take files. Once the agent
@@ -1517,12 +1522,17 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_r
 
 ### R-F8PMQ: The draft outlives the view, not the UI session
 
+On a listed change of agent, drop the old transcript's history of delivered prompts, answers filled into forms and
+interrupted actions with their note. Between chats keep the draft and its chips, displaced local drafts and the
+undelivered and unconfirmed messages (R-5NGMH). When a terminal takes over from a chat, drop all that chat's local state
+too. A failed start that leaves the old agent listed or restores its record keeps the draft and recovery copies.
+
 Keep the source of a recalled agent prompt through edits and remounts. Clearing the text starts fresh human input, even
 with files attached. Undoing that deletion restores the previous source. Removing the last file from a file-only draft
 also starts a fresh draft.
 
 The actions a reconnect cut off, and the note about them (R-A70GF), are kept in the same store as the draft, so a view
-made again shows the note without parking the terminal set (R-CZFGC). They end with the UI session.
+made again shows the note without parking the terminal set (R-CZFGC). They end with the UI session or a change of agent.
 
 Keep the draft, its meaning (R-51AQN), chips and recordings (R-04EA0) in `drafts::PromptDrafts` for this session in the
 current UI session. Write every edit, every pick or dismissal and every change the surface makes itself (`set_text`

@@ -4445,9 +4445,6 @@ consequences.
 - [`unavailable-keeps-pending-uploads.md`](unavailable-keeps-pending-uploads.md) — Keeping a late-paste warning alive
   can also keep unrelated queued uploads alive across an unavailable session
 
-- [`agent-replacement-pending-paste.md`](agent-replacement-pending-paste.md) — A paste still waiting when the old agent
-  ends can land in the replacement agent’s draft without warning if reconnect skips the exit event.
-
 - [`hidden-code-caret-jump.md`](hidden-code-caret-jump.md) — Completing a hidden-character code in the middle of a
   prompt can move the caret several characters into the following text
 

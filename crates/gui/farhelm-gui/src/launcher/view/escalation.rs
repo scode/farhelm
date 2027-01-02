@@ -180,7 +180,10 @@ impl Launcher {
         if self.draft.tab != banner.escalation.undo.tab {
             self.launch_revision += 1;
         }
+        // Undo restores choices. It cannot restore an agent that another client replaced.
+        let source_agent = self.draft.source_agent.take();
         self.draft = *banner.escalation.undo;
+        self.draft.source_agent = source_agent;
         self.invalidate_preview_after_undo();
         if folders(&self.draft) != before {
             self.drop_folder_highlight();

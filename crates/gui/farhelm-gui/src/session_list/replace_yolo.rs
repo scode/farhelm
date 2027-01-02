@@ -111,6 +111,7 @@ pub(crate) enum Surface {
 /// One session's YOLO question: where it shows, the question, and how many more frames the list scrolls its row into
 /// view.
 struct Asked {
+    agent_instance: Option<String>,
     surface: Surface,
     question: Inline<YoloAsk>,
     /// Even a row scrolled offscreen must release the editor on cancellation.
@@ -122,6 +123,7 @@ struct Asked {
 /// row and the header, which read it while they draw, redraw when a question is asked (as the wait clocks in
 /// [`super::outcome`] do).
 pub(crate) struct Questions {
+    _listing: session::ObservingCurrent,
     /// The questions by the source session's key, kept with the UI session they were asked under: reads under any
     /// other find nothing, and the next change under another starts the map over.
     asked: PerSession<HashMap<String, Asked>>,
@@ -145,7 +147,19 @@ fn questions(cx: &mut App) -> Entity<Questions> {
     match cx.try_global::<Kept>().and_then(|kept| kept.0.clone()) {
         Some(questions) => questions,
         None => {
-            let questions = cx.new(|_| Questions {
+            let questions = cx.new(|cx| Questions {
+                // A filtered row has no view to retire its question. Follow the
+                // listing here so replacing the agent also releases its editor.
+                _listing: session::observe_current(cx, |questions: &mut Questions, cx| {
+                    let asked = questions.asked.current(cx);
+                    let before = asked.len();
+                    asked.retain(|key, old| {
+                        !session::agent_changed(key, old.agent_instance.as_deref(), cx)
+                    });
+                    if asked.len() != before {
+                        cx.notify();
+                    }
+                }),
                 asked: PerSession::default(),
             });
             cx.set_global(Kept(Some(questions.clone())));
@@ -271,7 +285,9 @@ pub(crate) fn ask(
     let Some(row) = collections.get::<SessionRow>(source) else {
         return false;
     };
-    if crate::permission::launch_dispute(&row.info).is_some() {
+    if row.info.agent_instance != sent.agent_instance
+        || crate::permission::launch_dispute(&row.info).is_some()
+    {
         return false;
     }
     let (host, launch) = (row.host, row.info.launch.clone());
@@ -279,6 +295,7 @@ pub(crate) fn ask(
     let host_name = host_name(row, host_view);
     let expected_incarnation = host_view.map(|host| host.incarnation);
     let shown = Rc::new(ShownSource {
+        agent_instance: sent.agent_instance.clone(),
         key: source.to_owned(),
         baseline: sent.baseline.clone(),
         host,
@@ -348,6 +365,7 @@ pub(crate) fn ask(
         questions.asked.current(cx).insert(
             source.to_owned(),
             Asked {
+                agent_instance: shown.agent_instance.clone(),
                 surface,
                 question,
                 _changes: changes,
@@ -361,6 +379,7 @@ pub(crate) fn ask(
 
 /// The source as its question shows it, which is what an answer covers.
 struct ShownSource {
+    agent_instance: Option<String>,
     key: String,
     baseline: Rc<crate::drafts::ReplacementLoss>,
     host: i64,
@@ -383,6 +402,7 @@ fn as_asked<'a>(shown: &ShownSource, cx: &'a App) -> Option<&'a SessionRow> {
         // if a conflicting reply has since arrived.
         .filter(|row| {
             row.host == shown.host
+                && row.info.agent_instance == shown.agent_instance
                 && row.info.launch == shown.launch
                 && crate::permission::launch_dispute(&row.info).is_none()
         })

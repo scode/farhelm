@@ -326,6 +326,11 @@ impl Launcher {
         failed_run: Option<FailedRun>,
         cx: &mut Context<Self>,
     ) {
+        // An old refusal can arrive after the replacement listing did.
+        self.follow_agent(cx);
+        if self.agent_changed {
+            return;
+        }
         self.pressed = false;
         self.refused = None;
         let Some(target) = target.filter(|target| self.matches_yolo_target(target, cx)) else {

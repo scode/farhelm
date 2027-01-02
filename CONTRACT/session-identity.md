@@ -55,8 +55,9 @@ agents discover and target sessions in general is in the agent CLI parts.
 
 **References that wait**
 
-- R-6P0SX: Waiting cards' session targets and the GUI's Delete and Replace confirmations keep the full reference they
-  showed.
+- R-6P0SX: Waiting cards' session targets and the GUI's questions about a session's agent (Stop, Delete, Restart and
+  Replace, including their variants) keep the full reference they showed. Actions about an agent also keep the agent
+  they described (Stop card exception in R-5PPQY).
 - R-KNJ10: Removing and re-adding a host creates a new entry UUID, so old confirmations cannot reach it; retargeting or
   adopting keeps the UUID.
 

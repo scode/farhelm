@@ -19260,6 +19260,41 @@ fn a_late_paste_is_dropped_once_the_user_moved_on_and_one_that_lands_is_kept(
     );
 }
 
+/// A reconnect can miss the exit. With no read-only frame and the same editor
+/// still focused, only a new run should cut off the paste. Check both reads,
+/// since the editor's own read can outlive the one that classified the paste.
+#[gpui::test]
+fn a_new_run_cuts_off_a_paste_even_without_an_exit(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    for new_run in [false, true] {
+        for handed_back in [false, true] {
+            h.live_draft("ab", 0);
+            keys(h.cx, "end");
+            h.cx.simulate_foreign_clipboard(ClipboardItem::new_string("late".into()));
+            h.cx.dispatch_action(crate::actions::Paste);
+            settle(h.cx);
+            if handed_back {
+                h.clipboard_arrives(1);
+            }
+            assert!(h.read(|view, _| view.paste_waits()));
+            h.fake().drop_proven_link();
+            settle(h.cx);
+            assert!(h.editor_focused());
+            let run = if new_run { FailedRun::Id([8; 16]) } else { RUN };
+            h.attach(of_run(run, snapshot(Vec::new(), None, Vec::new())));
+            assert!(h.editor_focused());
+            h.clipboard_arrives(if handed_back { HANDED_BACK_READS } else { 1 });
+            if !new_run && !handed_back {
+                // The first read survived the reconnect. Kit now reads the text.
+                h.clipboard_arrives(HANDED_BACK_READS);
+            }
+            let expected = if new_run { "ab" } else { "ablate" };
+            assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(expected));
+            assert_eq!(h.has_element(LATE_PASTE_ID), new_run);
+        }
+    }
+}
+
 /// Why: on Wayland the agent can close while a paste is still on its way. The text used to go into the draft all the
 /// same, which is no longer on screen then, or vanish without a word (R-5W6NH, R-F8PMQ, R-0GZCQ). The paste waits
 /// twice, for the view's read and for the editor's own, and either can be the one the closing cuts off.

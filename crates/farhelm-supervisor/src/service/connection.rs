@@ -1677,6 +1677,7 @@ mod tests {
             req_id,
             sealed: false,
             sessions: vec![SessionInfo {
+                agent_instance: None,
                 tracking_skip: None,
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
@@ -1754,6 +1755,7 @@ mod tests {
         let msg = ControlMsg::SessionCreated {
             req_id: 7,
             session: SessionInfo {
+                agent_instance: None,
                 tracking_skip: None,
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,
@@ -1804,6 +1806,7 @@ mod tests {
         let msg = ControlMsg::SessionRestarted {
             req_id: 9,
             session: SessionInfo {
+                agent_instance: None,
                 tracking_skip: None,
                 persistent_hook_setup: Default::default(),
                 terminal_missing: false,

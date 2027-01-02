@@ -229,7 +229,7 @@ fn each_lane_sends_its_own_flag_as_environment_delete_work() {
         ),
         (Lane::Whole, run, "/api/sessions/a?delete_sandbox=true"),
     ] {
-        let built = command("a", lane, failed).unwrap();
+        let built = command("a", lane, failed, None).unwrap();
         assert_eq!(built.work(), Work::EnvironmentDelete);
         assert_eq!(built.path().as_str(), path, "{lane:?}");
     }
@@ -238,12 +238,17 @@ fn each_lane_sends_its_own_flag_as_environment_delete_work() {
 }
 
 /// The sandbox session warning covers all tabs independently of what the row lists. When the row showed a
-/// failed direct agent, the answer still has to carry that run even though the warning names no particular run.
+/// failed direct agent, the answer still has to carry the displayed agent and run even though the warning names no particular run.
 #[gpui::test]
 fn a_connected_session_delete_keeps_the_failed_run_only(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
     let run = "ab".repeat(16);
-    let (mut fake, cx) = open(cx, &[(session("a").failed_direct(&run), 0)], true, &host);
+    let (mut fake, cx) = open(
+        cx,
+        &[(session("a").agent_instance("second").failed_direct(&run), 0)],
+        true,
+        &host,
+    );
     deletes(&mut fake);
     choose_delete(cx, "session-menu-a");
     assert_eq!(asked_lines(cx), [SANDBOX_SESSION_LINE, SANDBOX_NAMES]);
@@ -252,7 +257,9 @@ fn a_connected_session_delete_keeps_the_failed_run_only(cx: &mut TestAppContext)
     test_support::settle(cx);
     one_delete(
         &mut fake,
-        &format!("/api/sessions/a?delete_environment_session=true&failed_run={run}"),
+        &format!(
+            "/api/sessions/a?delete_environment_session=true&expected_agent_instance=second&failed_run={run}"
+        ),
     );
 }
 

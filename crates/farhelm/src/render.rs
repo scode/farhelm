@@ -111,6 +111,7 @@ pub(crate) fn render_agent_reply(reply: &AgentReply) -> anyhow::Result<String> {
                 "AGENT".to_string(),
                 "STATUS".to_string(),
                 "OFFER".to_string(),
+                "AGENT_INSTANCE".to_string(),
             ]];
             rows.extend(sessions.iter().map(|session| {
                 vec![
@@ -122,6 +123,9 @@ pub(crate) fn render_agent_reply(reply: &AgentReply) -> anyhow::Result<String> {
                     session.agent.clone(),
                     session_status_cell(session),
                     restart_offer_cell(session.restart_offer).to_string(),
+                    // Keep the first agent's cell empty. Appending the ID
+                    // leaves all the existing columns in their usual places.
+                    session.agent_instance.clone().unwrap_or_default(),
                 ]
             }));
             // A full ID is the exact --session selector, ordinarily 73 bytes
@@ -771,6 +775,7 @@ mod tests {
 
     fn agent_session(id: &str, title: &str) -> farhelm_proto::AgentSession {
         farhelm_proto::AgentSession {
+            agent_instance: None,
             id: id.to_string(),
             host_id: "1".to_string(),
             host: Some("h".to_string()),
@@ -819,7 +824,7 @@ mod tests {
         assert_eq!(
             rendered,
             [
-                " ID HOST TITLE CWD AGENT  STATUS  OFFER",
+                " ID HOST TITLE CWD AGENT  STATUS  OFFER        AGENT_INSTANCE",
                 " s1 h    café  /w  claude running not-captured",
                 " s2 h    tea   /w  claude running not-captured",
                 "",
@@ -922,8 +927,8 @@ mod tests {
     /// and invocations are user text bounded only by the supervisor's
     /// create-time cap — so one long value in a middle column multiplies by
     /// the row count into an output far larger than the reply that produced
-    /// it. The final restart-offer vocabulary needs no arbitrary-text
-    /// width exception. Full session IDs are bounded selectors and print whole.
+    /// it. The final agent ID needs no padding. Full session IDs are
+    /// bounded selectors and print whole.
     #[farhelm_testtrace::test]
     fn non_final_columns_are_clamped() {
         let long = "x".repeat(MAX_CELL_WIDTH * 3);

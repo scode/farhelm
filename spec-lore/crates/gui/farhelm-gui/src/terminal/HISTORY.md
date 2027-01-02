@@ -40,6 +40,9 @@ retired: R-0P8MA
 
 ## Decisions
 
+- 2027-01-02 (R-6YTCT, R-1S9PD) The same session and tab can now lead to a different agent. Keep the path for a file
+  that reached the host, but only an ordinary upload for the draft that stayed can still add its chip.
+
 - 2026-12-08 (R-KG94Z): decided that a text size step shows at once and is held ahead of the store until the helm
   replies to the latest write, settling the open question between I0054.2 and I0085.3, I0085.4; source: resolved on the
   maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment

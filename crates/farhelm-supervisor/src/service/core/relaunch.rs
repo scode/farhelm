@@ -112,33 +112,62 @@ pub(super) struct ReplaceOpening {
     pub(super) kept_later: bool,
 }
 
+/// What remains of the old record after a confirmed stop. The caller
+/// samples the Restart offer once recovery has finished publishing.
+#[derive(Debug, thiserror::Error)]
+#[error("{error:#}")]
+pub(crate) struct OldRecord {
+    error: anyhow::Error,
+    pub(super) deleted: bool,
+    pub(super) restart_offered: bool,
+}
+
+impl From<anyhow::Error> for OldRecord {
+    fn from(error: anyhow::Error) -> Self {
+        Self {
+            error,
+            deleted: false,
+            restart_offered: false,
+        }
+    }
+}
+
 /// How far Replace got. A failed reply alone says nothing about whether
 /// retrying would stop an agent that just started.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ReplaceFailure {
+    /// Settlement can already have ended a starter, even though we
+    /// refused to stop the session's agent.
     #[error("{0:#}")]
     Refused(#[from] anyhow::Error),
-    /// The stop may itself have failed. The cause says how far it got.
+    /// The sweep failed. A new launch is ruled out on this path.
     #[error("{0:#}")]
-    Stopped(anyhow::Error),
+    StopUnclear(anyhow::Error),
+    #[error("{0}")]
+    Stopped(OldRecord),
     #[error(
         "The old agent was stopped. Farhelm restored its record because the new agent failed to start. {0:#}"
     )]
-    Restored(anyhow::Error),
+    Restored(OldRecord),
+    /// The flag records proof of deletion. An unsuccessful undo alone
+    /// can't distinguish deletion from a stale launch or a write error.
     #[error(
         "The old agent was stopped. Farhelm couldn't restore its record after the new agent failed to start. {0:#}"
     )]
-    NotRestored(anyhow::Error),
+    NotRestored(anyhow::Error, bool),
+    /// Even a confirmed deletion (the flag) doesn't rule out a start
+    /// before we lost the row at confirmation.
     #[error(
         "The old agent was stopped. Farhelm couldn't confirm whether the new agent started. {0:#}"
     )]
-    Unclear(anyhow::Error),
+    Unclear(anyhow::Error, bool),
     #[error(
         "The old agent was stopped. The new agent started but Farhelm couldn't save that it started. {0:#}"
     )]
     RunningUnsaved(anyhow::Error),
+    /// The session is the one to return even though a later step failed.
     #[error("The old agent was stopped and the new agent started. {0:#}")]
-    Published(anyhow::Error),
+    Published(anyhow::Error, Box<SessionInfo>),
     /// A panic or cancellation can precede even the first consent check.
     #[error(
         "Farhelm couldn't tell whether the old agent stopped or the new one started. Check the session before trying again."
@@ -147,6 +176,55 @@ pub(crate) enum ReplaceFailure {
 }
 
 impl ReplaceFailure {
+    /// A completed sweep is enough to report the stop. Host cleanup
+    /// can still fail afterward.
+    pub(super) fn stopped(error: anyhow::Error) -> Self {
+        Self::Stopped(error.into())
+    }
+
+    /// The wire carries the evidence separately from the underlying
+    /// cause. In particular, a successful publication can have a warning.
+    pub(crate) fn into_outcome(self) -> farhelm_proto::ReplaceOutcome {
+        use farhelm_proto::ReplaceOutcome as Outcome;
+        match self {
+            Self::Refused(error) => Outcome::Refused {
+                kind: super::error_kind(&error),
+                needs_unknown_consent: error.is::<super::replace::NeedsUnknownConsent>(),
+                message: format!("{error:#}"),
+            },
+            Self::StopUnclear(error) => Outcome::StopUnclear {
+                message: format!("{error:#}"),
+            },
+            Self::Stopped(record) => Outcome::Stopped {
+                message: record.to_string(),
+                deleted: record.deleted,
+                restart_offered: record.restart_offered,
+            },
+            Self::Restored(record) => Outcome::Restored {
+                message: record.to_string(),
+                restart_offered: record.restart_offered,
+            },
+            Self::NotRestored(error, deleted) => Outcome::NotRestored {
+                message: format!("{error:#}"),
+                deleted,
+            },
+            Self::Unclear(error, deleted) => Outcome::Unclear {
+                message: format!("{error:#}"),
+                deleted,
+            },
+            Self::RunningUnsaved(error) => Outcome::RunningUnsaved {
+                message: format!("{error:#}"),
+            },
+            Self::Published(error, session) => Outcome::Started {
+                session,
+                notice: Some(format!("{error:#}")),
+            },
+            Self::TaskFailed(_) => Outcome::TaskFailed {
+                message: self.to_string(),
+            },
+        }
+    }
+
     /// Preserve Restart's original error chain, including typed refusals
     /// inspected by the handler and simulated crashes inspected by tests.
     fn restart_error(
@@ -170,23 +248,23 @@ impl ReplaceFailure {
                 } else {
                     "Try Restart again after fixing the start error"
                 };
-                e.context(format!(
+                e.error.context(format!(
                     "The old agent was stopped. Farhelm kept the {kept}. {retry}"
                 ))
             }
-            Self::Unclear(e) if stopped_agent => {
+            Self::Unclear(e, _) if stopped_agent => {
                 e.context("The old agent was stopped. Farhelm couldn't confirm the restart")
             }
-            Self::NotRestored(e) if stopped_agent => {
+            Self::NotRestored(e, _) if stopped_agent => {
                 e.context("The old agent was stopped. Restart failed")
             }
+            Self::Stopped(record) | Self::Restored(record) => record.error,
             Self::Refused(e)
-            | Self::Stopped(e)
-            | Self::Restored(e)
-            | Self::NotRestored(e)
-            | Self::Unclear(e)
+            | Self::StopUnclear(e)
+            | Self::NotRestored(e, _)
+            | Self::Unclear(e, _)
             | Self::RunningUnsaved(e)
-            | Self::Published(e) => e,
+            | Self::Published(e, _) => e,
             Self::TaskFailed(error) => error.into(),
         }
     }
@@ -463,17 +541,20 @@ pub(super) async fn replace<N: NewAgent>(
             let error = remove_deleted(sup, entry, &old, anyhow::anyhow!(
                 "The old agent was stopped, but the session was deleted before the new agent could start."
             )).await;
-            return Err(ReplaceFailure::Stopped(error));
+            return Err(ReplaceFailure::Stopped(OldRecord {
+                deleted: true,
+                ..error.into()
+            }));
         }
         Ok(RelaunchDecision::OfferChanged) => {
             old.refused(sup).await;
-            return Err(ReplaceFailure::Stopped(anyhow::anyhow!(
+            return Err(ReplaceFailure::stopped(anyhow::anyhow!(
                 "The old agent was stopped, but the session's launch changed before the new agent could start."
             )));
         }
         Err(error) => {
             old.refused(sup).await;
-            return Err(ReplaceFailure::Stopped(error.context(
+            return Err(ReplaceFailure::stopped(error.context(
                 "The old agent was stopped, but Farhelm couldn't record the new launch.",
             )));
         }
@@ -631,7 +712,8 @@ async fn run<N: NewAgent>(
                 remove_old_entry(sup, entry).await;
             }
             finish_failure(false).await;
-            return Err(ReplaceFailure::Unclear(error));
+            let deleted = !policy.same_agent && matches!(sup.store.session(id).await, Ok(None));
+            return Err(ReplaceFailure::Unclear(error, deleted));
         }
         Err(error) => {
             new.unconfirmed(&error);
@@ -655,7 +737,12 @@ async fn run<N: NewAgent>(
         Ok(())
     };
     old.end_old(sup, result.is_err()).await;
-    result.map_err(ReplaceFailure::Published)?;
+    if let Err(error) = result {
+        return Err(ReplaceFailure::Published(
+            error,
+            Box::new(new.reply(published)),
+        ));
+    }
     if policy.retire_profiles {
         crate::service::launch_artifacts::retire_superseded_profiles(
             &sup.state_dir,
@@ -665,24 +752,29 @@ async fn run<N: NewAgent>(
         .await;
     }
     if let Some(error) = unsaved {
+        if !policy.same_agent {
+            return Err(ReplaceFailure::RunningUnsaved(error));
+        }
         return Err(ReplaceFailure::RunningUnsaved(error.context(
             "confirming the relaunch in the database; the agent is running and the \
              session lists as unknown until the next observation",
         )));
     }
-    let mut info = new.reply(published);
-    if !policy.same_agent {
-        info.notifications = crate::service::notifications::notification_wire(
-            &entry
-                .session
-                .notifications
-                .lock()
-                .expect("notification cell poisoned"),
-        );
+    let info = new.reply(published);
+    if policy.same_agent {
+        return sup
+            .restart_reply(info.clone())
+            .await
+            .map_err(|error| ReplaceFailure::Published(error, Box::new(info)));
     }
-    sup.restart_reply(info)
+    sup.with_checkout_metadata(info.clone())
         .await
-        .map_err(ReplaceFailure::Published)
+        .map_err(|error| {
+            ReplaceFailure::Published(
+                error.context("Farhelm couldn't describe the session's checkout"),
+                Box::new(info),
+            )
+        })
 }
 
 /// Proof that the new agent is gone permits an undo. For a change of
@@ -700,30 +792,36 @@ async fn recover<N: NewAgent>(
     let id = &entry.info.id;
     let generation = claim.generation;
     let mut error = failure.error;
-    let (evidence, outcome): (_, fn(anyhow::Error) -> ReplaceFailure) = match failure.disposition {
-        RelaunchDisposition::BeforeSpawn | RelaunchDisposition::Definitive => {
-            let undo = sup
-                .store
-                .abort_relaunch_generation(id, generation, &claim.prior)
-                .await;
-            match undo {
-                Ok(Some(_)) => {
-                    return ReplaceFailure::Restored(old.restore(sup, claim, error, undo).await);
+    let (evidence, outcome): (_, fn(anyhow::Error, bool) -> ReplaceFailure) =
+        match failure.disposition {
+            RelaunchDisposition::BeforeSpawn | RelaunchDisposition::Definitive => {
+                let undo = sup
+                    .store
+                    .abort_relaunch_generation(id, generation, &claim.prior)
+                    .await;
+                match undo {
+                    Ok(Some(_)) => {
+                        return ReplaceFailure::Restored(
+                            old.restore(sup, claim, error, undo).await.into(),
+                        );
+                    }
+                    _ if policy.same_agent => {
+                        return ReplaceFailure::NotRestored(
+                            old.restore(sup, claim, error, undo).await,
+                            false,
+                        );
+                    }
+                    Ok(None) => error = error.context("The session no longer holds this launch."),
+                    Err(why) => {
+                        error = error.context(format!("Saving the previous launch failed. {why:#}"))
+                    }
                 }
-                _ if policy.same_agent => {
-                    return ReplaceFailure::NotRestored(old.restore(sup, claim, error, undo).await);
-                }
-                Ok(None) => error = error.context("The session no longer holds this launch."),
-                Err(why) => {
-                    error = error.context(format!("Saving the previous launch failed. {why:#}"))
-                }
+                // Nothing survived the start. Publish the new settings with
+                // no host and, for a chat, only its carried undelivered list.
+                (N::Evidence::default(), ReplaceFailure::NotRestored)
             }
-            // Nothing survived the start. Publish the new settings with
-            // no host and, for a chat, only its carried undelivered list.
-            (N::Evidence::default(), ReplaceFailure::NotRestored)
-        }
-        RelaunchDisposition::Ambiguous(evidence) => (evidence, ReplaceFailure::Unclear),
-    };
+            RelaunchDisposition::Ambiguous(evidence) => (evidence, ReplaceFailure::Unclear),
+        };
 
     // A missed update compares the generation too. Only a successful
     // lookup finding no row proves deletion (R-9A5TQ).
@@ -735,6 +833,7 @@ async fn recover<N: NewAgent>(
         }
         return outcome(
             remove_deleted(sup, entry, old, error.context("The session was deleted.")).await,
+            true,
         );
     }
     old.abandon();
@@ -747,6 +846,7 @@ async fn recover<N: NewAgent>(
             failure.scope_cleanup_unconfirmed,
         )
         .await,
+        false,
     )
 }
 

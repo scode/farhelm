@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Alerts
 
+- 2027-01-02 (R-JT5RA, R-AQNXK, R-PZ5XH, R-KXXRN, R-30P76, R-898F6, R-AW5H3, R-7GK73): A session used to identify one
+  agent. Once another can take its place, clearing the first one's mark or ending its wait could withdraw the second
+  one's alert. That's why the withdrawal carries the agent ID. See plan `keep-session-on-replace`.
+
 - 2026-12-19 (R-KWMXF, R-PX0ES): the maintainer confirmed showing sanitized transport causes for all sends and a
   bounded, masked refusal body for Send test alone. Background sends still ignore bodies to keep titles out of logs.
   Source: maintainer decision 2026-12-19.

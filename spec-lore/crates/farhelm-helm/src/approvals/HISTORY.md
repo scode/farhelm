@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Maintainer decisions
 
+- 2027-01-02 (R-YART0, R-QK3AE, R-1K60C): The maintainer narrowed the decisions of 2026-12-24 and 2026-12-27. An
+  approval can't authorize acting on another agent in the same session, even if the launch is identical. A Stop card
+  that couldn't describe its target in time still authorizes stopping by session on the same connection. Source: plan
+  `keep-session-on-replace`.
+
 - 2026-12-27 (R-5V5T8, R-P5Y0N, R-QK3AE): The maintainer excluded resuming an active or unknown goal from both command
   permissions. The launch on a Restart card can stay identical while the goal changes, so holding the request to that
   launch alone would miss the change. See decision 2 of the `direct-agent-codex` plan.

@@ -456,6 +456,7 @@ async fn claude_checkout_checks_the_allocated_folder_before_preparation() {
             let reply = super::host_terminals::control_reply(
                 &sup,
                 ControlMsg::DeleteSession {
+                    expected_agent_instance: None,
                     force_damaged_records: false,
                     req_id: 2,
                     session_id: id.clone(),
@@ -1431,7 +1432,9 @@ async fn a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed() {
     );
     assert!(!crate::service::status::entry_info(&entry).terminal_missing);
 
-    sup.prompt_session("s1", "ask").await.expect("delivered");
+    sup.prompt_session("s1", None, "ask")
+        .await
+        .expect("delivered");
     until(&handle, "the permission request", |status| {
         status.session_status() == SessionStatus::Waiting
     })
@@ -1441,7 +1444,7 @@ async fn a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed() {
         SessionStatus::Waiting
     );
     let refused = sup
-        .prompt_session("s1", "more")
+        .prompt_session("s1", None, "more")
         .await
         .expect_err("refused while waiting");
     let refused = refused
@@ -1710,6 +1713,7 @@ async fn a_retained_direct_start_failure_lists_its_agent_ended_and_deletes_as_en
     let reply = control_reply(
         &sup,
         ControlMsg::DeleteSession {
+            expected_agent_instance: None,
             force_damaged_records: false,
             req_id: 2,
             session_id: row.id,
@@ -1741,6 +1745,7 @@ async fn assert_refuses_seal(
         let reply = super::host_terminals::control_reply(
             sup,
             ControlMsg::DeleteSessionOrSeal {
+                expected_agent_instance: None,
                 req_id: 1,
                 session_id: "s1".into(),
                 failed_run: Some(run),
@@ -1822,6 +1827,7 @@ async fn a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone
     let stopped = control_reply(
         &sup,
         ControlMsg::StopSession {
+            expected_agent: farhelm_proto::AgentTarget::Exact(None),
             req_id: 2,
             session_id: "s1".into(),
             failed_run: shown.failed_run_guard(),
@@ -1845,6 +1851,7 @@ async fn a_recorded_direct_launch_error_remains_deletable_after_its_host_is_gone
     )
     .unwrap();
     let delete = |info| ControlMsg::DeleteSession {
+        expected_agent_instance: None,
         force_damaged_records: false,
         req_id: 3,
         session_id: "s1".into(),
@@ -3512,6 +3519,7 @@ async fn isolated_claude_driver() {
     let reply = super::host_terminals::control_reply(
         &sup,
         ControlMsg::StopSession {
+            expected_agent: farhelm_proto::AgentTarget::Exact(None),
             req_id: 1,
             session_id: id.clone(),
             failed_run: None,
@@ -3564,6 +3572,7 @@ async fn isolated_claude_driver() {
         let reply = super::host_terminals::control_reply(
             &sup,
             ControlMsg::StopSession {
+                expected_agent: farhelm_proto::AgentTarget::Exact(None),
                 req_id,
                 session_id: id.clone(),
                 failed_run: None,
@@ -4222,6 +4231,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
         let stop = control_reply(
             &sup,
             ControlMsg::StopSession {
+                expected_agent: farhelm_proto::AgentTarget::Exact(None),
                 req_id: 2,
                 session_id: shown.id.clone(),
                 failed_run: shown.failed_run_guard(),
@@ -4260,6 +4270,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
         let delete = control_reply(
             &sup,
             ControlMsg::DeleteSession {
+                expected_agent_instance: None,
                 force_damaged_records: false,
                 req_id: 3,
                 session_id: shown.id.clone(),
@@ -4308,6 +4319,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
                 let seal = control_reply(
                     &sup,
                     ControlMsg::DeleteSessionOrSeal {
+                        expected_agent_instance: None,
                         req_id: 4,
                         session_id: shown.id.clone(),
                         failed_run: Some(FailedRun::Id([1; 16])),
@@ -4609,6 +4621,7 @@ async fn a_reload_leaves_a_direct_agent_unavailable_while_its_socket_directory_i
     let stop = control_reply(
         &stored.sup,
         ControlMsg::StopSession {
+            expected_agent: farhelm_proto::AgentTarget::Exact(None),
             req_id: 1,
             session_id: stored.id.clone(),
             failed_run: None,
@@ -4641,6 +4654,7 @@ async fn a_reload_leaves_a_direct_agent_unavailable_while_its_socket_directory_i
     let delete = control_reply(
         &stored.sup,
         ControlMsg::DeleteSession {
+            expected_agent_instance: None,
             force_damaged_records: false,
             req_id: 2,
             session_id: stored.id.clone(),
@@ -4809,6 +4823,7 @@ async fn a_direct_session_behind_a_refused_socket_directory_is_kept_until_the_di
         control_reply(
             &stored.sup,
             ControlMsg::DeleteSession {
+                expected_agent_instance: None,
                 force_damaged_records: false,
                 req_id,
                 session_id: stored.id.clone(),
@@ -8068,6 +8083,7 @@ async fn background_changes_refresh_a_waiting_session() {
 /// additionally prove it still names that run before interrupting input.
 fn guarded_stop(id: &str, failed_run: Option<farhelm_proto::FailedRun>) -> ControlMsg {
     ControlMsg::StopSession {
+        expected_agent: farhelm_proto::AgentTarget::Exact(None),
         req_id: 1,
         session_id: id.into(),
         failed_run,
@@ -8932,6 +8948,7 @@ async fn an_exited_session_in_front_of_a_hung_host_is_not_called_ended() {
     let refused = super::host_terminals::control_reply(
         &sup,
         ControlMsg::RestartSession {
+            expected_agent_instance: None,
             req_id: 1,
             session_id: "s1".into(),
             bulk: true,
@@ -10584,6 +10601,7 @@ async fn a_reload_settles_an_older_failed_launch_by_its_launch_record() {
         let reply = control_reply(
             &sup,
             ControlMsg::DeleteSession {
+                expected_agent_instance: None,
                 force_damaged_records: false,
                 req_id: 1,
                 session_id: id.clone(),
@@ -10720,6 +10738,7 @@ async fn an_ended_agents_stop_needs_proof_that_a_chat_agent_ended() {
             let reply = control_reply(
                 &sup,
                 ControlMsg::StopSession {
+                    expected_agent: farhelm_proto::AgentTarget::Exact(None),
                     req_id: 1,
                     session_id: id.clone(),
                     failed_run: None,
@@ -11254,6 +11273,7 @@ async fn delete_reply(
     super::host_terminals::control_reply(
         sup,
         ControlMsg::DeleteSession {
+            expected_agent_instance: sup.current_agent_for_test(id).await,
             force_damaged_records: false,
             req_id: 1,
             session_id: id.to_string(),
@@ -11657,6 +11677,7 @@ async fn a_failed_run_guard_sent_before_its_agent_ended_still_matches_that_run()
         unread.store(false, std::sync::atomic::Ordering::Release);
     }
     let stop = |failed_run| ControlMsg::StopSession {
+        expected_agent: farhelm_proto::AgentTarget::Exact(None),
         req_id: 2,
         session_id: stored.id.clone(),
         failed_run: Some(failed_run),
@@ -11737,12 +11758,14 @@ async fn delete_failed_run(
 ) -> ControlMsg {
     let request = if environment {
         ControlMsg::DeleteSessionOrSeal {
+            expected_agent_instance: None,
             req_id: 1,
             session_id: id.into(),
             failed_run: Some(run),
         }
     } else {
         ControlMsg::DeleteSession {
+            expected_agent_instance: None,
             force_damaged_records: false,
             req_id: 1,
             session_id: id.into(),
@@ -12253,6 +12276,7 @@ async fn a_refused_terminal_directory_blocks_every_delete_before_contact() {
                     super::host_terminals::control_reply(
                         &stored.sup,
                         ControlMsg::DeleteSessionOrSeal {
+                            expected_agent_instance: None,
                             req_id: 1,
                             session_id: stored.id.clone(),
                             failed_run: (guard != DeleteGuard::Unconditional).then_some(run),
@@ -13562,6 +13586,7 @@ async fn stop_an_exited_direct_agent(stored: &StoredDirect) -> LastOutcome {
     let reply = control_reply(
         &stored.sup,
         ControlMsg::StopSession {
+            expected_agent: farhelm_proto::AgentTarget::Exact(None),
             req_id: 1,
             session_id: stored.id.clone(),
             failed_run: None,
@@ -13878,6 +13903,7 @@ async fn stop_reaps_a_direct_agents_unmarked_tree_from_its_pinned_child() {
         let reply = control_reply(
             &stored.sup,
             ControlMsg::StopSession {
+                expected_agent: farhelm_proto::AgentTarget::Exact(None),
                 req_id: 1,
                 session_id: stored.id.clone(),
                 failed_run: None,
@@ -14674,6 +14700,7 @@ async fn unnamed_refusal(stored: &StoredDirect, bulk: bool, with: bool) -> Strin
         .restart_session_named(
             None,
             id,
+            None,
             bulk,
             false,
             with.then(|| direct_row(id, 1).launch),
@@ -14721,6 +14748,7 @@ async fn choose_conversation(stored: &StoredDirect, selected: &str) -> anyhow::R
         .restart_session_named(
             None,
             &stored.id,
+            None,
             false,
             false,
             Some(launch),
@@ -15914,6 +15942,7 @@ async fn an_old_host_in_another_conversation_refuses_only_an_unnamed_restart() {
         .restart_session_named(
             None,
             &left.id,
+            None,
             false,
             true,
             Some(launch),
@@ -18118,14 +18147,16 @@ async fn a_recovered_chat_without_work_restarts_unasked() {
     }
 }
 
-/// An idle chat recovered from a later launch needs its runtime back
-/// even if another launch prevents Replace. The user must be able to
-/// inspect that chat before deciding whether to stop both agents.
+/// If the requested conversation's goal changes while Replace settles
+/// other launches, reconnect the newest idle chat it read. Otherwise
+/// the session would still show an exit while that agent runs.
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_refused_replace_reconnects_the_idle_chat_it_read() {
     use super::super::{relaunch::ReplaceFailure, replace::Consent};
-    use super::replace::{Surface::Chat, request, supervisor};
+    use super::replace_checks::{
+        edit_goal_during_settlement, goal_supervisor, inspected_replacement_for,
+    };
     use crate::direct_agent::runtime::tests::{agent_host_in, agent_host_info, opened_checkpoint};
     use crate::hosts::HostProcess;
     use crate::service::status::{TerminalEvidence, entry_evidence, entry_info};
@@ -18133,17 +18164,24 @@ async fn a_refused_replace_reconnects_the_idle_chat_it_read() {
     let state = StateDir::new();
     let id = uuid::Uuid::new_v4().to_string();
     let mut row = direct_row(&id, 0);
+    row.cwd = state
+        .path()
+        .canonicalize()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .into();
     row.launch_scoped = false;
-    // An exit in a restored database can still leave a host we can't
-    // account for. The reboot proves launch 0 has no host, so consent
-    // to stop an idle agent gets as far as checking the later launches.
+    // The reboot accounts for launch 0. A restored database can
+    // still be missing later launches from the current boot.
     row.launch_boot_ended = true;
     row.outcome = LastOutcome::Exited {
         exit_code: Some(0),
         annotation: None,
     };
     plant_row(&state, row, None).await;
-    let sup = supervisor(&state, scopeless_seams()).await;
+    let (starter, faults, _ends) = edit_goal_during_settlement(&state);
+    let sup = goal_supervisor(&state, faults).await;
     let entry = sup.sessions.lock().await[&id].clone();
     assert!(entry_info(&entry).agent_known_ended());
     assert!(matches!(entry_evidence(&entry), TerminalEvidence::Absent));
@@ -18167,13 +18205,22 @@ async fn a_refused_replace_reconnects_the_idle_chat_it_read() {
         write_agent_launch_record(&state, &id, generation, &socket);
         sockets.push(socket);
     }
-    let mut req = request(&sup, &id, Chat).await;
+    // The two verified launches need no extra consent. Fence a third
+    // start to change the goal between the initial check and the one
+    // after Replace has read the newest chat.
+    write_waiting_launch_record(&state, &id, 3, starter);
+    let (_, mut req) = inspected_replacement_for(&sup, &id).await;
     req.consent = Consent::Idle;
+    req.allow_unknown = false;
     assert_eq!(req.expected_generation, 0);
     assert!(sup.sessions.lock().await[&id].direct.is_none());
+    assert!(!state.path().join("changed").exists());
     let error = sup.replace_agent(req).await.unwrap_err();
-    assert!(matches!(error, ReplaceFailure::Refused(_)), "{error:?}");
-    assert!(error.to_string().contains("Another launch"), "{error}");
+    let ReplaceFailure::Refused(reason) = error else {
+        panic!("expected refusal after the goal changed, got {error:?}");
+    };
+    assert!(state.path().join("changed").exists());
+    assert!(format!("{reason:#}").contains("goal changed"), "{reason:#}");
     let runtime = published_runtime(&sup, &id).await;
     assert_eq!(runtime.socket(), sockets[1]);
     until(&runtime, "the recovered idle chat", |s| {
@@ -19342,6 +19389,7 @@ async fn a_moved_sessions_unscoped_processes_are_swept() {
     let reply = control_reply_within(
         &sup,
         ControlMsg::DeleteSession {
+            expected_agent_instance: None,
             force_damaged_records: false,
             req_id: 1,
             session_id: id.clone(),

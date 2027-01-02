@@ -160,6 +160,88 @@ fn a_hidden_chats_save_and_refusal_notify_draft_observers(cx: &mut TestAppContex
     assert_eq!(observed.get(), Some(true));
 }
 
+/// A replacement can arrive through the list alone, without a mounted
+/// editor. A chat inherits the draft and returns, and only the first
+/// message addressed to it can be retired by its own attachment. A
+/// subsequent terminal inherits none of that chat's input.
+#[gpui::test]
+fn a_listed_replacement_separates_launch_copies_and_keeps_the_chat_draft(cx: &mut TestAppContext) {
+    use crate::drafts;
+    use farhelm_proto::ui_channel::{Collection, CollectionChanges};
+
+    let key = "s1";
+    let (mut helm, connection) = test_support::started(cx);
+    let mut rows = direct_sessions();
+    let entry = &mut rows.entries[0];
+    entry.value["id"] = serde_json::json!(key);
+    entry.value["agent_instance"] = serde_json::Value::Null;
+    let mut replacement = entry.clone();
+    replacement.value["agent_instance"] = serde_json::json!("second");
+    let push = |entry| CollectionChanges {
+        collection: Collection::Sessions,
+        meta: test_support::meta(&[key]),
+        upsert: vec![entry],
+        remove: vec![],
+    };
+    helm.connect(vec![rows]);
+    cx.run_until_parked();
+    assert!(test_support::current(&connection, cx).is_some());
+    let row: SessionRow = serde_json::from_value(replacement.value.clone()).unwrap();
+    let old = cx.update(|cx| {
+        let old = drafts::waiting(key, cx);
+        drafts::keep_initial(key, "old launch".into(), cx);
+        old.borrow_mut()
+            .observe_initial("old", None, Some(false), cx);
+        assert_eq!(old.borrow().initial(), Some(("old launch", true)));
+        let mut draft = drafts::PromptDraft::default();
+        draft.draft.text = "unsent".into();
+        draft
+            .attachments
+            .push((crate::host_text::HostText::from_host("f"), "/host/f".into()));
+        drafts::keep_prompt(key, draft.clone(), cx);
+        drafts::prompt_history_mut(key, cx).push(draft);
+        drafts::outbox(key, cx).refuse_before_draw();
+        // The reply leads the list. It mustn't inherit the old refusal.
+        drafts::keep_launch_message(&row.info, None, "new launch".into(), cx);
+        assert_eq!(old.borrow().initial(), Some(("old launch", true)));
+        old
+    });
+    helm.push(push(replacement));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        old.borrow_mut().initial_taken_back(cx);
+        let active = drafts::last_queue(key, cx).unwrap();
+        assert_eq!(active.borrow().initial(), Some(("new launch", false)));
+        active.borrow_mut().initial_taken_back(cx);
+        let items = unavailable_messages(key, &row, cx);
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].text, "unsent");
+        assert_eq!(items[0].files, 1);
+        assert!(items[1].earlier);
+        assert_eq!(items[1].text, "old launch");
+        assert_eq!(items[1].delivery, Delivery::NotSent);
+        assert_eq!(items[2].text, "private return");
+        assert_eq!(drafts::prompt_history(key, cx).len(), 1);
+    });
+    let mut terminal = test_support::session_entry(key);
+    terminal.value["id"] = serde_json::json!(key);
+    terminal.value["agent_instance"] = serde_json::json!("third");
+    let row: SessionRow = serde_json::from_value(terminal.value.clone()).unwrap();
+    assert_eq!(
+        row.info.agent_kind.stream_kind(),
+        farhelm_proto::StreamKind::Grid
+    );
+    helm.push(push(terminal));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(drafts::prompt(key, cx).is_none());
+        assert!(drafts::prompt_history(key, cx).is_empty());
+        assert!(drafts::existing_outbox(key, cx).is_none());
+        assert!(!drafts::unfinished_session(key, cx));
+        assert!(unavailable_messages(key, &row, cx).is_empty());
+    });
+}
+
 /// A delayed launch reply can supply names after a completed read has
 /// already settled the only input. Neither text nor name should survive.
 #[gpui::test]

@@ -36,8 +36,8 @@ holds it through its grace period, applies withdrawals, quiet hours and the rate
 
 **The waiting policy**
 
-- R-JT5RA: Waiting alerts come from a connection-local policy over fresh accepted listings (id, title, raw status,
-  injected monotonic time), never from the persistent session cache.
+- R-JT5RA: Waiting alerts come from a connection-local policy over fresh accepted listings (session ID, agent ID, title,
+  raw status, injected monotonic time), never from the persistent session cache.
 - R-49RWM: The host loop runs its own refresh when the earliest pending spell's 3 seconds are up instead of waiting for
   the 30-second backstop poll; a refresh that observed nothing retries 3 s later.
 - R-9HCZM: Each observation reads whether waiting alerts go out now from a store-cached flag updated inside each ntfy
@@ -46,8 +46,9 @@ holds it through its grace period, applies withdrawals, quiet hours and the rate
   back on is a fresh baseline.
 - R-KBGC5: A save that turns waiting alerts on asks every serving host to refresh at once, so the new baseline is taken
   immediately.
-- R-AQNXK: Unknown does not advance a spell, a resolved non-waiting reading ends it, removal discards it; discarded
-  walks, failed cache writes and withdrawn connections are no evidence.
+- R-AQNXK: Unknown does not advance a spell, a resolved non-waiting reading ends it, and removal or another agent in the
+  session discards it and withdraws its alert. Discarded walks, failed cache writes and withdrawn connections are no
+  evidence.
 - R-3GDJY: Equal session-id suffixes on different host entries belong to separate connection-local policies.
 - R-2PWDY: The policy reads the raw status before the cache's Unknown retention (identity-less hosts included), so a
   cached Waiting cannot fabricate evidence.
@@ -74,21 +75,23 @@ holds it through its grace period, applies withdrawals, quiet hours and the rate
 **Grace period and withdrawals**
 
 - R-PZ5XH: The grace period lives in the sender task, outside the queue: a shared `Attention` holds held alerts (one per
-  session and kind) and timed withdrawal records (list in detail).
+  session and kind, with its agent) and timed withdrawal records (list in detail).
 - R-KXXRN: A connection's end withdraws only waiting alerts; a blocked alert survives a disconnect, and the reconnected
-  refresh withdraws it only if it finds its session over.
+  refresh withdraws it only if it finds its session over or with another agent from a later launch.
 - R-QMEWR: A connection that drops and returns while a waiting alert is in its grace period, or due and waiting its turn
   (R-Q0EM9), loses that alert for a session still waiting (accepted gap; window: settling time plus grace period plus
   any such wait).
 - R-441ZS: Each queued alert carries its start: the spell's first Waiting reading, or the agent's report read before the
   blocked mark is written.
 - R-30P76: On taking an alert the sender re-reads settings, drops it if withdrawn at or after its start, sends at once
-  under zero grace, else holds it until now + grace; a repeat keeps the earlier due time.
+  under zero grace, else holds it until now + grace. A repeat keeps the earlier due time. An alert for another agent
+  counts as new.
 - R-Q0EM9: The sender takes held alerts one at a time, the earliest due first. At an alert's turn (its due time, or once
   the send before it finishes) it re-reads settings (a switch turned off drops it), then applies the rate window and
   host name as for any send.
 - R-898F6: Withdrawals take only the `Attention` lock, never the queue, and are remembered with their time so they also
-  reach alerts still queued; comparing with the start keeps them off later spells.
+  reach alerts still queued. Comparing with the start and the agent keeps spell and mark withdrawals off later spells
+  and another agent's alert.
 
 **Quiet hours at send time**
 
@@ -101,9 +104,10 @@ holds it through its grace period, applies withdrawals, quiet hours and the rate
 
 **Blocked reports**
 
-- R-AW5H3: Clean and char-bound the reason (refusing empty/overlong, R-ZZ53A), mark only the asking session blocked
-  without an approval (bumping fleet-events revision only on state change), and try-send a blocked alert when master,
-  blocked, and topic are all set (detail).
+- R-AW5H3: Refuse a report if the session has another agent from a known later launch. Clean and char-bound the reason
+  (refusing empty/overlong, R-ZZ53A), mark only the asking session blocked for the reporting agent without an approval
+  (bumping fleet-events revision only on state change), and try-send a blocked alert when master, blocked, and topic are
+  all set (detail).
 
 ## Rules
 
@@ -193,7 +197,7 @@ test:crates/farhelm-helm/src/network_announcements.rs::unauthenticated_and_unsup
 ### R-JT5RA: A connection-local waiting policy
 
 The helm observes fresh accepted session listings inside each host connection's refresh loop. The policy takes a small
-projection of session id, title and raw status.
+projection of session ID, agent ID, title and raw status.
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::manager_observations_settle_without_flicker_or_unknown_alerts,
 test:crates/farhelm-helm/src/ntfy_tests.rs::baseline_and_new_waiting_session
@@ -236,6 +240,9 @@ enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::turning_waiting_alerts_
 ### R-AQNXK: What counts as evidence
 
 Beyond R-EQPCR (Unknown readings add no evidence and send nothing).
+
+The first listing of another agent starts over even if it reads Unknown. Withdraw the old agent's held alert. A wait of
+the new agent is a new spell (R-5M4P1).
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::unknown_exit_and_removal,
 test:crates/farhelm-helm/src/ntfy_tests.rs::manager_observations_settle_without_flicker_or_unknown_alerts, review
@@ -316,9 +323,10 @@ enforced_by: review
 Beyond R-XE5TW (the grace period follows the settling time; the rate cap applies at send time): `Attention` sits behind
 a mutex the sender task shares with every `Alerts` handle. Its withdrawal records, each with a time, are:
 
-- the user's last attention per session (`note_attention`);
-- a session's spell ending or mark clearing, per session and kind (`cancel_waiting` from the policy's ended spells after
-  each observation, `cancel_blocked` from `attention::cleared_marks`);
+- the user's last input or interaction per session and last switch per session and agent (`note_attention`), since the
+  switch tells the helm which agent the user saw, even if the session already has another one.
+- a session's spell ending or mark clearing, per session, kind and agent (`cancel_waiting` from the policy's ended
+  spells after each observation, `cancel_blocked` from `attention::cleared_marks`);
 - per host and kind, a host's connection ending (the end of `serve`; waiting alerts only, `cancel_host_waiting`) or its
   entry being removed (`stop_actor` or the registry reconcile, which abort its actor before `serve` can end; both kinds,
   `cancel_host`).
@@ -356,7 +364,8 @@ enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::attention_before_an_ale
 
 ### R-30P76: Taking an alert
 
-A repeat for the same session and kind replaces the content and keeps the earlier due time.
+A repeat for the same session, kind and agent replaces the content and keeps the earlier due time. An alert for another
+agent takes the held one's place with its own start and due time.
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::an_alert_is_held_until_its_grace_period_ends,
 test:crates/farhelm-helm/src/ntfy_tests.rs::a_zero_grace_period_sends_at_once,
@@ -409,7 +418,8 @@ enforced_by: review
 ### R-AW5H3: Handling a blocked report
 
 Beyond R-GXX3A (`farhelm agent notify` marks the session blocked and sends the alert when on): the mark is a row in the
-`session_blocked` table.
+`session_blocked` table. The new agent can report before the first listing that shows it. An older cached launch or one
+whose number the helm only guessed doesn't justify dropping the report.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::notify_marks_the_asking_session_blocked_and_writes_no_notice,

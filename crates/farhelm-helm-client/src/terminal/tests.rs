@@ -198,6 +198,69 @@ async fn next_event(events: &mut TerminalEvents) -> TerminalEvent {
     events.recv().await.expect("the stream task is alive")
 }
 
+/// The list can lead the socket or lag it. Neither mismatch may expose even the first output
+/// or grant a stamp. The next matching replay must still attach under the original view.
+#[tokio::test]
+async fn a_stream_only_attaches_to_the_listed_agent() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        for expected in [None, Some("second")] {
+            let (addr, mut accepted) = server().await;
+            let mut target = attach("s1");
+            target.agent_instance = expected.map(str::to_owned);
+            let (_handle, mut events) = open_terminal(
+                HelmEndpoint::new(addr, "test-secret"),
+                target,
+                ChannelConfig::default(),
+            );
+            assert_eq!(
+                next_event(&mut events).await,
+                TerminalEvent::State(StreamState::Attaching)
+            );
+            let preamble = TerminalServerMessage::AgentInstance {
+                agent_instance: "second".into(),
+            }
+            .to_text();
+            let mut wrong = accepted.recv().await.unwrap();
+            if expected.is_none() {
+                wrong
+                    .socket
+                    .send(Message::text(preamble.clone()))
+                    .await
+                    .unwrap();
+            } else {
+                wrong
+                    .socket
+                    .send(Message::text(r#"{"type":"replay_complete"}"#))
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(
+                next_event(&mut events).await,
+                reconnecting(1, 6, ReconnectPhase::Retrying, Some(500))
+            );
+            assert_eq!(
+                next_event(&mut events).await,
+                reconnecting(1, 6, ReconnectPhase::Retrying, None)
+            );
+            let mut right = accepted.recv().await.unwrap();
+            if expected.is_some() {
+                right.socket.send(Message::text(preamble)).await.unwrap();
+            }
+            replay(&mut right.socket).await;
+            assert_eq!(
+                next_event(&mut events).await,
+                TerminalEvent::State(StreamState::Attached(Attachment(1)))
+            );
+            assert_eq!(
+                next_event(&mut events).await,
+                TerminalEvent::Output(GridOutput::HistoryReset { origin: None })
+            );
+        }
+    })
+    .await
+    .unwrap();
+}
+
 async fn replay(socket: &mut WebSocketStream<TcpStream>) {
     let output = GridOutput::HistoryReset { origin: None }.encode().unwrap();
     socket.send(Message::binary(output)).await.unwrap();
@@ -221,6 +284,7 @@ async fn every_attach_takes_the_one_route_and_a_takeover_reattaches() {
     tokio::time::timeout(Duration::from_secs(60), async {
         let (addr, mut accepted) = server().await;
         let attach = TerminalAttach {
+            agent_instance: None,
             session: "host:1/s 1".into(),
             tab: Some("t1".into()),
             lease: AttachmentLease::new(),
@@ -500,6 +564,7 @@ async fn an_undecodable_message_ends_the_stream_as_a_protocol_fault() {
 /// An agent-terminal attach for `session` at 80x24.
 fn attach(session: &str) -> TerminalAttach {
     TerminalAttach {
+        agent_instance: None,
         session: session.into(),
         tab: None,
         lease: AttachmentLease::new(),
