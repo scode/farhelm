@@ -94,6 +94,10 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   when a record names a terminal that a tab or another session holds. `replace-agent-in-supervisor` builds that check
   for the new Replace but leaves Restart alone, so use it here if it has landed. From plan `tell-agents-apart`.
 
+- **Let typing start immediately in a new tab.** Make it so when you create a new tab (e.g. you're in an agent session
+  and click + to open a terminal tab) you can immediately start typing and keystrokes are queued up, instead of the
+  current behavior, which seems to be intentionally different.
+
 ## Plan follow-ups
 
 ## Near term
