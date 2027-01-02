@@ -250,6 +250,10 @@ pub struct LaunchSpec {
     /// exec. Older specs keep the ordinary launch path by default.
     #[serde(default)]
     pub claude_workspace_trust: bool,
+    /// Grok Build starts with an option that makes it save this folder as trusted. For a new managed checkout the shim
+    /// records where, so that archiving can take the entry back. Older specs record nothing.
+    #[serde(default)]
+    pub records_grok_trust: bool,
     /// Require the private pair staged for this launch. Without a separate
     /// instruction, a shell that cleared both names would look like a host
     /// with no endpoint selected. Older specs never staged a pair.
@@ -1857,10 +1861,32 @@ pub fn exec_launch_spec_with_seam(
         // and its project key must name the final directory.
         apply_claude_workspace_trust(Path::new("."), |trust_record| {
             if let Some(preparation) = &spec.preparation {
-                record_preparation_trust(preparation, trust_record, seam)?;
+                record_preparation_trust(
+                    preparation,
+                    trust_record,
+                    |record| &mut record.claude_trust,
+                    seam,
+                )?;
             }
             Ok(())
         });
+    }
+    if spec.records_grok_trust
+        && let Some(preparation) = &spec.preparation
+        && let Err(error) = crate::agent_kind::grok::trust::expected(Path::new(&preparation.cwd))
+            .and_then(|expected| {
+                record_preparation_trust(
+                    preparation,
+                    &expected,
+                    |record| &mut record.grok_trust,
+                    seam,
+                )
+            })
+    {
+        // Grok still gets its option: the user chose the trust, and only its removal is best effort (R-7WKQ4).
+        eprintln!(
+            "Farhelm won't be able to remove Grok's folder trust when this checkout moves to the trash. ({error:#})"
+        );
     }
     // After the directory entry and the trust edit, so a relative home
     // resolves against the directory the agent starts in, and right before
@@ -3158,10 +3184,23 @@ pub struct PreparationRecord {
     /// before the best-effort edit so a crash cannot lose cleanup authority.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_trust: Option<ClaudeTrustRecord>,
+    /// The same for the entry Grok writes itself when it starts with `--trust`.
+    /// A build that doesn't know this field drops it, and the entry then stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grok_trust: Option<GrokTrustRecord>,
+}
+
+impl PreparationRecord {
+    /// Whether archiving this checkout has an agent's saved trust to remove.
+    pub(crate) fn has_trust_to_remove(&self) -> bool {
+        self.claude_trust.is_some() || self.grok_trust.is_some()
+    }
 }
 
 /// Public on-disk removal evidence; vendor mutation remains behind the Claude seam.
 pub use crate::agent_kind::claude::trust::TrustRecord as ClaudeTrustRecord;
+/// The same for Grok, whose file only its own module edits.
+pub use crate::agent_kind::grok::trust::TrustRecord as GrokTrustRecord;
 
 /// The schema version this build writes and accepts for
 /// [`PreparationRecord`].
@@ -3188,6 +3227,7 @@ pub fn write_preparation_state(
         // A pre-epoch clock reads as 0 either way.
         updated_at_unix_seconds: crate::store::now_unix().max(0) as u64,
         claude_trust: None,
+        grok_trust: None,
     };
     let bytes = serde_json::to_vec(&record)
         .map_err(|e| std::io::Error::other(format!("serializing preparation state: {e}")))?;
@@ -3260,15 +3300,20 @@ pub(crate) fn remove_preparation_trust_sync(
     let Some(mut record) = read_preparation_state(&state_path, working_copy_id)? else {
         return Ok(());
     };
-    if record.claude_trust.is_none() {
+    if !record.has_trust_to_remove() {
         return Ok(());
     }
+    // One launch creates a checkout, so at most one of the two is set.
     crate::agent_kind::claude::trust::edit_with_budget(
         record.claude_trust.as_ref(),
         false,
         lock_wait,
     )?;
+    if let Some(trust) = &record.grok_trust {
+        crate::agent_kind::grok::trust::remove(trust, lock_wait)?;
+    }
     record.claude_trust = None;
+    record.grok_trust = None;
     crate::files::write_durable_sync(
         &state_path,
         &serde_json::to_vec(&record)?,
@@ -3608,27 +3653,29 @@ fn run_checkout_preparation(
     Ok(())
 }
 
-/// Give archive the exact Claude config and project key before either can change.
+/// Give archive the exact vendor file and key before either can change.
 /// The preparation lock serializes the durable update with shim retries. Archive
 /// waits for process teardown, so the lock can be released before the vendor edit.
 /// A recovered create can repeat the recorded edit. It cannot replace the only
-/// cleanup record with one for a different config.
-fn record_preparation_trust(
+/// cleanup record with one for a different config. `slot` picks the vendor's field.
+fn record_preparation_trust<T: Clone + PartialEq>(
     preparation: &CheckoutPreparation,
-    trust_record: &ClaudeTrustRecord,
+    trust_record: &T,
+    slot: impl FnOnce(&mut PreparationRecord) -> &mut Option<T>,
     seam: &dyn crate::files::FaultSeam,
 ) -> anyhow::Result<()> {
     let _lock = acquire_preparation_lock(&preparation_lock_path(&preparation.state_path))?;
     let mut record = read_preparation_state(&preparation.state_path, &preparation.working_copy_id)?
         .context("ready preparation record is absent")?;
-    if let Some(previous) = &record.claude_trust {
+    let recorded = slot(&mut record);
+    if let Some(previous) = recorded {
         anyhow::ensure!(
             previous == trust_record,
-            "this checkout's archive record names a different Claude settings file or folder"
+            "Farhelm already recorded a different settings file or folder for this checkout"
         );
         return Ok(());
     }
-    record.claude_trust = Some(trust_record.clone());
+    *recorded = Some(trust_record.clone());
     crate::files::write_durable_sync(&preparation.state_path, &serde_json::to_vec(&record)?, seam)?;
     Ok(())
 }
@@ -4934,6 +4981,7 @@ mod tests {
     fn browser_forwarding_preserves_agent_environment_and_excludes_preparation() {
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            records_grok_trust: false,
             restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
@@ -5008,6 +5056,7 @@ mod tests {
         let directory = std::fs::canonicalize(work.path()).unwrap();
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            records_grok_trust: false,
             restore_claude_endpoint: false,
             require_grok_build: false,
             argv: vec!["/usr/bin/printenv".into(), "PWD".into()],
@@ -5046,6 +5095,7 @@ mod tests {
         let missing_binary = tmp.path().join("no-such-farhelm-test-binary");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            records_grok_trust: false,
             restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
@@ -5176,6 +5226,7 @@ mod tests {
         let missing_binary = tmp.path().join("no-such-farhelm-test-binary");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            records_grok_trust: false,
             restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
@@ -5246,6 +5297,7 @@ mod tests {
         let directory = tmp.path().join("missing-directory");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            records_grok_trust: false,
             restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
@@ -5293,6 +5345,7 @@ mod tests {
     fn git_preparation_prompts_only_when_the_launch_has_a_terminal() {
         let spec = |protocol_stdio| LaunchSpec {
             claude_workspace_trust: false,
+            records_grok_trust: false,
             restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
@@ -5351,6 +5404,7 @@ mod tests {
         std::fs::set_permissions(&non_executable, std::fs::Permissions::from_mode(0o600)).unwrap();
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            records_grok_trust: false,
             restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
@@ -5446,6 +5500,7 @@ mod tests {
         let preparation_state = root.path().join("preparation.json");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            records_grok_trust: false,
             restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
@@ -5525,6 +5580,7 @@ mod tests {
         let spec_path = tmp.path().join("spec.json");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            records_grok_trust: false,
             restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
@@ -5568,6 +5624,7 @@ mod tests {
         let missing_binary = tmp.path().join("no-such-farhelm-test-binary");
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            records_grok_trust: false,
             restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
@@ -5703,6 +5760,7 @@ mod tests {
     fn a_launchs_own_environment_reaches_only_the_agent_and_wins() {
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            records_grok_trust: false,
             restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
@@ -5747,6 +5805,7 @@ mod tests {
     fn agent_command_injects_the_spawn_contract() {
         let spec = LaunchSpec {
             claude_workspace_trust: false,
+            records_grok_trust: false,
             restore_claude_endpoint: false,
             require_grok_build: false,
             scope_waypoint_expected: false,
@@ -6287,6 +6346,7 @@ exec sleep 60
         fn write_spec(&self) -> PathBuf {
             let spec = LaunchSpec {
                 claude_workspace_trust: false,
+                records_grok_trust: false,
                 restore_claude_endpoint: false,
                 require_grok_build: false,
                 scope_waypoint_expected: false,
@@ -7299,6 +7359,100 @@ esac
         }
     }
 
+    /// Spec: with `records_grok_trust`, a launch that prepares a managed checkout records Grok's trust file and the
+    /// checkout's path before Grok starts, without touching the file. Archiving then removes what Grok wrote there and
+    /// clears the record. Without the field nothing is recorded, and a home that can't be named still starts Grok.
+    ///
+    /// Why: Grok writes the entry itself, so Farhelm never sees the edit. A record made later could be lost to a crash,
+    /// and a different repository that gets the path would be trusted without asking.
+    #[farhelm_testtrace::test]
+    fn a_trusted_grok_checkout_records_what_archive_removes() {
+        for (enabled, home) in [(false, "grok"), (true, "grok"), (true, "")] {
+            let fixture = build_d1_fixture(Some("true".into()));
+            fixture.install_script(
+                "fake-agent",
+                "#!/bin/sh\n/bin/cat \"$TEST_STATE_PATH\"\nprintf 'AGENT-RAN\\n'\n",
+            );
+            let grok_home = fixture.tmp.path().join("grok");
+            std::fs::create_dir(&grok_home).unwrap();
+            let trust_path = grok_home.join("trusted_folders.toml");
+            let other = "[folders.\"/other\"]\ntrusted = true\ndecided_at = 1\n";
+            std::fs::write(&trust_path, other).unwrap();
+            fixture.write_spec();
+            let mut spec: LaunchSpec =
+                serde_json::from_slice(&std::fs::read(&fixture.spec_path).unwrap()).unwrap();
+            spec.records_grok_trust = enabled;
+            std::fs::write(&fixture.spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
+            let usable = !home.is_empty();
+            let (report, terminal, status) = fixture.run_written_shim_in_child(
+                None,
+                &[
+                    (
+                        "GROK_HOME",
+                        if usable {
+                            grok_home.as_os_str()
+                        } else {
+                            std::ffi::OsStr::new("relative")
+                        },
+                    ),
+                    ("HOME", fixture.tmp.path().as_os_str()),
+                    (
+                        "TEST_STATE_PATH",
+                        fixture.preparation.state_path.as_os_str(),
+                    ),
+                ],
+                &[],
+            );
+            assert!(
+                status.success() && report.is_empty(),
+                "{terminal}\n{report}"
+            );
+            assert!(terminal.contains("AGENT-RAN"), "{terminal}");
+            assert_eq!(
+                terminal.contains("won't be able to remove Grok's folder trust"),
+                enabled && !usable,
+                "{terminal}"
+            );
+            assert_eq!(std::fs::read_to_string(&trust_path).unwrap(), other);
+            let folder = std::fs::canonicalize(&fixture.preparation.cwd).unwrap();
+            let expected = (enabled && usable).then(|| GrokTrustRecord {
+                trust_path: trust_path.clone(),
+                folder: folder.to_str().unwrap().to_string(),
+            });
+            // The agent itself saw the record, so it was there before Grok could write anything.
+            assert_eq!(
+                terminal.contains("\"grok_trust\""),
+                expected.is_some(),
+                "{terminal}"
+            );
+            let recorded = || {
+                read_preparation_state(&fixture.preparation.state_path, "wc-1")
+                    .unwrap()
+                    .unwrap()
+                    .grok_trust
+            };
+            assert_eq!(recorded(), expected);
+            if expected.is_none() {
+                continue;
+            }
+            std::fs::write(
+                &trust_path,
+                format!(
+                    "{other}\n[folders.\"{}\"]\ntrusted = true\ndecided_at = 2\n",
+                    folder.display()
+                ),
+            )
+            .unwrap();
+            let state_dir = fixture.tmp.path().join("state");
+            remove_preparation_trust_sync(&state_dir, "wc-1", Duration::ZERO).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&trust_path).unwrap().trim_end(),
+                other.trim_end()
+            );
+            assert_eq!(recorded(), None);
+        }
+    }
+
     /// A retained create can reach a Ready checkout after losing its first
     /// terminal. If the shell now selects a different vendor config, archive
     /// still needs the first record and the second file must stay untouched.
@@ -7358,7 +7512,7 @@ esac
         );
         let terminal = launch(&replacement_dir);
         assert!(
-            terminal.contains("archive record names a different Claude settings file"),
+            terminal.contains("already recorded a different settings file"),
             "{terminal}"
         );
         assert_eq!(
@@ -11463,6 +11617,7 @@ esac
             browser_command: None,
             preparation: None,
             claude_workspace_trust: false,
+            records_grok_trust: false,
             restore_claude_endpoint: false,
             require_grok_build: false,
             container: None,

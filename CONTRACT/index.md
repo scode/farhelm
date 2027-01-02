@@ -265,6 +265,11 @@ reason = "when an uploaded path is shown and not typed, in the summary wording t
 
 [[allowance]]
 file = "CONTRACT/harness-grok.md"
+kind = "size"
+reason = "Grok's lasting folder and repository trust, including the scope and limits in R-NGR7Y, takes the part past 25.0 KB"
+
+[[allowance]]
+file = "CONTRACT/harness-grok.md"
 kind = "summary"
 reason = "two Grok generations in one part, with Grok Build's Waiting rule and accepted Restart gaps in the summary, take it just past the 5.0 KB summary cap"
 

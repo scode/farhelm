@@ -5379,7 +5379,8 @@ fn every_trust_switch_says_which_launches_it_covers(cx: &mut TestAppContext) {
                 "Grok then trusts the folder, or the whole git repository it belongs to, and remembers that choice.",
                 "Once trusted this way, a folder or git repository stays trusted in Grok after the session ends and \
                  when you run Grok outside Farhelm, even if you turn this switch off later. To remove trust, run \
-                 /hooks-untrust in Grok.",
+                 /hooks-untrust in Grok. For a new managed checkout, Farhelm tries to remove that trust when the \
+                 checkout moves to the trash.",
             ],
             TrustAgent::Codex | TrustAgent::Muse | TrustAgent::Pi | TrustAgent::Antigravity => &[],
         };

@@ -224,6 +224,9 @@ tokio-tungstenite = "0.29"
 # DEV-dependency, to round-trip-parse that hand-rendered output back in a
 # test and prove it is valid TOML.
 toml = "0.8"
+# Takes one folder out of Grok's own trust file and keeps the rest of it as the user has it, comments included
+# (`agent_kind::grok::trust`). The version is the one `toml` 0.8 is built on, so it adds no second copy.
+toml_edit = "0.22"
 tower = { version = "0.5", features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

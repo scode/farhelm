@@ -1407,7 +1407,7 @@ impl Supervisor {
             if trust_cleanup.contains_key(&checkout_id) {
                 let path = crate::launch::preparation_state_path(&self.state_dir, &checkout_id);
                 match crate::launch::read_preparation_state(&path, &checkout_id) {
-                    Ok(Some(record)) if record.claude_trust.is_some() => {
+                    Ok(Some(record)) if record.has_trust_to_remove() => {
                         deferred.push(checkout_id);
                         continue;
                     }
@@ -1438,7 +1438,7 @@ impl Supervisor {
                         std::time::Duration::from_secs(12),
                     ) {
                         warn!(working_copy = %checkout_id, error = %error,
-                            "checkout retired but Claude trust cleanup failed; preparation evidence retained");
+                            "checkout retired but agent trust cleanup failed; preparation evidence retained");
                     } else {
                         cleanup_retired_preparation_sync(&state_dir, &checkout_id);
                     }
@@ -3820,6 +3820,67 @@ mod tests {
                 0
             );
         }
+    }
+
+    /// Specified: deleting the session that made a checkout removes the trust Grok saved for it, and not before the reply
+    /// while Grok holds its lock. The path stays reserved until then.
+    ///
+    /// Why: Grok trusts by path. A different repository cloned to the freed path would otherwise run its hooks unasked.
+    #[farhelm_testtrace::test]
+    async fn deleting_a_checkout_removes_the_trust_grok_saved() {
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        let (entry, checkout_id, preparation, claude) =
+            trusted_checkout(&sup, "trust-origin").await;
+        let trust = crate::launch::GrokTrustRecord {
+            trust_path: sup.state_dir.join("trusted_folders.toml"),
+            folder: claude.project_path.clone(),
+        };
+        let kept = "[folders.\"/other\"]\ntrusted = true\ndecided_at = 1\n";
+        std::fs::write(
+            &trust.trust_path,
+            format!(
+                "{kept}\n[folders.\"{}\"]\ntrusted = true\ndecided_at = 2\n",
+                trust.folder
+            ),
+        )
+        .unwrap();
+        let mut record = crate::launch::read_preparation_state(&preparation, &checkout_id)
+            .unwrap()
+            .unwrap();
+        record.claude_trust = None;
+        record.grok_trust = Some(trust.clone());
+        std::fs::write(&preparation, serde_json::to_vec(&record).unwrap()).unwrap();
+        let held = std::fs::File::create(sup.state_dir.join("trusted_folders.toml.lock")).unwrap();
+        held.lock().unwrap();
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            sup.teardown_session(&entry, "trust-origin", test_admission(&sup).await),
+        )
+        .await
+        .expect("Delete must not wait for Grok's lock")
+        .unwrap_or_else(|_| panic!("trust removal must not block Delete"));
+        assert!(outcome.archived);
+        assert!(
+            sup.working_copy_operations.try_lock().is_err(),
+            "the path stays reserved while the old entry is there"
+        );
+        drop(held);
+        let _settled = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            sup.working_copy_operations.lock(),
+        )
+        .await
+        .expect("cleanup releases directory admission");
+        assert_eq!(
+            std::fs::read_to_string(&trust.trust_path)
+                .unwrap()
+                .trim_end(),
+            kept.trim_end()
+        );
+        assert!(!preparation.exists());
     }
 
     /// A refused archive leaves the checkout in place and releases management.

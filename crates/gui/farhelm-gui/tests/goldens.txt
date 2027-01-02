@@ -728,8 +728,8 @@ linux/settings-export-failure--dark.png 0e718f3dd47bdcb1cb83459cc60980b2a613fc6e
 linux/settings-export-failure--light.png 124738089d12d0aff77d8ff59c50e5bbb7876f87
 linux/settings-goose--dark.png 5ab559b64752632078adbe79ab2b9f2ed7858764
 linux/settings-goose--light.png 3af55dfa5bacf8917c28283d38e075ae6dae38d4
-linux/settings-grok--dark.png 734866c51a8d61c7fc7ff5354b81f23f3d466a6d
-linux/settings-grok--light.png 47ea4e12a0981b6ec34641744996f4469bd77bf0
+linux/settings-grok--dark.png b9890de70440452a482efb20609c558a448b256b
+linux/settings-grok--light.png 557c47ba4d2764402e175dbd875b45c2b71d40df
 linux/settings-hosts--dark.png 7cd82eb464769431aa88a1a9ca52668e5ca565d8
 linux/settings-hosts--light.png ee0230cc567c6e289f89c69ed6a134c1374a6603
 linux/settings-import-clears-tunnels--dark.png 518e75601b1e272087239070078cac9937a5be81

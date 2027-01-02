@@ -55,6 +55,7 @@ tempfile.workspace = true
 terminal-host.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+toml_edit.workspace = true
 tracing.workspace = true
 # Terminal columns in Grok Build's screens
 # (`agent_kind::screen_reader`).

@@ -7730,7 +7730,7 @@ impl Supervisor {
         lock_wait: Duration,
     ) -> anyhow::Result<()> {
         let ownership = StateDirOwnership::claim(state_dir)?
-            .context("Claude trust recovery requires state-directory ownership")?;
+            .context("agent trust recovery requires state-directory ownership")?;
         let state_dir = state_dir.to_owned();
         let id = id.to_owned();
         tokio::task::spawn_blocking(move || {
@@ -7738,7 +7738,7 @@ impl Supervisor {
             crate::launch::remove_preparation_trust_sync(&state_dir, &id, lock_wait)
         })
         .await
-        .context("startup Claude trust cleanup worker panicked")?
+        .context("startup agent trust cleanup worker panicked")?
     }
 
     /// Rebuild the in-memory session map from SQLite plus the terminal
@@ -7925,7 +7925,7 @@ impl Supervisor {
                         Self::remove_startup_preparation_trust(state_dir, &row.id, Duration::ZERO)
                             .await
                 {
-                    warn!(working_copy = %row.id, error = %error, "retired checkout Claude trust cleanup failed at startup");
+                    warn!(working_copy = %row.id, error = %error, "retired checkout agent trust cleanup failed at startup");
                 }
                 continue;
             }
@@ -7975,7 +7975,7 @@ impl Supervisor {
                 && let Err(error) =
                     Self::remove_startup_preparation_trust(state_dir, &row.id, Duration::ZERO).await
             {
-                warn!(working_copy = %row.id, error = %error, "reconciled checkout Claude trust cleanup failed at startup");
+                warn!(working_copy = %row.id, error = %error, "reconciled checkout agent trust cleanup failed at startup");
             }
         }
         let stored_boot = store.boot_id().await?;
@@ -17521,6 +17521,7 @@ impl Supervisor {
                 selection.workspace_trust == Some(true)
                     && crate::agent_kind::edits_config_for_workspace_trust(selection.harness)
             }),
+            records_grok_trust: selection.is_some_and(crate::agent_kind::saves_launch_trust),
             env,
             // A directly integrated agent speaks its protocol on stdio, which
             // the host child's pre-step parked for the shim to hand back
