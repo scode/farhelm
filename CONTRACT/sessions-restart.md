@@ -63,7 +63,10 @@ part.
   agent didn't get or may not have got and warns about them (R-ACCKR).
 - R-KZ016: If the new terminal does not start, a failed start Farhelm confirms has ended keeps the previous terminal for
   another Restart; an unconfirmed one leaves the session with no terminal; a directly integrated agent's next Restart
-  still brings the old conversation back while the process holding it runs (exceptions in detail).
+  still brings the old conversation back while the process holding it runs (exceptions in detail). If Restart stopped a
+  running agent and the new one then definitely failed to start, the restored session shows that the user stopped it
+  (R-ZKTPS). Otherwise it shows what it showed before or that the start is unconfirmed. When Farhelm knows that Restart
+  stopped the old agent, the error message says so.
 - R-8Y3CF: Restart starts with an empty terminal when the old scrollback cannot be read or copied, or when the old
   terminal is gone; a directly integrated agent's Restart is refused instead while its old conversation is still there
   but cannot be read (R-KZ016).
@@ -434,13 +437,15 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_duri
 
 ### R-KZ016: A failed new terminal
 
-The previous terminal is kept with its agent stopped. A session left with no terminal starts an empty one at its next
-Restart. After a directly integrated agent's failed Restart, the next one shows the old conversation while the process
-holding it runs. If Farhelm can't read it, Restart is refused with nothing stopped, saying what to do, rather than start
-without it. Exception: if Farhelm had caught up with the new agent and the process holding that agent has since ended,
-the next Restart has no old transcript to carry (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`,
-R-NKQG2). See R-TK73X for Antigravity replay. Farhelm knows the process has ended only until it restarts on that host:
-after that, the next Restart shows the old conversation, without what the new agent added
+After a confirmed failure, Farhelm keeps the previous terminal or conversation. Its agent no longer runs, whether
+Restart stopped it or it had already ended. A session left with no terminal starts an empty one at its next Restart.
+
+After a directly integrated agent's failed Restart, the next one shows the old conversation while the process holding it
+runs. If Farhelm can't read it, Restart is refused with nothing stopped, saying what to do, rather than start without
+it. Exception: if Farhelm had caught up with the new agent and the process holding that agent has since ended, the next
+Restart has no old transcript to carry (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-NKQG2).
+See R-TK73X for Antigravity replay. Farhelm knows the process has ended only until it restarts on that host: after that,
+the next Restart shows the old conversation, without what the new agent added
 (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
 
 enforced_by:

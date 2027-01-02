@@ -808,8 +808,9 @@ async fn check_chat_writes(sup: &Supervisor, entry: &Arc<SessionEntry>, before: 
 }
 
 /// The old host has stopped its program. Its history must still be
-/// readable and Restart must be able to resume it, even if a supervisor
-/// restart intervenes. A late report or failure from the rejected launch
+/// readable and the row must explain who stopped it. Restart must be
+/// able to resume it even after the supervisor restarts.
+/// A late report or failure from the rejected launch
 /// must never overwrite the restored session. A leftover profile still
 /// belongs to the session and the next Restart must retire it.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
@@ -899,6 +900,10 @@ async fn undo_restores_a_restartable_agent_past_the_failed_launch() {
                 row.outcome
             );
             let shown = listed(&sup, &id).await;
+            assert_eq!(
+                shown.annotation.as_deref(),
+                Some(farhelm_proto::STOP_ANNOTATION)
+            );
             assert_eq!(shown.title, before.title);
             assert_eq!(shown.launch, before.launch);
             assert_eq!(shown.notifications, history);

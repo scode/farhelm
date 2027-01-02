@@ -5093,6 +5093,7 @@ impl Supervisor {
         }
 
         let earlier = self.settle_chat_hosts(entry, None).await?;
+        let mut recovered_running = false;
         let (mut earlier, recovered) = self
             .recover_chat(
                 entry,
@@ -5102,6 +5103,7 @@ impl Supervisor {
                     if !restart_may_close(reading, stop_if_running) {
                         return Err(restart_close_refusal(reading, socket, stop_if_running).into());
                     }
+                    recovered_running = reading.status.agent_running() == Some(true);
                     Ok(())
                 },
             )
@@ -5191,14 +5193,11 @@ impl Supervisor {
             Some(_) | None => decided,
         };
         let root = self.closed_chat_root(entry, RefusedAction::Restart).await?;
-        let may_have_run = self
-            .stop_closed_chat(
-                entry,
-                &mut earlier,
-                root,
-                was_running,
-                RefusedAction::Restart,
-            )
+        // The recovered chat can be the one we asked to stop. Other
+        // launches count for the goal check alone and may be leftovers.
+        let stopped_agent = root.is_some() || recovered_running;
+        let may_have_run = was_running || root.is_some() || !earlier.roots.is_empty();
+        self.stop_closed_chat(entry, &mut earlier, root, false, RefusedAction::Restart)
             .await?;
 
         // `check_restart_scope` has found a usable manager, so this does not
@@ -5207,7 +5206,7 @@ impl Supervisor {
             Ok(scoped) => scoped,
             Err(refusal) => {
                 self.reopen_previous_runtime(entry, None).await;
-                return Err(refusal.into());
+                return Err(relaunch::before_start_failed(refusal.into(), stopped_agent));
             }
         };
         // The old agent could change the goal right up to its exit. Refuse
@@ -5217,11 +5216,15 @@ impl Supervisor {
             && let Err(error) = self.verify_resume(&resume).await
         {
             self.reopen_previous_runtime(entry, None).await;
-            return Err(error
-                .context("The previous run ended, but Farhelm could not resume the conversation"));
+            return Err(error.context(if stopped_agent {
+                "The old agent was stopped. Farhelm could not resume the conversation"
+            } else {
+                "The previous run ended, but Farhelm could not resume the conversation"
+            }));
         }
 
         let opening = Opening {
+            stopped_agent,
             retire_profiles: earlier.retire_profiles,
             basis: crate::store::OfferBasis {
                 captured_conversation: snapshot.captured_conversation.clone(),
@@ -5355,9 +5358,15 @@ impl Supervisor {
                     .any(|&generation| generation >= entry.generation)
             });
         let root = self.closed_chat_root(entry, RefusedAction::Replace).await?;
-        self.stop_closed_chat(entry, &mut earlier, root, false, RefusedAction::Replace)
-            .await
-            .map_err(ReplaceFailure::Stopped)?;
+        self.stop_closed_chat(
+            entry,
+            &mut earlier,
+            root,
+            restore_unknown,
+            RefusedAction::Replace,
+        )
+        .await
+        .map_err(ReplaceFailure::Stopped)?;
 
         // A model change could have completed during settlement. Only
         // the old run's undo can use it. The conversation seen above is
@@ -5532,7 +5541,6 @@ impl Supervisor {
     /// Sweep the closed chat's processes before ending any spare host
     /// (R-KQHJK, R-BQ832). Keep the host supplying history until publication
     /// and leave the highest launch number for the generation claim.
-    /// Return whether an agent may have been running before the sweep.
     ///
     /// On failure reopen the previous runtime, if there was one (R-BQ832),
     /// unless the supervisor is stopping (R-4TAK1) or the socket can
@@ -5546,14 +5554,11 @@ impl Supervisor {
         entry: &SessionEntry,
         earlier: &mut EarlierLaunches,
         running: Option<ProcessRoot>,
-        was_running: bool,
+        restore_unknown: bool,
         action: RefusedAction,
-    ) -> anyhow::Result<bool> {
+    ) -> anyhow::Result<()> {
         use super::{ErrorKind, RequestError};
         let verb = action.verb();
-        // Count a restored launch's child even without a runtime.
-        // The teardown below drains the settled hosts.
-        let may_have_run = was_running || running.is_some() || !earlier.roots.is_empty();
         if let Err(error) = self
             .sweep_before_direct_restart(entry, earlier, running)
             .await
@@ -5567,6 +5572,26 @@ impl Supervisor {
                     super::CleanupAction::Stop
                 },
             )));
+        }
+        // The closed runtime can't report who stopped its agent. Record
+        // that now, while a refusal can still leave this row in place.
+        // Undo then inherits the stop. A recovered host's child can
+        // belong to a different launch, and Replace must leave an
+        // unreadable run unknown.
+        if running.is_some() && !restore_unknown {
+            let id = &entry.info.id;
+            let stop = crate::store::Transition::StopCompleted {
+                stopped_before_start: super::stopped_before_start(
+                    &self.state_dir,
+                    id,
+                    entry.generation,
+                )
+                .await,
+                exit_code: entry.exit_code(),
+            };
+            if let Err(error) = self.record(id, entry, stop).await {
+                warn!(session = %id, error = %format!("{error:#}"), "could not record the chat agent's stop");
+            }
         }
         // Replace settled a lost launch alongside a readable chat. The
         // runtime vouched for its connection, but a different host can
@@ -5610,7 +5635,7 @@ impl Supervisor {
             )
             .into());
         }
-        Ok(may_have_run)
+        Ok(())
     }
 
     /// A kept host can be older than the row after an undo. Match the

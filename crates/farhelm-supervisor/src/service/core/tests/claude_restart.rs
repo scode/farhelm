@@ -829,7 +829,7 @@ async fn a_turn_finished_while_the_old_agent_stops_is_resumed() {
                 let message = format!("{error:#}");
                 for expected in [
                     "conversation changed",
-                    "Any running agent was stopped",
+                    "The old agent was stopped",
                     "no new one started",
                     "Try Restart again",
                 ] {
@@ -1267,7 +1267,8 @@ async fn a_client_that_disconnects_still_gets_the_dropped_conversations_notice()
 /// session as it was rather than strand it without the Restart it had. Specified: with the transcript missing and the
 /// next launch spec's path occupied, a plain Restart fails at publication, and the stored capture, its source and
 /// ownership version, the in-memory mirror and the listed Resume offer all come back as they were, and nothing tells the
-/// user that the conversation was dropped. Once the obstruction is gone, the same Restart runs the start command and
+/// user that the conversation was dropped. The error still has to say the old agent was stopped.
+/// Once the obstruction is gone, the same Restart runs the start command and
 /// clears the capture, so the clear is undone only by the abort.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_fresh_start_that_fails_before_spawning_keeps_the_old_capture() {
@@ -1293,6 +1294,10 @@ async fn a_fresh_start_that_fails_before_spawning_keeps_the_old_capture() {
         format!("{error:#}").contains("publishing this restart's launch spec"),
         "the failure comes from the definitive pre-spawn step: {error:#}"
     );
+    let message = format!("{error:#}");
+    assert!(message.contains("The old agent was stopped"), "{message}");
+    assert!(message.contains("kept the terminal"), "{message}");
+    assert!(message.contains("Try Restart again"), "{message}");
 
     let restored = sup.store.session(id).await.unwrap().unwrap();
     assert_eq!(

@@ -4531,8 +4531,25 @@ pub(super) fn refuse_unconsented_stop_reading(
 
 /// Both restart paths check the conversation again after stopping the old
 /// agent. A conflict there can leave a previously running session stopped.
-const RESTART_CONVERSATION_CHANGED: &str = "The conversation changed while Farhelm was preparing \
-    to restart. Any running agent was stopped and no new one started. Try Restart again.";
+fn restart_conversation_changed(stopped_agent: bool, restart_with: bool) -> RequestError {
+    let stopped = if stopped_agent {
+        "The old agent was stopped"
+    } else {
+        "Any running agent was stopped"
+    };
+    let retry = if restart_with {
+        "Try Restart with… again."
+    } else {
+        "Try Restart again."
+    };
+    RequestError::new(
+        ErrorKind::Conflict,
+        format!(
+            "The conversation changed while Farhelm was preparing to restart. \
+             {stopped} and no new one started. {retry}"
+        ),
+    )
+}
 
 /// The command a restart runs: the session's resume command filled with its
 /// captured conversation, or a refusal when the session's CURRENT offer is
@@ -5041,6 +5058,9 @@ impl<'a> TerminalAgentToStop<'a> {
 /// lifecycle claim; the spawned task owns the rest of the restart even if its
 /// client disconnects.
 struct RelaunchPlan {
+    /// An earlier Stop can leave the same annotation. Only the live
+    /// reading tells us this Restart stopped the agent.
+    stopped_agent: bool,
     /// Settlement precedes the stop. Keep its evidence until the claim,
     /// even if the intervening cleanup has removed some records.
     highest: Option<i64>,
@@ -14885,6 +14905,7 @@ impl Supervisor {
             .await?;
         self.check_restart_scope(session_id, entry.generation)
             .await?;
+        let stopped_agent = agent.alive;
         let (highest, kept_later) = self
             .settle_and_stop_terminal_agent(session_id, agent, stop_if_running)
             .await?;
@@ -14894,7 +14915,8 @@ impl Supervisor {
         }
         let (argv, phase) = self
             .restart_command_after_stop(session_id, &mut snapshot, argv, fresh_start)
-            .await?;
+            .await
+            .map_err(|error| relaunch::before_start_failed(error, stopped_agent))?;
         let seed = match entry.terminal.as_ref() {
             Some(old) => Some(self.restart_seed(session_id, old).await?),
             None => None,
@@ -14957,6 +14979,7 @@ impl Supervisor {
                 &entry_for_task,
                 &snapshot,
                 RelaunchPlan {
+                    stopped_agent,
                     highest,
                     kept_later,
                     setup_persistent_hooks: setup_persistent_hooks.allows(snapshot.kind),
@@ -14973,10 +14996,17 @@ impl Supervisor {
         });
         match relaunch.await {
             Ok(result) => result,
-            Err(join) => Err(anyhow::anyhow!(
-                "the relaunch task for session {} failed, so it is unknown whether a new agent started: {join}",
-                truncate_for_error(session_id)
-            )),
+            Err(join) => {
+                let stopped = if stopped_agent {
+                    "The old agent was stopped. "
+                } else {
+                    ""
+                };
+                Err(anyhow::anyhow!(
+                    "{stopped}The relaunch task for session {} failed, so it is unknown whether a new agent started: {join}",
+                    truncate_for_error(session_id)
+                ))
+            }
         }
     }
 
@@ -43787,6 +43817,7 @@ kill -9 "$$"
                 &entry,
                 &snapshot,
                 RelaunchPlan {
+                    stopped_agent: false,
                     highest: None,
                     kept_later: false,
                     extra_instructions: None,

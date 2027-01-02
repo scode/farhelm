@@ -2341,10 +2341,6 @@ consequences.
   even with a link left at the old path, Restart refuses every session there for good and names no way to continue the
   conversation.
 
-- [`failed-restart-hides-stopped-agent.md`](failed-restart-hides-stopped-agent.md) — When Restart has stopped the agent
-  and the new one cannot start, the error speaks of terminal hosts and launch specs and never says that the agent was
-  stopped, the conversation is kept and Restart can be tried again.
-
 - [`restart-discards-unsent-terminal-prompt.md`](restart-discards-unsent-terminal-prompt.md) — One click on Restart
   discards text the user has typed into an idle terminal agent but not yet sent, without a warning, and it is not in the
   restarted terminal's scrollback either.

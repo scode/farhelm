@@ -87,8 +87,10 @@ part; each harness's own status reading is in its harness part.
 - R-RSKP3: Exited sessions show their exit code when known; an exit during supervisor downtime shows it only if the
   terminal retains it, else an explicit unknown.
 - R-ZKTPS: A user stop yields Exited with an annotation, not a stopped status: "stopped before it finished starting" or
-  "stopped by user". Older rows can carry an earlier wording, which still counts as a stop (detail). The main terminal
-  names the stop alongside a known exit code or in place of a bare signal.
+  "stopped by user". So does a stop by Restart or Replace if the new agent definitely failed to start and Farhelm
+  restored the old agent's record, unless Farhelm couldn't tell whether the old agent was running (the session reads
+  unknown again, R-6T2HM). Older rows can carry an earlier wording, which still counts as a stop (detail). The main
+  terminal names the stop alongside a known exit code or in place of a bare signal.
 - R-20VZQ: While a stop is pending a dead terminal alone never becomes a launch error; the launch shim can still report
   a real failure until the annotated exit commits.
 - R-AW509: Host unreachability is per-host connection state, not a session status.
