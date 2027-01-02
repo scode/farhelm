@@ -113,3 +113,43 @@ twice.
 
 The final wording review led to six changes, including putting the explanation before the recovery steps and clarifying
 which session to restart. These corrections were verified locally.
+
+### Landing
+
+This was the only plan in this landing. It landed exactly as delivered. While it was being built, main gained only queue
+and report updates, and the rebase left its changes identical, so nothing else interacts with it.
+
+Because of that I skipped the separate spec review and the check for conflicts with main that a landing normally gets.
+The reviews before delivery covered the whole change, the review of the last change in behavior came back clean, and
+only wording changed after that. I did read all of the code, tests and spec edits myself, looking for a way that Restart
+could still connect to a terminal somebody is using, and for two operations waiting on each other forever. I found
+neither, and nothing that had to change.
+
+Three things to know:
+
+- The fix for Restart applies to the Restart people use today. The matching protection for the new in-place Replace
+  can't be reached yet, since only tests call that operation until a later step switches the app's Replace over to it
+  (milestone 6 of `efforts/replace-agent-in-place.md`).
+- One of the new refusals covers a case where Restart did no harm before. If a damaged record points to another
+  session's terminal that Farhelm isn't connected to, Restart used to leave that terminal alone and carry on. Refusing
+  is what you chose on January 2. The report says what it can block.
+- Delete still has the problem that Restart had. If a damaged record of the session you delete points to another
+  session's terminal, Delete can disconnect whoever is viewing that terminal before it refuses. Farhelm normally
+  reconnects by itself. If that terminal answers, its program keeps running. If it's frozen and you chose to delete
+  anyway, Delete can end it. I found that by reading the code and didn't try it. The executor listed Delete as a
+  follow-up. The plan left it out as a separate bug, so I did too. No TODO entry covers it yet, and I recommend adding
+  one.
+
+Checks for the landing:
+
+- I ran all supervisor tests and the end-to-end tests for agent restarts and terminal tabs on the version that landed.
+  All 3,700 passed, and none skipped itself for lack of something on the machine (run
+  `ac70bf5b-0de4-48c4-bdc1-1864e07428fb`, on a rented x86-64 Linux machine). The report's wide test run was older than
+  the last changes to how Farhelm remembers which launch a lost terminal belonged to. This run covers them. It used
+  `cargo nextest run --locked -p farhelm-supervisor -p farhelm`, with the second package limited to the four end-to-end
+  modules that the report names.
+- Formatting, whitespace, changelog, TODO, test delay, instruction and spec checks pass on that version too. The spec
+  check gives no errors and 379 warnings, as many as main already had.
+- I reused the executor's two Clippy runs. They were on exactly the code that landed.
+- I skipped the other end-to-end tests, the desktop app, macOS and real agents. The change is inside the supervisor and
+  doesn't touch them.
