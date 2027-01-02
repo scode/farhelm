@@ -1,0 +1,46 @@
+{"send":"W"}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"f0a004a7-eb76-42d3-b2d1-0fff8d1f0375"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"69c172e7-cc22-4c65-894d-a2196ea9198f","subtype":"session_state_changed","state":"idle"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"24e54355-6b79-4652-90a0-da7c2a5e8ae6","subtype":"session_state_changed","state":"running"}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"185b0b90-1c42-403a-a58d-c9c059b3244a"}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"de009e68-0a6d-4b37-af27-61af6637bd0d"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"b5caae52-bf7b-45eb-b77c-6bbbf5246e2c","user_message_uuids":["<W>"],"subtype":"init","permissionMode":"auto","model":"m","cwd":"<CWD>"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"764942b2-5df0-4fbb-b75e-c33b740fdd86","user_message_uuids":["<W>"],"subtype":"status","status":"requesting"}}
+{"type":"event","event":{"type":"user","session_id":"<SESSION>","uuid":"<W>","parent_tool_use_id":null,"origin":"human","isReplay":true,"blocks":[]}}
+{"type":"event","event":{"type":"stream_event","session_id":"<SESSION>","uuid":"9e03434c-03ce-40cb-ac91-1bab6155ec1f","parent_tool_use_id":null,"user_message_uuid":"<W>","user_message_uuids":["<W>"],"kind":"message_start","message_id":"msg_2"}}
+{"type":"event","event":{"type":"assistant","session_id":"<SESSION>","uuid":"63d9af82-4c63-419e-939d-8389de9e399c","parent_tool_use_id":null,"user_message_uuid":"<W>","user_message_uuids":["<W>"],"message_id":"msg_2","blocks":[{"type":"tool_use","id":"toolu_2_0","name":"Bash","input":{"command":"sleep 9; echo output-1","description":"probe"}}]}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"3af412ea-3e94-4ceb-a4d1-3633c3f84400","subtype":"task_started","task_id":"bbkt0z28k","run_id":"0myeklhe7-8793b9db","is_backgrounded":false,"task_type":"local_bash","tool_use_id":"toolu_2_0","description":"probe"}}
+{"send":"A"}
+{"send":"B"}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"be8bf7e2-015f-43aa-b705-8df7da3342ff"}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"a4182087-56a8-4a0d-918a-29aebcd2cea9"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"74d09568-db57-42db-b9c3-1fc4e4d31b6b","subtype":"background_tasks_changed","tasks":[{"task_id":"bbkt0z28k","run_id":"0myeklhe7-8793b9db","task_type":"local_bash","description":"probe"}]}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"90b9299e-c2e9-4c29-80f0-7c8a61f2b92b","subtype":"task_updated","task_id":"bbkt0z28k","run_id":"0myeklhe7-8793b9db","is_backgrounded":true}}
+{"escape":true}
+{"type":"interrupt","queued":["<A>","<B>"],"failed":false}
+{"type":"event","event":{"type":"user","session_id":"<SESSION>","uuid":"e3a1a0ca-37a0-4ead-981f-fda94e06aa48","parent_tool_use_id":null,"blocks":[{"type":"tool_result","tool_use_id":"toolu_2_0","is_error":true,"content":"The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed. Correction to the text above: this call was stopped while running, not refused before it ran. It may have run in part or in full, and its changes may have been written. No permission prompt was involved. Work it started elsewhere (a remote command, a background process) may still be running, so check before starting the same work again. The instruction to stop and wait still stands.","omitted":false}]}}
+{"type":"event","event":{"type":"user","session_id":"<SESSION>","uuid":"a9cb1746-18b5-4d16-b446-ca2f0c201e0a","parent_tool_use_id":null,"blocks":[]}}
+{"type":"event","event":{"type":"result","session_id":"<SESSION>","uuid":"595946af-f516-4d76-9406-36bf8546cea2","user_message_uuid":"<W>","user_message_uuids":["<W>"],"subtype":"error_during_execution","is_error":true,"stop_reason":"tool_use","terminal_reason":"aborted_tools","queued_turn_count":2,"origin":"human","result_index":0,"permission_denials":[],"denials_omitted":0,"unchecked_omitted":false}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"d27e3b69-bd21-4807-908c-d7b7aaceb20b"}}
+{"type":"event","event":{"type":"user","session_id":"<SESSION>","uuid":"<A>","parent_tool_use_id":null,"origin":"human","isReplay":true,"blocks":[]}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"fe82610a-cb7f-4436-8b4e-3096c1db28b8"}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"78325762-19f4-496e-8b11-2e79fa179550"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"2639e826-34a6-4629-81eb-d17d7df4167e","user_message_uuids":["<A>","<B>"],"subtype":"init","permissionMode":"auto","model":"m","cwd":"<CWD>"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"f61c7970-8527-475c-8e02-599fe72f0be9","user_message_uuids":["<A>","<B>"],"subtype":"status","status":"requesting"}}
+{"type":"event","event":{"type":"user","session_id":"<SESSION>","uuid":"<B>","parent_tool_use_id":null,"origin":"human","isReplay":true,"blocks":[]}}
+{"type":"event","event":{"type":"stream_event","session_id":"<SESSION>","uuid":"30c546f8-b34a-4fc5-8e65-ccb422f94146","parent_tool_use_id":null,"user_message_uuid":"<B>","user_message_uuids":["<A>","<B>"],"kind":"message_start","message_id":"msg_3"}}
+{"type":"event","event":{"type":"assistant","session_id":"<SESSION>","uuid":"221c60ad-a475-43a9-9736-bcebea19c04f","parent_tool_use_id":null,"user_message_uuid":"<B>","user_message_uuids":["<A>","<B>"],"message_id":"msg_3","blocks":[{"type":"text","text":"ok"}]}}
+{"type":"event","event":{"type":"result","session_id":"<SESSION>","uuid":"21001aab-38cb-4ead-b306-74a70a4a151d","user_message_uuid":"<B>","user_message_uuids":["<A>","<B>"],"subtype":"success","is_error":false,"stop_reason":"end_turn","terminal_reason":"completed","queued_turn_count":0,"origin":"human","result_index":1,"permission_denials":[],"denials_omitted":0,"unchecked_omitted":false}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"b290d854-55d6-4810-8f24-ce3dd49c8023"}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"9afda8ab-52b5-46b2-a0e4-c3220245808a"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"40d3ccd0-6606-4be4-bc31-45105d4b16e3","subtype":"session_state_changed","state":"idle"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"ba5b89bf-f501-4b2f-8c8f-679cd708f77a","subtype":"task_updated","status":"completed","task_id":"bbkt0z28k","run_id":"0myeklhe7-8793b9db"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"7dbd0f25-2045-4b40-854f-70b1c0fd9a62","subtype":"task_notification","status":"completed","task_id":"bbkt0z28k","run_id":"0myeklhe7-8793b9db","tool_use_id":"toolu_2_0","summary":"Background command \"probe\" completed (exit code 0)","duration_ms":9015}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"a0f7d752-4b9a-40e8-bb38-171401638bce","subtype":"background_tasks_changed","tasks":[]}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"8786d96d-4210-4531-95f1-8653dc613214","subtype":"session_state_changed","state":"running"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"74b70698-4780-4e6b-8fba-b4f0eb511b21","subtype":"init","permissionMode":"auto","model":"m","cwd":"<CWD>"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"f37bdc78-cc71-4661-9005-66c341542812","subtype":"status","status":"requesting"}}
+{"type":"event","event":{"type":"stream_event","session_id":"<SESSION>","uuid":"a21f7f5b-075b-42f9-9541-daa82fa942da","parent_tool_use_id":null,"kind":"message_start","message_id":"msg_4"}}
+{"type":"event","event":{"type":"assistant","session_id":"<SESSION>","uuid":"967724e3-9394-4df5-8169-10e61ff7fb05","parent_tool_use_id":null,"message_id":"msg_4","blocks":[{"type":"text","text":"ok"}]}}
+{"type":"event","event":{"type":"result","session_id":"<SESSION>","uuid":"e32e8fe6-3041-4343-9708-ff1122e31b61","subtype":"success","is_error":false,"stop_reason":"end_turn","terminal_reason":"completed","queued_turn_count":0,"origin":"task-notification","origin_run_id":"0myeklhe7-8793b9db","result_index":2,"permission_denials":[],"denials_omitted":0,"unchecked_omitted":false}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"624c4760-fb99-4a83-a35b-20805425efb5","subtype":"session_state_changed","state":"idle"}}

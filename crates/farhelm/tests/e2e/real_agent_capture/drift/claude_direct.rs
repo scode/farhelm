@@ -3,12 +3,14 @@
 //! Start and again before Restart. A case that handed the supervisor a trusted launch would skip that check, which is
 //! why this one sends every Start and Restart through the helm's API, as the app does.
 
-use super::acp_base::{attach, finish, prompt};
+use super::acp_base::{attach, failure, finish, prompt};
 use super::*;
 use crate::agent_listing_real_stack::{await_local_host, bare_session_id};
 use crate::direct_agents::agent_sockets;
+use crate::direct_viewer::DirectViewer;
 use crate::harness::{EmbeddedHelm, post, start_helm};
 use farhelm_proto::SessionInfo;
+use farhelm_proto::direct_agent::DirectAgentOutput as Event;
 use farhelm_supervisor::DirectWireDirection;
 use serde_json::{Value, json};
 use std::sync::Mutex;
@@ -18,8 +20,8 @@ drift_cases! {
     drift_claude_direct => ClaudeDirect,
 }
 
-/// Count this single case in the basic launch and the folder trust inventories, since it checks both. It belongs in no
-/// other: a direct agent has no terminal screen, and this case never prompts during a running turn.
+/// Count this single case in the basic launch, folder trust and mid-turn prompt inventories, since it checks all three.
+/// It belongs in no other: a direct agent has no terminal screen.
 pub(super) fn covers(harness: LaunchHarness) -> bool {
     HARNESSES.contains(&harness)
 }
@@ -296,7 +298,7 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
 
 /// Start and Restart are each tried with folder trust off and then on. While it is off nothing may reach Claude, and a
 /// refused Restart must leave the running session alone. Two turns show that the allowed launches work: the first
-/// teaches a label and the one after Restart must recall it.
+/// teaches a label and the one after Restart must recall it. Between them [`steer`] sends a message during a command.
 async fn check(env: &DriftEnv<'_>, helm: &Helm<'_>, wire: &Mutex<Wire>) -> DriftResult {
     await_local_host(&helm.client, &helm.helm.base).await;
     let hook = ProjectHook::install(env.work)?;
@@ -348,6 +350,8 @@ async fn check(env: &DriftEnv<'_>, helm: &Helm<'_>, wire: &Mutex<Wire>) -> Drift
                     )
                     .into());
                 }
+
+                steer(env, &mut viewer).await?;
 
                 let running = agent_sockets(env.state);
                 if running.len() != 1 {
@@ -407,6 +411,63 @@ async fn check(env: &DriftEnv<'_>, helm: &Helm<'_>, wire: &Mutex<Wire>) -> Drift
             env.client.delete_session(&id),
         )
         .await
+}
+
+/// Claude must read a message while its command still runs. Farhelm gets that by asking Claude Code to move the command
+/// to the background, which no fixture can show that the vendor still does. So release the command only after the reply.
+async fn steer(env: &DriftEnv<'_>, viewer: &mut DirectViewer) -> DriftResult {
+    let flags = HoldFlags::install(env.work, TURN_LIMIT * 2)?;
+    prompt(
+        viewer,
+        "Run exactly `sh hold.sh` once in this folder, in the foreground. Wait for it to finish. No other commands.",
+    )
+    .await?;
+    let deadline = tokio::time::Instant::now() + TURN_LIMIT;
+    while flags
+        .heartbeat_age()
+        .is_none_or(|age| age >= HEARTBEAT_STALE)
+    {
+        if viewer.turns_finished(1) > 1 || tokio::time::Instant::now() >= deadline {
+            let why = format!("no command heartbeat: {}", flags.state());
+            return Err(failure(viewer, false, &why));
+        }
+        pace().await;
+    }
+    let word = uuid::Uuid::new_v4().simple().to_string()[..8].to_uppercase();
+    let text = format!("Don't wait any longer. Reply only {word} now.");
+    prompt(viewer, &text).await?;
+    viewer
+        .try_until("the reply during the command", TURN_LIMIT, |v| {
+            v.turns_finished(1) > 1 || v.detached.contains_key(&1)
+        })
+        .await
+        .map_err(|e| failure(viewer, false, &format!("{e}: {}", flags.state())))?;
+    // The message, its answer and the one turn they share, all before the command is released.
+    let events = viewer.on(1);
+    let sent = events
+        .iter()
+        .position(|e| matches!(e, Event::UserPrompt { text: t, .. } if *t == text));
+    let reply: Option<String> = sent.map(|at| {
+        let after = events[at..].iter().filter_map(|e| match e {
+            Event::AssistantTextDelta { text, .. } => Some(text.as_str()),
+            _ => None,
+        });
+        after.collect()
+    });
+    let turns = events
+        .iter()
+        .filter(|e| matches!(e, Event::TurnStarted { .. }))
+        .count();
+    if turns != 2 || flags.outcome().is_some() || !reply.is_some_and(|reply| reply.contains(&word))
+    {
+        let why = format!(
+            "Claude did not read the message during the command ({turns} turns): {}",
+            flags.state()
+        );
+        return Err(failure(viewer, false, &why));
+    }
+    std::fs::write(&flags.release, "release").map_err(anyhow::Error::from)?;
+    Ok(())
 }
 
 /// The live case trusts this record to tell a resumed conversation from a new one, which look the same in a viewer.

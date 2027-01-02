@@ -39,8 +39,9 @@ Besides `supervisor.sock` (R-55NEN) and the store, the supervisor keeps in the s
 - `<state_dir>/desktop-supervisor.json`, the record of a supervisor the desktop app started (`managed_supervisor`).
 - `<state_dir>/attachments/`, one directory per session's attachments (R-AR0S4).
 - `<state_dir>/integrations/`, the agent extensions and the private Claude (Farhelm) adapter
-  `<state_dir>/integrations/claude/claude-v4.mjs` beside `<state_dir>/integrations/claude/claude-v3.mjs`,
-  `<state_dir>/integrations/claude/claude-v2.mjs` and `<state_dir>/integrations/claude/claude-v1.mjs` (R-TA0BV).
+  `<state_dir>/integrations/claude/claude-v5.mjs` beside `<state_dir>/integrations/claude/claude-v4.mjs`,
+  `<state_dir>/integrations/claude/claude-v3.mjs`, `<state_dir>/integrations/claude/claude-v2.mjs` and
+  `<state_dir>/integrations/claude/claude-v1.mjs` (R-TA0BV).
 - `<state_dir>/spare-builds/`, the spare checkout builder's work.
 - `<state_dir>/container-launch/`, the creation fences (lock, ticket, initialization marker) of retired experimental
   container sessions, which Delete takes before removing such a container.

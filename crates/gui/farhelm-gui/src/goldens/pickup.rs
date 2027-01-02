@@ -86,7 +86,7 @@ impl Moment {
                     Scene::NotPickedUp => told.not_picked_up(),
                     _ => told.blocked(),
                 }
-                (["Opus 5.6", "high", "Default"], MidTurnBehavior::Wait)
+                (["Opus 5.6", "high", "Default"], MidTurnBehavior::Steer)
             }
         };
         let Event::Snapshot(mut snapshot) = snapshot(told.events, told.turn, vec![]) else {

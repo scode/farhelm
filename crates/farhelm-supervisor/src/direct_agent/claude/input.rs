@@ -4,7 +4,8 @@
 
 use super::super::driver::{Effects, OutboundKind};
 use super::super::prompts::{
-    MAX_JOINED, MAX_OPEN, MAX_UNREAD, PromptRecord, PromptState, QueuedPrompt, joined,
+    MAX_JOINED, MAX_OPEN, MAX_UNREAD, PromptIntent, PromptQueue, PromptRecord, PromptState,
+    QueuedPrompt, joined,
 };
 use super::super::transcript::fits_stream_id;
 use super::wire::Command;
@@ -18,8 +19,17 @@ const INVALID: &str =
     "Claude sent inconsistent prompt identifiers. Work may continue. Use Stop to end the session.";
 const LOST: &str = "Claude's results arrived out of sequence. Some output may be missing. Work may continue. Use Stop to end the session.";
 
-/// An unacknowledged dispatch. Retain neither a second copy of the prompt
-/// nor any provider output. Only the SDK ID crosses the adapter boundary.
+/// The most prompts one turn takes. Each keeps its ID until the turn ends, so
+/// that a stop naming it still finds the turn. Later ones wait for the next.
+pub(super) const MAX_TURN_PROMPTS: usize = 1024;
+
+/// The most messages a reply can say it answers: a full turn's, and those
+/// still unread from before it.
+const MAX_NAMED: usize = MAX_TURN_PROMPTS + MAX_OPEN;
+
+/// An unacknowledged dispatch. Retain no provider output, and a second copy
+/// of the prompts only while they have no row in the transcript. Only the
+/// SDK ID crosses the adapter boundary.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Dispatch {
@@ -33,6 +43,30 @@ struct Dispatch {
         deserialize_with = "joined"
     )]
     joined: Vec<String>,
+    /// Format 22. Set while this waits to join the open turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    handed: Option<Handed>,
+}
+
+/// Prompts sent while Claude worked that it hasn't shown to have read. Their
+/// rows belong where Claude reads them, so until then viewers see them
+/// waiting, and this holds the only copy. Claude Code keeps what it has even
+/// across an interrupt. They can't be taken back.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Handed {
+    prompts: Vec<QueuedPrompt>,
+    /// The host wrote the message. If these prompts open the next turn, it
+    /// takes this over (see `Submission::written`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    written: bool,
+}
+
+/// What opens the next turn when Claude finished without reading it.
+pub(super) struct Successor {
+    pub(super) prompts: Vec<QueuedPrompt>,
+    pub(super) sdk: String,
+    pub(super) written: bool,
 }
 
 impl Dispatch {
@@ -48,6 +82,10 @@ impl Dispatch {
 pub(super) struct Inputs {
     unread: Vec<Dispatch>,
     next_result: u64,
+    /// A prompt that viewers still see waiting is gone without a read. Its
+    /// loss can settle in a call that can't emit events.
+    #[serde(skip)]
+    relist: bool,
 }
 
 impl Inputs {
@@ -74,6 +112,69 @@ impl Inputs {
     /// 21 and later can hold.
     pub(super) fn has_joined(&self) -> bool {
         self.unread.iter().any(|link| !link.joined.is_empty())
+    }
+
+    /// The prompts that Claude has but hasn't shown to have read while it
+    /// works on the open turn, oldest first.
+    pub(super) fn handed(&self) -> impl Iterator<Item = &QueuedPrompt> {
+        self.unread
+            .iter()
+            .filter_map(|link| link.handed.as_ref())
+            .flat_map(|handed| &handed.prompts)
+    }
+
+    /// The prompt as sent, if Claude holds it without having read it.
+    pub(super) fn handed_prompt(&self, id: &str) -> Option<&QueuedPrompt> {
+        self.handed().find(|p| p.prompt_id.as_deref() == Some(id))
+    }
+
+    /// Whether the SDK message with this ID carries such prompts.
+    pub(super) fn holds(&self, sdk: &str) -> bool {
+        self.unread
+            .iter()
+            .any(|link| link.sdk == sdk && link.handed.is_some())
+    }
+
+    /// The host wrote the message with this prompt.
+    pub(super) fn written(&mut self, id: &str) {
+        for link in &mut self.unread {
+            if link.prompts().any(|p| p == id)
+                && let Some(handed) = &mut link.handed
+            {
+                handed.written = true;
+            }
+        }
+    }
+
+    /// The turn ended and Claude reads the first message it holds next. From
+    /// here on that is an ordinary submission.
+    pub(super) fn succeed(&mut self) -> Option<Successor> {
+        let link = self.unread.iter_mut().find(|link| link.handed.is_some())?;
+        let handed = link.handed.take().expect("just seen");
+        Some(Successor {
+            prompts: handed.prompts,
+            sdk: link.sdk.clone(),
+            written: handed.written,
+        })
+    }
+
+    /// Give up on everything Claude holds. Whether it will read any of it is
+    /// unknown.
+    pub(super) fn abandon(&mut self) -> Vec<QueuedPrompt> {
+        let mut abandoned = Vec::new();
+        self.unread.retain_mut(|link| match link.handed.take() {
+            Some(handed) => {
+                abandoned.extend(handed.prompts);
+                false
+            }
+            None => true,
+        });
+        abandoned
+    }
+
+    /// Whether the list of waiting prompts changed outside a step.
+    pub(super) fn take_relist(&mut self) -> bool {
+        std::mem::take(&mut self.relist)
     }
 
     /// Check the saved association in both directions before replay.
@@ -104,17 +205,29 @@ impl Inputs {
                 return Err(INVALID);
             }
         }
+        if PromptQueue::check(self.handed()).is_err()
+            || self.unread.iter().any(|link| {
+                link.handed.as_ref().is_some_and(|handed| {
+                    !link
+                        .prompts()
+                        .map(Some)
+                        .eq(handed.prompts.iter().map(|p| p.prompt_id.as_ref()))
+                })
+            })
+            || self.handed().any(|p| {
+                p.synthetic
+                    || p.intent != PromptIntent::Default
+                    || p.steer_turn.is_some()
+                    || !p.recordings.is_empty()
+            })
+        {
+            return Err(INVALID);
+        }
         Ok(())
     }
 
     /// Called only for a new turn. A refused dispatch must leave no
     /// echo, turn or write for the runtime to reconcile.
-    ///
-    /// All of `prompts` become one SDK message. Given several messages
-    /// while it is idle, Claude opens a turn with the first alone and
-    /// keeps the rest for the next turn (observed in Claude Code 2.1.354).
-    /// The caller passes prompts from a single kind of sender, since the
-    /// message as a whole says whether a person wrote it.
     pub(super) fn send(
         &mut self,
         version: u8,
@@ -122,6 +235,46 @@ impl Inputs {
         prompts: &[QueuedPrompt],
         turn: u64,
         now_ms: u64,
+        out: &mut Effects,
+    ) -> Result<String, &'static str> {
+        let sdk = self.write(version, session, prompts, out)?;
+        for prompt in prompts {
+            out.event(row(prompt));
+        }
+        out.event(DirectAgentOutput::TurnStarted {
+            turn,
+            started_at_ms: now_ms,
+        });
+        Ok(sdk)
+    }
+
+    /// Send prompts into the open turn. They get their rows when Claude
+    /// shows that it read them ([`Self::take_read`]).
+    pub(super) fn hand_over(
+        &mut self,
+        version: u8,
+        session: &str,
+        prompts: Vec<QueuedPrompt>,
+        out: &mut Effects,
+    ) -> Result<(), &'static str> {
+        self.write(version, session, &prompts, out)?;
+        self.unread.last_mut().expect("just sent").handed = Some(Handed {
+            prompts,
+            written: false,
+        });
+        Ok(())
+    }
+
+    /// All of `prompts` become one SDK message. Given several messages
+    /// while it is idle, Claude opens a turn with the first alone and
+    /// keeps the rest for the next turn (observed in Claude Code 2.1.354).
+    /// The caller passes prompts from a single kind of sender, since the
+    /// message as a whole says whether a person wrote it.
+    fn write(
+        &mut self,
+        version: u8,
+        session: &str,
+        prompts: &[QueuedPrompt],
         out: &mut Effects,
     ) -> Result<String, &'static str> {
         let synthetic = prompts.first().ok_or(INVALID)?.synthetic;
@@ -163,19 +316,7 @@ impl Inputs {
             prompt: ids[0].to_owned(),
             sdk: sdk.clone(),
             joined: ids[1..].iter().map(|id| (*id).to_owned()).collect(),
-        });
-        for prompt in prompts {
-            out.event(DirectAgentOutput::UserPrompt {
-                synthetic,
-                text: prompt.text.clone(),
-                attachments: prompt.attachments.clone(),
-                recordings: vec![],
-                prompt_id: prompt.prompt_id.clone(),
-            });
-        }
-        out.event(DirectAgentOutput::TurnStarted {
-            turn,
-            started_at_ms: now_ms,
+            handed: None,
         });
         Ok(sdk)
     }
@@ -185,7 +326,12 @@ impl Inputs {
     /// separately reports a lost write so Turns can retire its clock.
     /// A write is lost whole, so this drops everything sent with it.
     pub(super) fn forget(&mut self, id: &str) {
-        self.unread.retain(|link| link.prompts().all(|p| p != id));
+        let relist = &mut self.relist;
+        self.unread.retain(|link| {
+            let keep = link.prompts().all(|p| p != id);
+            *relist |= !keep && link.handed.is_some();
+            keep
+        });
     }
 
     /// Check before attributing the result. Even a child or retired
@@ -202,6 +348,33 @@ impl Inputs {
         Ok(())
     }
 
+    /// The prompts in the open turn that this root event shows Claude read.
+    /// Claude repeats such a message right when it reads it, and its next
+    /// reply and the turn's result name it as well. It repeats the message
+    /// that opened the turn too, but that says less than a reply does, so
+    /// [`Self::observe`] settles that one. A hook that blocks the message
+    /// has also dealt with it.
+    pub(super) fn take_read(&mut self, event: &Value) -> Result<Vec<QueuedPrompt>, &'static str> {
+        let ids = match event["type"].as_str() {
+            Some("user") if event["isReplay"] == true => {
+                event["uuid"].as_str().into_iter().collect()
+            }
+            Some("system") if super::blocked::steered_warning(event).is_some() => {
+                event["user_message_uuid"].as_str().into_iter().collect()
+            }
+            _ => named(event)?,
+        };
+        let mut read = Vec::new();
+        self.unread.retain_mut(|link| {
+            if link.handed.is_none() || !ids.contains(&link.sdk.as_str()) {
+                return true;
+            }
+            read.extend(link.handed.take().expect("just seen").prompts);
+            false
+        });
+        Ok(read)
+    }
+
     /// Only a reply from the bound root
     /// can settle a prompt. Return whether it names the active dispatch,
     /// even if an earlier stream event already proved pickup.
@@ -212,39 +385,10 @@ impl Inputs {
         active: Option<&str>,
         out: &mut Effects,
     ) -> Result<bool, &'static str> {
-        match event["type"].as_str() {
-            Some("result" | "assistant" | "stream_event") => {}
-            _ => return Ok(false),
-        }
         if !super::root(event, session) {
             return Ok(false);
         }
-        // A batch carries all consumed IDs. Older replies may carry
-        // just the last. An autonomous result may have neither.
-        let last = match event.get("user_message_uuid") {
-            None => None,
-            Some(value) => Some(value.as_str().ok_or(INVALID)?),
-        };
-        let ids = match event.get("user_message_uuids") {
-            None => last.into_iter().collect::<Vec<_>>(),
-            Some(value) => {
-                let list = value.as_array().ok_or(INVALID)?;
-                if list.len() > 64 {
-                    return Err(INVALID);
-                }
-                let ids = list
-                    .iter()
-                    .map(|v| v.as_str().ok_or(INVALID))
-                    .collect::<Result<Vec<_>, _>>()?;
-                if last.is_some_and(|id| !ids.contains(&id)) {
-                    return Err(INVALID);
-                }
-                ids
-            }
-        };
-        if ids.iter().any(|id| !super::setup::valid_uuid(id)) {
-            return Err(INVALID);
-        }
+        let ids = named(event)?;
         self.unread.retain(|link| {
             if !ids.contains(&link.sdk.as_str()) {
                 return true;
@@ -253,6 +397,54 @@ impl Inputs {
             false
         });
         Ok(active.is_some_and(|id| ids.contains(&id)))
+    }
+}
+
+/// The SDK messages that a reply says it answers, or nothing for any other
+/// event. A batch carries all consumed IDs. Older replies may carry just the
+/// last. An autonomous result may have neither.
+fn named(event: &Value) -> Result<Vec<&str>, &'static str> {
+    if !matches!(
+        event["type"].as_str(),
+        Some("result" | "assistant" | "stream_event")
+    ) {
+        return Ok(vec![]);
+    }
+    let last = match event.get("user_message_uuid") {
+        None => None,
+        Some(value) => Some(value.as_str().ok_or(INVALID)?),
+    };
+    let ids = match event.get("user_message_uuids") {
+        None => last.into_iter().collect::<Vec<_>>(),
+        Some(value) => {
+            let list = value.as_array().ok_or(INVALID)?;
+            if list.len() > MAX_NAMED {
+                return Err(INVALID);
+            }
+            let ids = list
+                .iter()
+                .map(|v| v.as_str().ok_or(INVALID))
+                .collect::<Result<Vec<_>, _>>()?;
+            if last.is_some_and(|id| !ids.contains(&id)) {
+                return Err(INVALID);
+            }
+            ids
+        }
+    };
+    if ids.iter().any(|id| !super::setup::valid_uuid(id)) {
+        return Err(INVALID);
+    }
+    Ok(ids)
+}
+
+/// A prompt's place in the conversation, as viewers get it.
+pub(super) fn row(prompt: &QueuedPrompt) -> DirectAgentOutput {
+    DirectAgentOutput::UserPrompt {
+        synthetic: prompt.synthetic,
+        text: prompt.text.clone(),
+        attachments: prompt.attachments.clone(),
+        recordings: vec![],
+        prompt_id: prompt.prompt_id.clone(),
     }
 }
 
@@ -399,7 +591,7 @@ mod tests {
             json!([sdk, 4]),
             json!([sdk, "invalid"]),
             json!([SESSION]),
-            json!(vec![&sdk; 65]),
+            json!(vec![&sdk; MAX_NAMED + 1]),
         ] {
             let e = json!({"type":"assistant","session_id":SESSION,"user_message_uuid":sdk,"user_message_uuids":list});
             assert_eq!(inputs.observe(&e, SESSION, None, &mut out), Err(INVALID));

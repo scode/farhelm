@@ -106,8 +106,8 @@ pub fn takes_prompt_mid_turn_for_test(kind: AgentKind) -> bool {
 
     match direct_driver(kind) {
         Some(DirectDriver::AntigravityAcp) => ANTIGRAVITY_ACP.takes_prompt_mid_turn(),
-        Some(DirectDriver::CodexDirect) => true,
-        Some(DirectDriver::ClaudeDirect) | None => false,
+        Some(DirectDriver::CodexDirect | DirectDriver::ClaudeDirect) => true,
+        None => false,
     }
 }
 

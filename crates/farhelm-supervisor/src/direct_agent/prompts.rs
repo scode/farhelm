@@ -787,6 +787,17 @@ pub(crate) struct PromptQueue {
 }
 
 impl PromptQueue {
+    /// Whether these saved prompts are within the limits of a queue. They
+    /// wait like queued ones, but the agent already has them, so a driver
+    /// keeps them apart from its queue.
+    pub(crate) fn check<'a>(prompts: impl Iterator<Item = &'a QueuedPrompt>) -> Result<(), String> {
+        Self {
+            held: prompts.cloned().collect(),
+            ids: VecDeque::new(),
+        }
+        .restore()
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.held.is_empty()
     }
@@ -894,6 +905,27 @@ impl PromptQueue {
         let mut prompt = self.held.remove(index)?;
         prompt.prompt_id = self.ids.remove(index);
         Some(prompt)
+    }
+
+    /// Take every prompt that `wanted` picks, oldest first, and leave the
+    /// rest in order. Like a steer, these can pass an earlier request for a
+    /// new turn.
+    pub(crate) fn take_matching(
+        &mut self,
+        wanted: impl Fn(&QueuedPrompt) -> bool,
+    ) -> Vec<QueuedPrompt> {
+        let mut taken = Vec::new();
+        let mut index = 0;
+        while let Some(prompt) = self.held.get(index) {
+            if !wanted(prompt) {
+                index += 1;
+                continue;
+            }
+            let mut prompt = self.held.remove(index).expect("just seen");
+            prompt.prompt_id = self.ids.remove(index);
+            taken.push(prompt);
+        }
+        taken
     }
 
     /// A pre-10 queue can have a prefix intended only for a new

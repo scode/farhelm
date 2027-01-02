@@ -15279,7 +15279,17 @@ async fn format_twenty_claude_golden_checkpoints_are_adopted() {
     adopts_claude_goldens_with_effort(20).await;
 }
 
-/// Every format since 19 can represent all four adapter versions.
+/// Prompts sent mid-turn came with format 22. A v5 host holds the only
+/// other copy of a prompt that Claude hasn't read, so the supervisor that
+/// takes over must still give it its place once Claude reads it.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_twenty_two_claude_golden_checkpoints_are_adopted() {
+    adopts_claude_goldens_with_effort(22).await;
+    claude::adopts_compact_goldens(22, 5).await;
+    claude::adopts_steered_golden(22).await;
+}
+
+/// Every format since 19 can represent adapter versions 1 to 4.
 async fn adopts_claude_goldens_with_effort(format: u16) {
     adopts_claude_startup(format).await;
     adopts_claude_active_turn(format).await;
@@ -16328,14 +16338,14 @@ async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
 async fn an_unreadable_checkpoint_leaves_the_host_alone() {
     let host = host(
         "exec cat >/dev/null",
-        b"FHDA\x00\x16from the future".to_vec(),
+        b"FHDA\x00\x17from the future".to_vec(),
     )
     .await;
     let handle = DirectAgentHandle::start(host.config.clone());
     until(&handle, "the refusal", |status| {
         matches!(
             &status.link,
-            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 22")
+            Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint), reason, .. } if reason.contains("format 23")
         )
     })
     .await;
@@ -16557,7 +16567,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
     let stored = takeover
         .checkpoint(
             info.end,
-            b"FHDA\x00\x16from the future".to_vec(),
+            b"FHDA\x00\x17from the future".to_vec(),
             &mut |_| {},
         )
         .await

@@ -9,7 +9,7 @@ use super::{
 use crate::direct_agent::driver::CompactActivity;
 use farhelm_proto::direct_agent::{
     CompactOperation, CompactStatus, ConfigCategory, ConfigOption, ContextSource, ContextUsage,
-    DirectAgentOutput, NoticeKind, SessionMeta,
+    DirectAgentOutput, MidTurnBehavior, NoticeKind, SessionMeta,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -453,6 +453,13 @@ impl Query {
                 .usage
                 .filter(|_| ready && !self.context.running()),
             config_options: self.settings(),
+            // The running adapter decides, so a session from before an
+            // update keeps holding prompts until its next restart.
+            mid_turn_behavior: if self.adapter_version >= super::wire::STEERS {
+                MidTurnBehavior::Steer
+            } else {
+                MidTurnBehavior::Wait
+            },
             ..Default::default()
         }
     }
@@ -463,7 +470,7 @@ impl Query {
     ///
     /// The user has to be able to trust both, so name only a report and never
     /// what the launch asked for. In particular the effort can differ from
-    /// the launch's (see `observeEffort` in claude-v4.mjs). A new transcript
+    /// the launch's (see `observeEffort` in claude-v5.mjs). A new transcript
     /// has neither until its first init. Adapter v1 state keeps no model,
     /// since it couldn't record a fallback, and the effort starts with v4.
     /// After a failure the last report may be out of date: lost output can
@@ -804,7 +811,18 @@ pub(super) mod tests {
         reply["totalTokens"] = 40877.into();
         reply["rawMaxTokens"] = 400000.into();
         step(&mut q, &plan, reply);
-        assert_eq!(q.meta(), SessionMeta::default());
+        let mid_turn_behavior = if version >= 5 {
+            MidTurnBehavior::Steer
+        } else {
+            MidTurnBehavior::Wait
+        };
+        assert_eq!(
+            q.meta(),
+            SessionMeta {
+                mid_turn_behavior,
+                ..Default::default()
+            }
+        );
         step(
             &mut q,
             &plan,
@@ -824,10 +842,17 @@ pub(super) mod tests {
 
     /// Recovery must validate the handoff without a prompt record.
     fn adopt(plan: &LaunchPlan, q: &Query) -> Query {
+        adopt_with(plan, q, &PromptRecord::new(q.prompt_ledger()))
+    }
+
+    /// [`adopt`] for a run that has prompts on record.
+    pub(in crate::direct_agent::claude) fn adopt_with(
+        plan: &LaunchPlan,
+        q: &Query,
+        record: &PromptRecord,
+    ) -> Query {
         let mut restored = Query::restore(q.save()).unwrap();
-        restored
-            .validate(plan, &PromptRecord::new(q.prompt_ledger()))
-            .unwrap();
+        restored.validate(plan, record).unwrap();
         assert_eq!(q.meta(), restored.meta());
         assert_eq!(q.deadline(), restored.deadline());
         restored

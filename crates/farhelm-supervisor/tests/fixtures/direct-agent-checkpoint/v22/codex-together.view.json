@@ -1,0 +1,69 @@
+{
+  "snapshot": {
+    "conversation": 0,
+    "meta": {
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [],
+          "current": "first",
+          "id": "model",
+          "name": "Model"
+        },
+        {
+          "category": "effort",
+          "choices": [],
+          "current": "low",
+          "id": "effort",
+          "name": "Effort"
+        }
+      ],
+      "current_mode": "Guarded",
+      "mid_turn_behavior": "steer",
+      "modes": [
+        {
+          "id": "Guarded",
+          "name": "Guarded"
+        }
+      ]
+    },
+    "phase": "ready",
+    "run": "unknown",
+    "t": "snapshot",
+    "transcript": [
+      {
+        "started_at_ms": 1000,
+        "t": "turn_started",
+        "turn": 1
+      },
+      {
+        "prompt_id": "switch",
+        "t": "user_prompt",
+        "text": "go"
+      },
+      {
+        "finished_at_ms": 1300,
+        "stop_reason": "end_turn",
+        "t": "turn_finished",
+        "turn": 1
+      },
+      {
+        "kind": "info",
+        "t": "notice",
+        "text": "This message includes a file path. Codex may not be able to read the file inside its sandbox."
+      },
+      {
+        "started_at_ms": 1300,
+        "t": "turn_started",
+        "turn": 2
+      }
+    ],
+    "turn": {
+      "started_at_ms": 1300,
+      "turn": 2,
+      "uncertain": false
+    },
+    "unexpected_reset": false
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 2, started_at_ms: 1300, uncertain: false }), waiting: false, exit: None, error: None, last_activity_ms: 1300, conversation: Some(\"019435b7-ae5c-7be2-b081-dc2e37731aa7\"), yolo_latched: false, permission_summary: None, ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false, compacting: false }"
+}

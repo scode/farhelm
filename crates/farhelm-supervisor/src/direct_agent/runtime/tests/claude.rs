@@ -54,7 +54,7 @@ fn autonomous_reply_overtakes_compact_handoff() {
                 .unwrap()
                 .unassign(core.driver.as_mut());
         }
-        let reply = agent_line(json!({"v":4,"type":"event","event":{
+        let reply = agent_line(json!({"v":5,"type":"event","event":{
             "type":"assistant","session_id":command["session"],"uuid":"first","message_id":"reply",
             "blocks":[{"type":"text","text":"autonomous work"}]}}));
         stdout(&mut core, &reply, 40);
@@ -78,7 +78,7 @@ fn autonomous_reply_overtakes_compact_handoff() {
         info.checkpoint_offset = info.end;
         core.reconcile(&info);
         if sent {
-            let refusal = agent_line(json!({"v":4,"type":"compact_refused","id":command["id"]}));
+            let refusal = agent_line(json!({"v":5,"type":"compact_refused","id":command["id"]}));
             stdout(&mut core, &refusal, 41);
         }
         assert!(!core.waits_to_send());
@@ -87,7 +87,7 @@ fn autonomous_reply_overtakes_compact_handoff() {
         assert!(view.turn.is_some());
         assert!(core.transcript.events().any(|event| matches!(event,
             DirectAgentOutput::AssistantTextDelta {text, ..} if text == "autonomous work")));
-        let result = agent_line(json!({"v":4,"type":"event","event":{
+        let result = agent_line(json!({"v":5,"type":"event","event":{
             "type":"result","session_id":command["session"],"subtype":"success","is_error":false,
             "origin":"task-notification","result_index":0,"queued_turn_count":0}}));
         stdout(&mut core, &result, 42);
@@ -108,7 +108,7 @@ fn a_compact_refusal_does_not_date_activity() {
     let (mut core, start, bytes) = assigned_compact();
     let command: Value = serde_json::from_slice(&bytes).unwrap();
     core.acknowledged(start + bytes.len() as u64, InputOutcome::Written);
-    let refusal = agent_line(json!({"v":4,"type":"compact_refused","id":command["id"]}));
+    let refusal = agent_line(json!({"v":5,"type":"compact_refused","id":command["id"]}));
     stdout(&mut core, &refusal, 40);
     assert_eq!(
         core.driver.view().meta.compact.unwrap().status,
@@ -126,11 +126,11 @@ fn claude_compact_dates_the_result_before_the_passive_summary() {
         let command: Value = serde_json::from_slice(&bytes).unwrap();
         let written = start + bytes.len() as u64;
         core.acknowledged(written, InputOutcome::Written);
-        let started = agent_line(json!({"v":4,"type":"compact_started","id":command["id"]}));
-        let boundary = agent_line(json!({"v":4,"type":"event","event":{
+        let started = agent_line(json!({"v":5,"type":"compact_started","id":command["id"]}));
+        let boundary = agent_line(json!({"v":5,"type":"event","event":{
             "type":"system","session_id":command["session"],"subtype":"compact_boundary",
             "trigger":"manual","uuid":"127a7038-8738-46c5-87fc-a4df0e4795c2"}}));
-        let result = agent_line(json!({"v":4,"type":"event","event":{
+        let result = agent_line(json!({"v":5,"type":"event","event":{
             "type":"result","session_id":command["session"],"subtype":"success",
             "local_command":"compact","result_index":0,"queued_turn_count":0,
             "user_message_uuid":command["id"],"is_error":false}}));
@@ -151,7 +151,7 @@ fn claude_compact_dates_the_result_before_the_passive_summary() {
         let read: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(read["op"], "summary");
         core.acknowledged(written + bytes.len() as u64, InputOutcome::Written);
-        let summary = agent_line(json!({"v":4,"type":"summary","id":read["id"],
+        let summary = agent_line(json!({"v":5,"type":"summary","id":read["id"],
             "model":"m","totalTokens":8743,"rawMaxTokens":400000}));
         stdout(&mut core, &summary, 60);
         assert_eq!(core.driver.view().meta.context.unwrap().used, 8743);
@@ -177,20 +177,20 @@ pause_reply() {
     IFS= read -r signal <&3 || exit 1
 }
 receive load
-echo '{"v":4,"type":"loaded","version":"0.3.354","session":"019435b7-ae5c-7be2-b081-dc2e37731aa7","cwd":"/home/user/project"}'
+echo '{"v":5,"type":"loaded","version":"0.3.354","session":"019435b7-ae5c-7be2-b081-dc2e37731aa7","cwd":"/home/user/project"}'
 receive open
 session=$(printf '%s' "$line" | sed -n 's/.*"resume":"\([^"]*\)".*/\1/p')
-echo '{"v":4,"type":"catalog","version":"2.1.354","hooks":true,"clear":true,"compact":true,"summary":true,"totalTokens":40877,"rawMaxTokens":400000,"active":"m","models":[{"value":"pro","resolvedModel":"m","supportsAutoMode":true,"supportedEffortLevels":["high"]}]}'
+echo '{"v":5,"type":"catalog","version":"2.1.354","hooks":true,"clear":true,"compact":true,"summary":true,"totalTokens":40877,"rawMaxTokens":400000,"active":"m","models":[{"value":"pro","resolvedModel":"m","supportsAutoMode":true,"supportedEffortLevels":["high"]}]}'
 receive auto
-echo '{"v":4,"type":"mode","mode":"auto","refused":false}'
+echo '{"v":5,"type":"mode","mode":"auto","refused":false}'
 receive compact
-printf '{"v":4,"type":"compact_started","id":"%s"}\n' "$id"
-pause_reply '{"v":4,"type":"event","event":{"type":"system"'
+printf '{"v":5,"type":"compact_started","id":"%s"}\n' "$id"
+pause_reply '{"v":5,"type":"event","event":{"type":"system"'
 printf ',"session_id":"%s","subtype":"compact_boundary","trigger":"manual","uuid":"f511e128-2428-4b38-bb6e-e49c6807a856"}}\n' "$session"
-pause_reply '{"v":4,"type":"event","event":{"type":"result"'
+pause_reply '{"v":5,"type":"event","event":{"type":"result"'
 printf ',"session_id":"%s","subtype":"success","local_command":"compact","result_index":0,"user_message_uuid":"%s","queued_turn_count":0,"is_error":false}}\n' "$session" "$id"
 receive summary
-pause_reply '{"v":4,"type":"summary"'
+pause_reply '{"v":5,"type":"summary"'
 printf ',"id":"%s","model":"m","totalTokens":8743,"rawMaxTokens":400000}\n' "$id"
 while IFS= read -r line; do :; done
 "#;
@@ -304,7 +304,7 @@ async fn claude_adopts_compact_without_repeating_the_command_or_summary() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert!(commands.iter().all(|c| c["v"] == 4));
+    assert!(commands.iter().all(|c| c["v"] == 5));
     let ops: Vec<_> = commands.iter().map(|c| c["op"].as_str().unwrap()).collect();
     assert_eq!(ops, ["load", "open", "auto", "compact", "summary"]);
     assert_eq!(commands[1]["resume"], commands[3]["session"]);
@@ -378,4 +378,64 @@ while IFS= read -r line; do printf '%s\n' "$line" >>commands; done
     let read: Value = serde_json::from_str(&raw).expect("only the passive read");
     assert_eq!(read["op"], "summary");
     assert_ne!(&read["id"], sdk);
+}
+
+/// The saved turn read "one" and "two". Claude reads "three" and ends it
+/// only after the old supervisor is gone. The new one must add that prompt
+/// to the same turn, count its read, and then start the next turn with
+/// "four", which was queued for it. It repeats nothing Claude already has.
+pub(super) async fn adopts_steered_golden(format: u16) {
+    let blob = golden_blob(format, "claude-steered");
+    let saved = checkpoint::decode(&blob).unwrap();
+    let inputs = &saved.driver["turns"]["inputs"];
+    let three = inputs["unread"][0]["sdk"].as_str().unwrap();
+    let one = saved.driver["turns"]["open"]["submission"]["sdk"]
+        .as_str()
+        .unwrap();
+    let session = &saved.driver["session"];
+    let read = json!({"v":5,"type":"event","event":{"type":"user","session_id":session,
+        "uuid":three,"isReplay":true,"blocks":[]}});
+    let result = json!({"v":5,"type":"event","event":{"type":"result","session_id":session,
+        "uuid":"r","subtype":"success","is_error":false,
+        "result_index":inputs["next_result"],"queued_turn_count":0,
+        "user_message_uuid":three,"user_message_uuids":[one, three]}});
+    let script = format!(
+        "printf '%s\\n' '{read}' '{result}'\nIFS= read -r line || exit 1\nprintf '%s\\n' \"$line\" >commands\n{READ_WITH_STDOUT_OPEN}"
+    );
+    let mut host = host(&script, blob).await;
+    host.config.kind = AgentKind::ClaudeDirect;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until_core(&handle, "the next turn's prompt to go out", |core| {
+        core.record
+            .get("four")
+            .is_some_and(|entry| entry.state == PromptState::Sent)
+            && core.intents.is_empty()
+    })
+    .await;
+    with_core(&handle, |core| {
+        assert!(core.record.get("three").unwrap().read);
+        assert!(!core.record.get("four").unwrap().read);
+    });
+    let DirectAgentOutput::Snapshot(view) = handle.attach().unwrap().0 else {
+        unreachable!()
+    };
+    let told: Vec<_> = view
+        .transcript
+        .iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::UserPrompt { prompt_id, .. } => prompt_id.as_deref(),
+            DirectAgentOutput::TurnStarted { .. } => Some("start"),
+            DirectAgentOutput::TurnFinished { .. } => Some("end"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        told,
+        ["one", "start", "two", "three", "end", "four", "start"]
+    );
+    let info = close_runtime(&host, &handle).await;
+    let raw = std::fs::read_to_string(host.dir.path().join("commands")).unwrap();
+    assert_eq!(info.input_accepted, raw.len() as u64);
+    let sent: Value = serde_json::from_str(&raw).expect("one message");
+    assert_eq!(sent["op"], "send");
 }

@@ -1,0 +1,41 @@
+{"send":"W"}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"66e5dc53-cb3f-4dd9-a2c0-23cfcbe6e26a"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"056b529c-112b-4a8d-b674-9b8b22daf8dc","subtype":"session_state_changed","state":"idle"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"59f49caa-6da5-4478-b9be-ac1e02327b00","subtype":"session_state_changed","state":"running"}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"80ad8c0b-3a11-4ff6-89d9-600743061e7f"}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"372be6a8-e9ef-4f45-9cf5-8df578fa4fdd"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"2dc01a7b-ceb5-4b63-8e84-4cab877e8117","user_message_uuids":["<W>"],"subtype":"init","permissionMode":"auto","model":"m","cwd":"<CWD>"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"adc3b882-6c75-4d12-89a0-7cd8c08f1d88","user_message_uuids":["<W>"],"subtype":"status","status":"requesting"}}
+{"type":"event","event":{"type":"user","session_id":"<SESSION>","uuid":"<W>","parent_tool_use_id":null,"origin":"human","isReplay":true,"blocks":[]}}
+{"type":"event","event":{"type":"stream_event","session_id":"<SESSION>","uuid":"97416632-d0ec-4e7c-bdef-ad12208b8133","parent_tool_use_id":null,"user_message_uuid":"<W>","user_message_uuids":["<W>"],"kind":"message_start","message_id":"msg_2"}}
+{"type":"event","event":{"type":"assistant","session_id":"<SESSION>","uuid":"b819c09d-0863-4101-8740-13e331dd52aa","parent_tool_use_id":null,"user_message_uuid":"<W>","user_message_uuids":["<W>"],"message_id":"msg_2","blocks":[{"type":"tool_use","id":"toolu_2_0","name":"Bash","input":{"command":"sleep 9; echo output-1","description":"probe"}}]}}
+{"send":"A"}
+{"send":"B"}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"f9e4c567-0e15-4165-b575-1c67053c7f15"}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"d46d7bab-3c3a-4f0a-af0e-bee3b1789afa"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"593f6987-fbda-440f-87b1-ce64c2826c87","subtype":"task_started","task_id":"bi3302a8s","run_id":"0myekkwpr-3ddc2752","is_backgrounded":false,"task_type":"local_bash","tool_use_id":"toolu_2_0","description":"probe"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"65f050d6-94de-4e19-bcec-8207a7de0bec","subtype":"background_tasks_changed","tasks":[{"task_id":"bi3302a8s","run_id":"0myekkwpr-3ddc2752","task_type":"local_bash","description":"probe"}]}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"06eed362-c1fe-4597-af83-cea5340511c1","subtype":"task_updated","task_id":"bi3302a8s","run_id":"0myekkwpr-3ddc2752","is_backgrounded":true}}
+{"type":"event","event":{"type":"user","session_id":"<SESSION>","uuid":"53d758b0-9705-4394-9db8-6ef4dd0fa3be","parent_tool_use_id":null,"blocks":[{"type":"tool_result","tool_use_id":"toolu_2_0","is_error":false,"content":"Command was manually backgrounded by user with ID: bi3302a8s. Output is being written to: /tmp/tasks/bi3302a8s.output. If it is still running after 30m in the background, it will be stopped and you will be notified.","omitted":false,"interrupted":false,"background":true,"background_task_id":"bi3302a8s"}]}}
+{"type":"event","event":{"type":"user","session_id":"<SESSION>","uuid":"<A>","parent_tool_use_id":null,"origin":"human","isReplay":true,"blocks":[]}}
+{"type":"event","event":{"type":"user","session_id":"<SESSION>","uuid":"<B>","parent_tool_use_id":null,"origin":"human","isReplay":true,"blocks":[]}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"e61adbda-7013-48b7-acbf-eaabfc1b7f7c"}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"7591e700-d082-462b-930f-589ebf0ff803"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"b525ba7f-7f2f-4771-a0b6-df2ad976fc67","user_message_uuids":["<W>","<A>","<B>"],"subtype":"status","status":"requesting"}}
+{"type":"event","event":{"type":"stream_event","session_id":"<SESSION>","uuid":"7e5ab7cb-fc28-4856-be0d-8fd9846b18eb","parent_tool_use_id":null,"kind":"message_start","message_id":"msg_3"}}
+{"type":"event","event":{"type":"assistant","session_id":"<SESSION>","uuid":"6254f4de-9f88-4638-92d1-b8262ff8f1c7","parent_tool_use_id":null,"message_id":"msg_3","blocks":[{"type":"text","text":"ok"}]}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"530efa66-25b7-442d-a1c8-bb756ff84d43"}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"d7a83a9f-1825-4b96-8481-aa1e8a3d5657"}}
+{"type":"event","event":{"type":"result","session_id":"<SESSION>","uuid":"382129cc-5ac4-42e0-87e8-5285d47648ed","user_message_uuid":"<W>","user_message_uuids":["<W>","<A>","<B>"],"subtype":"success","is_error":false,"stop_reason":"end_turn","terminal_reason":"completed","queued_turn_count":0,"origin":"human","result_index":0,"permission_denials":[],"denials_omitted":0,"unchecked_omitted":false}}
+{"type":"event","event":{"type":"unknown","name":"command_lifecycle","session_id":"<SESSION>","uuid":"e73f2cf4-7d7f-4d18-9bea-d59b11d380ea"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"282b7175-46e8-48a9-b9b4-62e19b1f0909","subtype":"session_state_changed","state":"idle"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"5afa675c-70cc-4b5a-84c4-b266e997bb3d","subtype":"task_updated","status":"completed","task_id":"bi3302a8s","run_id":"0myekkwpr-3ddc2752"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"87880253-7e5d-4016-b09e-798ef67a048a","subtype":"task_notification","status":"completed","task_id":"bi3302a8s","run_id":"0myekkwpr-3ddc2752","tool_use_id":"toolu_2_0","summary":"Background command \"probe\" completed (exit code 0)","duration_ms":9025}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"99353f56-e189-4c11-9ce6-50fb9b5280b0","subtype":"background_tasks_changed","tasks":[]}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"3e83b31d-a2b9-46e5-b97b-97a49e967ed9","subtype":"session_state_changed","state":"running"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"739829f5-0579-464f-a469-ad35ea2cd9f0","subtype":"init","permissionMode":"auto","model":"m","cwd":"<CWD>"}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"7f12a9b8-8478-4328-bebf-88ffc301df16","subtype":"status","status":"requesting"}}
+{"type":"event","event":{"type":"stream_event","session_id":"<SESSION>","uuid":"954f5464-6733-4f16-b4cb-c79fee288a96","parent_tool_use_id":null,"kind":"message_start","message_id":"msg_4"}}
+{"type":"event","event":{"type":"assistant","session_id":"<SESSION>","uuid":"4d39dd75-98d6-4d72-a848-3faefbf51bf6","parent_tool_use_id":null,"message_id":"msg_4","blocks":[{"type":"text","text":"ok"}]}}
+{"type":"event","event":{"type":"result","session_id":"<SESSION>","uuid":"76fe7e4e-870e-4f53-a427-c8ace43b7801","subtype":"success","is_error":false,"stop_reason":"end_turn","terminal_reason":"completed","queued_turn_count":0,"origin":"task-notification","origin_run_id":"0myekkwpr-3ddc2752","result_index":1,"permission_denials":[],"denials_omitted":0,"unchecked_omitted":false}}
+{"type":"event","event":{"type":"system","session_id":"<SESSION>","uuid":"0a136252-ea0d-419e-a555-9bdcf27fd49d","subtype":"session_state_changed","state":"idle"}}

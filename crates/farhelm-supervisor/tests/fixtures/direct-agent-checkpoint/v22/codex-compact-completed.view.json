@@ -1,0 +1,46 @@
+{
+  "snapshot": {
+    "conversation": 0,
+    "meta": {
+      "compact": {
+        "request_id": "manual",
+        "status": "succeeded"
+      },
+      "compact_supported": true,
+      "config_options": [
+        {
+          "category": "model",
+          "choices": [],
+          "current": "first",
+          "id": "model",
+          "name": "Model"
+        },
+        {
+          "category": "effort",
+          "choices": [],
+          "current": "low",
+          "id": "effort",
+          "name": "Effort"
+        }
+      ],
+      "context": {
+        "size": 258400,
+        "source": "codex_estimate",
+        "used": 34498
+      },
+      "current_mode": "Guarded",
+      "mid_turn_behavior": "steer",
+      "modes": [
+        {
+          "id": "Guarded",
+          "name": "Guarded"
+        }
+      ]
+    },
+    "phase": "ready",
+    "run": "unknown",
+    "t": "snapshot",
+    "unexpected_reset": false
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: None, waiting: false, exit: None, error: None, last_activity_ms: 0, conversation: Some(\"019435b7-ae5c-7be2-b081-dc2e37731aa7\"), yolo_latched: false, permission_summary: None, ended_before_opening: false, restart_settling: false, has_background_work: false, background_work_unknown: false, compacting: false }"
+}

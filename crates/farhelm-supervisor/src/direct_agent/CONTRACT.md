@@ -634,6 +634,11 @@ path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v21/"
 tag = "permanent"
 reason = "checkpoint format 21 goldens and their expected views (permanent surface, never regenerated)"
 
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v22/"
+tag = "permanent"
+reason = "checkpoint format 22 goldens and their expected views (permanent surface, never regenerated)"
+
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
@@ -707,10 +712,12 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   each prompt, and whether an ACP prompt was sent into an open turn. Format 19 adds Claude adapter version 4 and the
   effort it last reported. Refuse these under earlier headers. Format 20 keeps a running ACP clear apart from the
   conversation it would replace. A clear saved after its switch by an earlier format finishes in the new conversation
-  (detail). Write format 21. It adds the later prompts that share a message with the first, and whether a turn still
-  holds back what waits behind a command (R-ACCKR). Refuse both under earlier headers. Format 16 adds the ACP choice to
-  load first, the attempted load and bounded error on fallback, and the ID of an interrupted preferred load. Refuse
-  these under earlier headers even if false or null. Keep all previous readers.
+  (detail). Format 21 adds the later prompts that share a message with the first, and whether a turn still holds back
+  what waits behind a command (R-ACCKR). Refuse both under earlier headers. Write format 22. It adds Claude adapter
+  version 5, the prompts Claude was handed during a turn and hasn't read, and those it read into one (R-S4ME6). Refuse
+  these under earlier headers. Format 16 adds the ACP choice to load first, the attempted load and bounded error on
+  fallback, and the ID of an interrupted preferred load. Refuse these under earlier headers even if false or null. Keep
+  all previous readers.
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
   without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
   or unfittable event in a readable checkpoint becomes one notice, never a silent gap. With a tag identifying this
@@ -877,13 +884,15 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   R-BWGME), else wait in the runtime's prompt queue (R-ACCKR) unless retracted, and refuse past its bounds or while
   waiting, ended, backpressured, or unreadable (detail).
 - R-S4ME6: Refuse steering and Queue during manual compaction. Otherwise a steer joins the turn the viewer saw, keeping
-  its clock, or comes back without starting a turn. Explicit Queue waits for a new turn. Claude (Farhelm) always waits.
-  Only a matching root result finishes a dispatched prompt. Send one interrupt per turn without claiming individual task
-  controls. Keep tracking background work (R-N0Z5E). Keep waiting however long pickup takes, and through an outstanding
-  interrupt or reported queued work. Autonomous replies have their own clock (detail). Child requests and nonblocking
-  forms hold neither back. For agents that split, a prompt during a turn ends the open turn as superseded (with no
-  `finished_at_ms`) in the same step and starts the new one (carrying over running tool calls), except while a
-  permission request or a form is pending or after a cancel (detail).
+  its clock, or comes back without starting a turn. Explicit Queue waits for a new turn. Claude (Farhelm) gets the
+  user's other messages during a turn at once, and running commands and subagents go to the background so that it reads
+  them within moments. It never loses work to them. If it hasn't read one when the turn ends, that one opens the next
+  turn. Adapters before version 5 always wait. Only a matching root result finishes a dispatched prompt. Send one
+  interrupt per turn without claiming individual task controls. Keep tracking background work (R-N0Z5E). Keep waiting
+  however long pickup takes, and through an outstanding interrupt or reported queued work. Autonomous replies have their
+  own clock (detail). Child requests and nonblocking forms hold neither back. For agents that split, a prompt during a
+  turn ends the open turn as superseded (with no `finished_at_ms`) in the same step and starts the new one (carrying
+  over running tool calls), except while a permission request or a form is pending or after a cancel (detail).
 - R-KJKNC: From Claude adapter v2 on use only the live built-in and verify the manual boundary and command result.
   Refuse Compact if the adapter has seen newer root replies than the supervisor. Handle autonomous replies normally
   until the matching handoff, including on adoption. Read a summary on the same Query at startup, after successful root
@@ -893,19 +902,19 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-ACCKR: During manual compaction refuse desktop submissions before queueing. During a live ACP permission change
   refuse new prompts from every sender before queueing, by ID where applicable. Otherwise prompts the agent cannot take
   yet wait in one queue in arrival order (steers go first during their turn, up to 16 prompts and 128 KiB, refusing past
-  either and counting each steer from intake until Codex adds it to the conversation). When a turn can start, everything
-  waiting goes in one message and one turn, except that Claude's are parted by sender and an ACP command goes by itself.
-  Each keeps one ID across queue updates, release and adoption. Every change reaches live viewers as one whole-queue
-  update. Record every open prompt and the 64 most recently accepted settled ones by prompt ID in acceptance order,
-  tracking which an accepted checkpoint holds. Refuse repeated IDs still in the record or undelivered list and new
-  prompts while 64 or more sent prompts lack evidence of a read (evidence and settlement in detail). Claude (Farhelm)
-  requires the input UUID on a root reply and echoes the prompt before the turn starts. Preserve who supplied a Claude
-  prompt through approval, recovery and recall. Return protocol refusals and expired steers by ID to the sending
-  attachment if still present. Keep other prompts the agent did not get or may not have got, with their text and file
-  paths, in a separate list across Restart and between directly integrated agents on an in-place Replace (R-BQ832). Warn
-  for each prompt, distinguishing possible from certain loss and quoting its escaped start when available. Count its
-  files and advise adding only those missing on recall. Give totals for several prompts together (bounds and accepted
-  gaps in detail).
+  either and counting each steer from intake until the agent adds it to the conversation). When a turn can start,
+  everything waiting goes in one message and one turn, except that Claude's are parted by sender and an ACP command goes
+  by itself. Each keeps one ID across queue updates, release and adoption. Every change reaches live viewers as one
+  whole-queue update. Record every open prompt and the 64 most recently accepted settled ones by prompt ID in acceptance
+  order, tracking which an accepted checkpoint holds. Refuse repeated IDs still in the record or undelivered list and
+  new prompts while 64 or more sent prompts lack evidence of a read (evidence and settlement in detail). Claude
+  (Farhelm) requires the input UUID on a root reply and echoes the prompt before the turn starts. Preserve who supplied
+  a Claude prompt through approval, recovery and recall. Return protocol refusals and expired steers by ID to the
+  sending attachment if still present. Keep other prompts the agent did not get or may not have got, with their text and
+  file paths, in a separate list across Restart and between directly integrated agents on an in-place Replace (R-BQ832).
+  Warn for each prompt, distinguishing possible from certain loss and quoting its escaped start when available. Count
+  its files and advise adding only those missing on recall. Give totals for several prompts together (bounds and
+  accepted gaps in detail).
 
 ## Rules
 
@@ -1104,12 +1113,17 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-This build writes format 21. It lists beside each prompt in the write-ahead record the later prompts that went in the
-same message, and the same for the submission or turn they opened (R-ACCKR). Refuse the lists under an older header, on
-anything but a prompt, when empty, with a repeated ID, or with more than the queue holds. Under an older header each
-message carries one prompt. An ACP turn also keeps whether the prompts behind it wait for its end, because it or the
-next of them is a command. Adopting it must not cut that turn short. Refuse this under an older header too, where no
-turn holds prompts back.
+This build writes format 22. It admits Claude adapter version 5. In order, it keeps every prompt that Claude was handed
+for a turn and hasn't read, with its text, files, client ID and whether its turn ended without it, and the IDs of those
+it read into the open turn. Refuse these under an older header, in an older adapter and in other drivers. A prompt can't
+be unread and read at once, name an ID twice, or push the queue past its bounds.
+
+Format 21 lists beside each prompt in the write-ahead record the later prompts that went in the same message, and the
+same for the submission or turn they opened (R-ACCKR). Refuse the lists under an older header, on anything but a prompt,
+when empty, with a repeated ID, or with more than the queue holds. Under an older header each message carries one
+prompt. An ACP turn also keeps whether the prompts behind it wait for its end, because it or the next of them is a
+command. Adopting it must not cut that turn short. Refuse this under an older header too, where no turn holds prompts
+back.
 
 Format 20 keeps a running ACP clear apart from the conversation it would replace (R-BWGME): the clear's ID, and once the
 agent named it, the candidate's ID, settings, the newest update beside them, remaining steps, commands, warnings, in a
@@ -1383,7 +1397,9 @@ test:checkpoint/tests.rs::format_seventeen_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_eighteen_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_nineteen_blobs_match_the_golden_fixtures,
 test:checkpoint/tests.rs::format_twenty_blobs_match_the_golden_fixtures,
-test:checkpoint/tests.rs::format_21_writes_and_adopts_its_goldens,
+test:checkpoint/tests.rs::format_twenty_one_blobs_match_the_golden_fixtures,
+test:checkpoint/tests.rs::format_22_writes_and_adopts_its_goldens,
+test:claude/queue/tests.rs::an_inconsistent_unread_message_is_refused,
 test:checkpoint/tests.rs::shared_messages_require_format_21,
 test:checkpoint/tests.rs::a_held_command_requires_format_21,
 test:checkpoint/tests.rs::older_clears_finish_on_their_own_side_of_the_switch,
@@ -1399,6 +1415,7 @@ test:runtime/tests.rs::format_seventeen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_eighteen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_nineteen_acp_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_twenty_acp_golden_checkpoints_are_adopted,
+test:runtime/tests.rs::format_twenty_two_claude_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_sixteen_claude_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_seventeen_claude_golden_checkpoints_are_adopted,
 test:runtime/tests.rs::format_eighteen_claude_golden_checkpoints_are_adopted,
@@ -2255,13 +2272,13 @@ covers a single subagent or side question. Withdraw it after a failure too, and 
 state, which records no report.
 
 Beside that model tell viewers the effort Claude says it uses, without choices, and never the launch's (R-QHC43). Only
-adapter version 4 reports it, always with the model it belongs to. Take both from the report. An environment variable, a
-cap in the settings, the model or a skill can each overrule the launch. Take the level from the root's tool and Stop
-hooks, which carry what the model request used, and between turns from the SDK's `getSettings`, which gives the level of
-the next message. Read it after startup and at the start and end of every root turn. Between turns also read it once
-Claude has applied an edited settings file. A running request keeps its level, so during a turn leave an edit to the
-hooks. Until the turn's result a hook's report outranks every read. An answer older than a hook's report, a fallback or
-a reset counts for nothing. Ignore a subagent's hooks. These hooks never change, delay or refuse the tool call or the
+adapter version 4 or later reports it, always with the model it belongs to. Take both from the report. An environment
+variable, a cap in the settings, the model or a skill can each overrule the launch. Take the level from the root's tool
+and Stop hooks, which carry what the model request used, and between turns from the SDK's `getSettings`, which gives the
+level of the next message. Read it after startup and at the start and end of every root turn. Between turns also read it
+once Claude has applied an edited settings file. A running request keeps its level, so during a turn leave an edit to
+the hooks. Until the turn's result a hook's report outranks every read. An answer older than a hook's report, a fallback
+or a reset counts for nothing. Ignore a subagent's hooks. These hooks never change, delay or refuse the tool call or the
 end of the turn, and nothing here delays the adapter's exit. `getSettings` is not in the SDK's public types, so treat a
 missing method, an error, two seconds without an answer and an unusable level as no level. Do the same if
 `CLAUDE_CODE_EXTRA_BODY`, from the environment or the settings, has an `output_config`. Claude adds that to the request
@@ -2496,7 +2513,8 @@ run an earlier build saved with an empty or control-character ID is handled the 
 enforced_by: test:claude-v1.test.mjs::readiness refuses an undecodable tool directory,
 test:claude-v1.test.mjs::readiness with ${target} installation or lookup, test:claude-v2.test.mjs::in ${place} only
 installed tools run, test:claude-v3.test.mjs::in ${place} only installed tools run, test:claude-v4.test.mjs::in ${place}
-only installed tools run, test:claude/compact.rs::the_strip_names_the_model_claude_reports,
+only installed tools run, test:claude-v5.test.mjs::in ${place} only installed tools run,
+test:claude/compact.rs::the_strip_names_the_model_claude_reports,
 test:claude/compact.rs::an_unreliable_model_stays_off_the_strip,
 test:claude/compact.rs::the_strip_follows_an_overload_fallback_both_ways,
 test:claude/compact.rs::the_strip_follows_every_effort_report,
@@ -3694,17 +3712,38 @@ test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_
 
 ### R-S4ME6: Prompts during a turn
 
-**Claude (Farhelm).** Never send mid-turn. Until pickup is confirmed report the prompt as handed over and unread, with
-its time, and never warn about the wait. Neither a long wait nor an idle notification proves a prompt finished. End a
-turn as blocked, with the reason as a warning before its end, only on a success result naming its prompt with
-`num_turns` 0, no error, no `terminal_reason` and no local command. Drop Claude's own heading and everything from the
-first line starting with `Original prompt:`, join lines and cut the reason after 300 characters. An adapter that doesn't
-report this ends the turn normally. Wait for a root result naming its input UUID (R-ACCKR). An interrupt goes out once
-per turn. Wait for its receipt too, in either order, and hold further input while Claude reports queued turns. An
-interrupt request alone doesn't prove cancellation. Report a failed model call even in a successful result envelope.
-Leave `perTaskStopAffordance` unset. Setting it would tell Claude to spare tasks the user has no way to stop
-individually. A background command can survive the interrupt either way (R-ATSYP). When Claude starts work on its own,
-start timing at the first root reply output. An empty bookkeeping result alone opens no turn.
+**Claude (Farhelm) (Steer, or Wait before adapter version 5).** During a turn hand over the user's default sends at
+once, as ordinary SDK messages. Never give one a priority of `now`. Claude Code then interrupts the turn, which aborts
+tools and subagents, cuts the reply and withdraws whatever it asked the user. The message joins whichever turn is open
+when it arrives, even if the viewer saw an earlier one, since Claude reads it next either way. These wait for a new
+turn: an explicit Queue, another agent's prompt (R-ACCKR), and one past the 1024 a turn can count. While a root
+permission request or form waits, keep a prompt in the queue, where it can still be taken back, and hand it over once
+that is answered.
+
+After handing one over, ask the SDK to move the root's running commands and subagents to the background. Claude reads
+messages only between steps, and a long command would otherwise hold it up. Claude Code refuses to move a command in its
+first seconds, so ask again when it reports the command as a task, as long as a prompt is unread. Never ask for another
+tool, which would either fail or come back without its result, nor for what runs inside a subagent. If asking fails, the
+prompt just waits for the tool. Never resend a prompt or give up on it after a time.
+
+List an unread prompt as waiting for the agent's current step, ahead of the queue. Only Claude's own copy of the message
+on the root, or a root reply or result naming it, proves that it was read. Publish its row then, before any output that
+follows. Keep the turn's number, start time and tools. If the turn ends first, Claude reads the prompt next. Start that
+turn in the step that ends the old one, with the oldest unread prompt, and add the others once they are read. This is
+also what follows an interrupt, since Claude keeps what it was given. An interrupt of that new turn stops it as any
+other. When a hook blocks one of several prompts, show its row with the reason as a warning and leave the turn open.
+
+Until pickup of a turn's own prompt is confirmed report it as handed over and unread, with its time, and never warn
+about the wait. Neither a long wait nor an idle notification proves a prompt finished. End a turn as blocked, with the
+reason as a warning before its end, only on a success result naming its prompt with `num_turns` 0, no error, no
+`terminal_reason` and no local command. Drop Claude's own heading and everything from the first line starting with
+`Original prompt:`, join lines and cut the reason after 300 characters. An adapter that doesn't report this ends the
+turn normally. Wait for a root result naming its input UUID (R-ACCKR). An interrupt goes out once per turn. Wait for its
+receipt too, in either order, and hold further input while Claude reports queued turns. An interrupt request alone
+doesn't prove cancellation. Report a failed model call even in a successful result envelope. Leave
+`perTaskStopAffordance` unset. Setting it would tell Claude to spare tasks the user has no way to stop individually. A
+background command can survive the interrupt either way (R-ATSYP). When Claude starts work on its own, start timing at
+the first root reply output. An empty bookkeeping result alone opens no turn.
 
 The session advertises `Wait`, `Split` or `Steer`. A waiting agent takes no prompt until the open turn ends.
 
@@ -3765,7 +3804,20 @@ user answers it, or until it is withdrawn (its turn ended, R-HCKBW). A viewer ca
 still queued (R-HCKBW). The runtime never reorders or takes back a prompt already taken for delivery to the agent
 (R-PXT0D).
 
-enforced_by: test:claude/mod.rs::a_slow_pickup_stays_a_quiet_wait,
+enforced_by: test:claude/queue/tests.rs::messages_during_a_command_join_its_turn,
+test:claude/queue/tests.rs::a_command_that_just_started_moves_as_soon_as_it_can,
+test:claude/queue/tests.rs::after_an_interrupt_claude_goes_on_with_what_it_has,
+test:claude/queue/tests.rs::a_hook_blocks_one_message_of_a_turn,
+test:claude/queue/tests.rs::what_needs_its_own_turn_waits_without_blocking_the_rest,
+test:claude/queue/tests.rs::a_message_waits_here_while_claude_asks,
+test:claude/queue/tests.rs::a_message_claude_missed_opens_the_next_turn,
+test:claude/queue/tests.rs::a_message_after_escape_opens_the_next_turn,
+test:claude/queue/tests.rs::an_older_adapter_keeps_messages_until_the_turn_ends,
+test:claude/queue/tests.rs::only_claudes_own_commands_and_subagents_move,
+test:claude/queue/tests.rs::a_lost_message_leaves_the_turn_alone, test:claude-v5.test.mjs::messages sent back to back
+arrive in order, test:claude-v5.test.mjs::tools move only once the message is through, test:claude-v5.test.mjs::compact
+refuses while a message is on its way, test:claude-v5.test.mjs::a repeated message says that Claude read it,
+test:claude-v5.test.mjs::a block during a turn names its message, test:claude/mod.rs::a_slow_pickup_stays_a_quiet_wait,
 test:claude/turns.rs::a_blocked_prompt_says_why_inside_its_turn,
 test:claude/turns.rs::only_the_open_prompts_own_block_ends_a_turn_as_blocked,
 test:claude/blocked.rs::the_line_has_only_the_hooks_words, test:claude/blocked.rs::a_long_reason_is_cut_at_a_word,
@@ -3796,8 +3848,9 @@ test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_
 
 Keep driving version 1 with its original protocol and no manual action. Use the running adapter's version throughout
 adoption (R-A2BX8). Require format 17 or later for version 2 and its context state, format 18 or later for version 3,
-and format 19 or later for version 4. Preserve the input UUID, operation, position, absolute deadlines and evidence
-across adoption. Never start a second Query or repeat a command or read to recover the result.
+format 19 or later for version 4 and format 22 or later for version 5. Preserve the input UUID, operation, position,
+absolute deadlines and evidence across adoption. Never start a second Query or repeat a command or read to recover the
+result.
 
 From version 2 on require a confirmed or resumed conversation, live summary support and a unique built-in compact at
 initialization and after command updates. Recheck before dispatch. Only the explicit action (R-ACCKR) supplies the fixed
@@ -3865,8 +3918,9 @@ prompt in, or behind earlier prompts for the same destination. List them in arri
 steer for that turn can go, even past an earlier Queue. Count intent and target in the size of the saved prompt
 (R-S4ME6). The queue holds up to 16 prompts and 128 KiB, so a snapshot always lists it whole (R-6A50T) within the
 stream's bound (R-7KWMV); a prompt past either is refused with the reason, and so is one to a run that failed. A steer
-counts toward both from intake until Codex adds it to the conversation, even when it goes out at once. The queue is
-saved in every checkpoint, so it outlives viewers, the desktop app and the supervisor (R-AE47K).
+counts toward both from intake until Codex adds it to the conversation, even when it goes out at once. So does a prompt
+handed to Claude during a turn, until Claude reads it. The queue is saved in every checkpoint, so it outlives viewers,
+the desktop app and the supervisor (R-AE47K).
 
 **Prompts that waited go together.** When a turn can start, give the agent everything waiting for one in a single
 message, oldest first, so it reads all of it before acting on any. This covers the launch's first prompt with whatever
@@ -3875,7 +3929,8 @@ keeps its own ID, row, files and place under Up, and counts as read, refused or 
 with a blank line. A stop naming any of them stops the turn. Save with each message in the write-ahead record which
 prompts it carries (R-AE47K). A prompt the agent can't take, such as a recording for a model without audio, comes back
 alone and holds up no other. Once a message to Codex is saved for sending, a file missing at the handoff returns every
-prompt in it (R-HCKBW). A steer goes by itself.
+prompt in it (R-HCKBW). A steer goes by itself. Prompts for Claude's open turn that waited for the user's answer go
+together once it arrives.
 
 Two things part a group. Claude learns who wrote a message from a flag on the whole of it, so send the leading prompts
 of one sender and leave the rest for the next turn. An ACP agent recognizes a command only at the start of a message and
@@ -3905,8 +3960,9 @@ uncertain. A prompt the host discards is undelivered even on a continuing run.
 
 For Claude (Farhelm), echo every prompt of the message before starting the turn. A stream event, assistant message or
 result on the current root proves pickup only for the input UUIDs it names. One result can cover several prompts or
-none. An echo, a write or child activity proves nothing. Check the sequence of results across the whole process,
-including results without input IDs. A gap means lost output.
+none. For a prompt handed over during a turn, so does Claude's own copy of it, which adapter version 5 forwards
+(R-S4ME6). If the run ends before that, it is uncertain. An echo, a write or child activity proves nothing. Check the
+sequence of results across the whole process, including results without input IDs. A gap means lost output.
 
 The helm identifies who submitted the launch, including when a template supplied the text. Approving an agent's request
 leaves the agent as the sender. Carry that fact with the prompt through checkout recovery, the queue, write-ahead
@@ -3950,8 +4006,9 @@ Every change to the queue (a prompt joining it, leaving it for the agent, taken 
 and read, and any other change in the wait the listing gives a prompt (R-6A50T), is one queue update listing the whole
 queue, emitted in the step that made the change. A prompt leaving for the agent has its update ahead of any `UserPrompt`
 for it. On ACP that row starts a turn immediately, after the rows of every other prompt in the same message. Codex
-starts the turn first, echoes the prompts of a start once accepted and a steer once read (R-6A50T). The update is live
-only (R-ZE9PQ). A removal at the user's request reaches viewers only once a checkpoint holds it (R-650Q4).
+starts the turn first, echoes the prompts of a start once accepted and a steer once read (R-6A50T). A prompt that joins
+Claude's turn gets its row once read too. The update is live only (R-ZE9PQ). A removal at the user's request reaches
+viewers only once a checkpoint holds it (R-650Q4).
 
 When the run ends or Restart closes it, list every undelivered or uncertain prompt, including the launch's first prompt
 and any a clear still holds. Never list a prompt the user took back. This applies on a failed start, a clear's Guarded

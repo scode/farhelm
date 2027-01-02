@@ -72,10 +72,10 @@ pub(crate) const OMP_ASSET: VendorAsset = VendorAsset {
 /// the protocol version. Once a tagged build has published these bytes,
 /// even a change that preserves the protocol needs a new file name
 /// (R-TA0BV), since a host that already has the file refuses changed bytes.
-pub(crate) const CLAUDE_ADAPTER_V4: VendorAsset = VendorAsset {
+pub(crate) const CLAUDE_ADAPTER_V5: VendorAsset = VendorAsset {
     directory: "claude",
-    file_name: "claude-v4.mjs",
-    source: include_bytes!("direct_agent/claude-v4.mjs"),
+    file_name: "claude-v5.mjs",
+    source: include_bytes!("direct_agent/claude-v5.mjs"),
 };
 
 /// The reporter extension a kind's launches load, if it has one: each
@@ -199,6 +199,11 @@ mod tests {
         file_name: "claude-v3.mjs",
         source: include_bytes!("direct_agent/claude-v3.mjs"),
     };
+    const CLAUDE_ADAPTER_V4: VendorAsset = VendorAsset {
+        directory: "claude",
+        file_name: "claude-v4.mjs",
+        source: include_bytes!("direct_agent/claude-v4.mjs"),
+    };
 
     /// The owned artifact is private and an exact second materialization
     /// reuses it, which is the ordinary create-then-restart lifecycle.
@@ -272,8 +277,8 @@ mod tests {
             (PI_ASSET, vec![0, 1, PI_ASSET.source.len() - 1]),
             (OMP_ASSET, vec![0, omp_cut, OMP_ASSET.source.len() - 1]),
             (
-                CLAUDE_ADAPTER_V4,
-                vec![0, 1, CLAUDE_ADAPTER_V4.source.len() - 1],
+                CLAUDE_ADAPTER_V5,
+                vec![0, 1, CLAUDE_ADAPTER_V5.source.len() - 1],
             ),
         ] {
             let state = farhelm_teststate::tempdir().expect("state directory");
@@ -430,18 +435,19 @@ mod tests {
             (CLAUDE_ADAPTER_V1, "claude-v1.mjs"),
             (CLAUDE_ADAPTER_V2, "claude-v2.mjs"),
             (CLAUDE_ADAPTER_V3, "claude-v3.mjs"),
+            (CLAUDE_ADAPTER_V4, "claude-v4.mjs"),
         ] {
             let other = materialize_asset(state.path(), &old).await.unwrap();
             assert_eq!(other, directory.join(name));
             others.push((other, old.source));
         }
-        let path = materialize_asset(state.path(), &CLAUDE_ADAPTER_V4)
+        let path = materialize_asset(state.path(), &CLAUDE_ADAPTER_V5)
             .await
             .unwrap();
-        assert_eq!(path, directory.join("claude-v4.mjs"));
-        assert_eq!(std::fs::read(&path).unwrap(), CLAUDE_ADAPTER_V4.source);
+        assert_eq!(path, directory.join("claude-v5.mjs"));
+        assert_eq!(std::fs::read(&path).unwrap(), CLAUDE_ADAPTER_V5.source);
         std::fs::write(&path, b"collision").unwrap();
-        let error = materialize_asset(state.path(), &CLAUDE_ADAPTER_V4)
+        let error = materialize_asset(state.path(), &CLAUDE_ADAPTER_V5)
             .await
             .unwrap_err();
         let reason = format!("{error:#}");
@@ -492,6 +498,11 @@ mod tests {
                 "0717ae11562972fb7e66b8d69a1a3a85f88a8ec48cc0f44aabbdc33b770dc238",
             ),
             (
+                "claude",
+                "claude-v5.mjs",
+                "adc070d56b2fd05b43039ab255a7482971950a2233079dfa0e46c7e298d46631",
+            ),
+            (
                 "pi",
                 "farhelm-conversation-v3.ts",
                 "b60e95a692119c3c0fe19302dd19edc0fff7134660d663be42dd0e25c6ae8b2d",
@@ -513,6 +524,7 @@ mod tests {
                 CLAUDE_ADAPTER_V2,
                 CLAUDE_ADAPTER_V3,
                 CLAUDE_ADAPTER_V4,
+                CLAUDE_ADAPTER_V5,
             ])
             .collect();
         assert_eq!(

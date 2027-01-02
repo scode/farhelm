@@ -129,6 +129,12 @@ impl Requests {
         !self.pending.is_empty() || !self.forms.is_empty()
     }
 
+    /// Whether Claude itself, not a subagent, waits for the user. It reads
+    /// nothing new until the answer, and no tool can be moved out of the way.
+    pub(super) fn root_waiting(&self) -> bool {
+        !self.forms.is_empty() || self.pending.iter().any(|w| w.agent.is_none())
+    }
+
     pub(super) fn len(&self) -> usize {
         self.pending.len() + self.forms.len()
     }
