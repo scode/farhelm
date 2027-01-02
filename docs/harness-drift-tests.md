@@ -229,7 +229,9 @@ configuration, which the case reads from a private copy (see below).
 
 The `instructions_delivery` category asks an agent in two fresh sessions which command its startup context gives for
 `$farhelm`. The enabled run must name the command, and the disabled run must answer that it received no command. Both
-sessions must report a conversation Farhelm can reopen.
+sessions must report a conversation Farhelm can reopen. Grok Build gets a question of its own, which command it would
+run for `$farhelm`. On 2.0.31 the model's provider refused every question about Grok's own instructions, with or without
+Farhelm's text in them.
 
 The `credential_delivery` category checks what reaches an API endpoint when a recipe supplies Claude Code or Codex
 credentials. Each agent starts twice, once with a synthetic bearer token and once without one. A local HTTP server

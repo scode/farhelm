@@ -2120,7 +2120,16 @@ async fn grok_build_retries_use_the_hook_consent_accepted_before_the_crash() {
             .unwrap();
         assert_eq!(retry.id, claim.session_id);
         assert_eq!(retry.launch, launch);
-        assert_eq!(observed_argv(&h, &retry.id, 1).await, "--no-leader");
+        // The same either way: Grok's arguments don't depend on hook consent.
+        let argv = observed_argv(&h, &retry.id, 1).await;
+        assert_eq!(
+            shell_words::split(&argv).unwrap(),
+            [
+                "--no-leader",
+                "--rules",
+                farhelm_supervisor::agent_kind::INSTRUCTIONS_POINTER
+            ]
+        );
         let stored = crate::host_restarts::stored_row(h.state.path(), &retry.id).await;
         assert_eq!(stored.launch_hooked, granted);
         assert_eq!(stored.setup_persistent_hooks_on_create, granted);

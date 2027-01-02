@@ -4151,6 +4151,13 @@ retired: R-M5WZD
 
 ## Harnesses and agent integration
 
+- 2027-01-01 (R-ANJE2, R-035YF, R-V10HW, R-WZ1M0, R-ZWYMS, R-QTED7): the maintainer approved giving Grok Build 2.x the
+  instructions pointer and the blocked-agent instruction through `--rules`, knowing that Grok 2.0.31 saves them with
+  each conversation for good. The accepted costs: a conversation started in Farhelm keeps the text when resumed in Grok
+  without Farhelm; turning the instructions off or changing the blocked-agent wording reaches only new Grok
+  conversations; conversations that began without the text never get it; and Farhelm refuses the user's own `--rules` in
+  Custom permission flags, because Grok keeps only the last one. Live checks found no way to replace the saved text on
+  resume. Neither a different value, an empty one, `--system-prompt-override` nor `--fork-session` did.
 - 2026-10-01 (R-X67KB, R-RW2D3): confirmed Claude Code and Codex as the first-class harnesses, whose clear activity
   reading gaps are defects, and that integration features for every other harness are intentionally partial, an
   allowance that stops short of lost user work, launch or run failures, effects on other sessions, hosts or the helm,

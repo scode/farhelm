@@ -1842,10 +1842,15 @@ async fn a_completed_old_grok_checkout_replays_without_another_launch() {
     let first: SessionInfo = serde_json::from_str(&body).unwrap();
     assert!(first.launch.is_grok_build());
     let hook = stack.hook_a();
-    assert_eq!(
-        await_prepared(&stack, &first, &hook, 1).await,
-        "--no-leader"
-    );
+    // Nothing but what Farhelm adds for Grok: its backend option and its
+    // instructions. The adopted terminal must still show the same below.
+    let farhelms = [
+        "--no-leader",
+        "--rules",
+        farhelm_supervisor::agent_kind::INSTRUCTIONS_POINTER,
+    ];
+    let argv = await_prepared(&stack, &first, &hook, 1).await;
+    assert_eq!(shell_words::split(&argv).unwrap(), farhelms);
     let id = bare_session_id(&first.id);
     let files = directory_names(stack.root_a.path());
     assert_eq!(files, [preview.binding.basename]);
@@ -1912,7 +1917,8 @@ async fn a_completed_old_grok_checkout_replays_without_another_launch() {
     let observer = supervisor_client(state).await;
     let live = wait_for_live_status(&observer, &id, REAL_STACK_SETTLE.as_secs()).await;
     assert_eq!(live.launch, replay.launch);
-    assert_eq!(observed_argv_in_state(state, &id, 1).await, "--no-leader");
+    let argv = observed_argv_in_state(state, &id, 1).await;
+    assert_eq!(shell_words::split(&argv).unwrap(), farhelms);
 }
 
 /// Read the accepted snapshot without migration or new resolution. A public

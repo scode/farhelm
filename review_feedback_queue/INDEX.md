@@ -988,8 +988,8 @@ consequences.
   fails again.
 
 - [`farhelm-phrase-unknown-to-some-agents.md`](farhelm-phrase-unknown-to-some-agents.md) — The README and the approvals
-  guide tell users to type `$farhelm …` to an agent, but OpenCode, Grok, Antigravity in the terminal and custom agents
-  are never told what it means, and neither page says so.
+  guide tell users to type `$farhelm …` to an agent, but OpenCode, Antigravity in the terminal, custom agents and older
+  Grok conversations are never told what it means, and neither page says so.
 
 - [`agent-session-list-stale-status.md`](agent-session-list-stale-status.md) — `farhelm agent sessions` prints an empty
   STATUS for a session whose state is not known yet and "(stale)" for one on a disconnected host, and neither the manual

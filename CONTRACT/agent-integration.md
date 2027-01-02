@@ -112,12 +112,17 @@ conversations are captured and resumed is the sessions-restart part.
   (exceptions R-035YF, R-B7TTN). Antigravity (Farhelm) gets them in its system prompt. Claude (Farhelm) uses one ordered
   append to the Claude Code preset at start and resume, without a terminal hook or prompt snapshot, and keeps it on
   clear. Codex (Farhelm) gets them appended to verified effective developer instructions at each open, clear or resume,
-  omitted when uncertain. Nothing reaches the user's terminal. Nothing reaches disk except in terminal Codex's profile
-  (R-T7RS3) or the direct Codex thread's history (compaction and child limits in detail).
+  omitted when uncertain. Grok Build 2.x gets them in one `--rules` argument at start and resume, unless Farhelm finds a
+  rules option of the user's own or `{farhelm_args}` after Grok's bare `--`. A resumed conversation uses its saved text.
+  Nothing reaches the user's terminal. Apart from Farhelm's private launch file (R-SSCZG) and hook reports, nothing
+  reaches disk except in terminal Codex's profile (R-T7RS3), the direct Codex thread's history (compaction and child
+  limits in detail) or Grok's own record of a conversation, which keeps the text it started with, also when resumed
+  outside Farhelm.
 - R-035YF: The instructions pointer is on by default. `FARHELM_AGENT_INSTRUCTIONS=off` in the supervisor's environment
   withholds it without affecting identity capture or erasing Codex (Farhelm) history (R-ANJE2). This removes the entire
-  Claude (Farhelm) append on the next Restart.
-- R-V10HW: A launch without a hook or direct protocol delivery has no instructions pointer.
+  Claude (Farhelm) append on the next Restart. A Grok Build 2.x conversation keeps whatever it started with (R-ZWYMS).
+- R-V10HW: A launch without a hook, direct protocol delivery or Farhelm's own instructions argument (Grok Build 2.x)
+  receives no new instructions pointer. A resumed Grok conversation can still have its saved one (R-ANJE2).
 - R-ZJ8DX: The full agent instructions are printed only when `farhelm agent instructions` runs; a session that never
   mentions farhelm pays only the pointer line (and blocked instruction).
 - R-B7TTN: Farhelm's Grok and Antigravity (TUI) hooks currently omit `--announce` and carry no instructions pointer.
@@ -130,8 +135,8 @@ conversations are captured and resumed is the sessions-restart part.
 - R-B8NGY: Settings saved before the ask-when-blocked switch existed keep asking exactly when they did: while ntfy
   alerts and their blocked switch were both on.
 - R-WZ1M0: While Ask agents to notify when blocked is on, sessions started or restarted afterwards get the blocked-agent
-  instruction wherever the pointer is delivered, after it (both Claude and both Codex launches, Muse, Goose, Pi, OMP,
-  Antigravity (Farhelm), subject to R-ANJE2).
+  instruction wherever the pointer is delivered, after it (both Claude and both Codex launches, Muse, Goose, Grok Build
+  2.x, Pi, OMP, Antigravity (Farhelm), subject to R-ANJE2 and, for a resumed Grok conversation, R-ZWYMS).
 - R-MS2CB: The blocked-agent instruction asks an agent about to stop unfinished because it is blocked to run
   `farhelm agent notify` first instead of stopping silently, unless the user explicitly asks it not to notify (or to
   ignore Farhelm notifications); it is not a request to try harder.
@@ -139,7 +144,9 @@ conversations are captured and resumed is the sessions-restart part.
   "mine", so never-chosen configurations follow Farhelm's wording changes.
 - R-2353K: `FARHELM_AGENT_INSTRUCTIONS=off` withholds the blocked-agent instruction together with the pointer.
 - R-ZWYMS: The blocked-agent setting applies at start and Restart. Running sessions keep their launch instructions.
-  Farhelm never saves the setting with the session. Codex (Farhelm) can retain the message until compaction (R-ANJE2).
+  Farhelm never saves the setting with the session. Codex (Farhelm) can retain the message until compaction (R-ANJE2). A
+  Grok Build 2.x conversation keeps the instructions it started with, or none, even after Restart. Only conversations
+  created later follow the change.
 - R-3Y98W: A GitHub checkout create that Farhelm finishes after an interruption, from what it recorded, starts without
   the blocked-agent instruction.
 
@@ -483,6 +490,7 @@ pointer for the agent (R-ANJE2).
 
 An agent launch saved before Farhelm put its arguments ahead of a bare `--` in Custom flags (R-DHX8N), or a copy of its
 stored command, is another exception: the agent gets those arguments as plain text, which its UI can show (R-Q6EV7).
+Grok Build 2.x is not part of it, because Farhelm leaves its instructions out there (R-ANJE2).
 
 An OpenCode launch may also fail visibly if a user-supplied command, wrapper or flag is incompatible with
 `--standalone`, or if an OpenCode version outside R-J5SR4’s support window rejects it. Farhelm does not retry without
@@ -556,6 +564,22 @@ Codex writes the developer message into the thread's history on disk. Restart ch
 compaction. It neither rewrites the resumed conversation before then nor erases earlier history. A child with its own
 developer instructions need not inherit the parent's.
 
+Grok Build 2.x discards what a hook prints, so it gets the pointer and any blocked-agent instruction as one `--rules`
+value, whether or not its hooks are set up. Grok appends that text to its system prompt and saves it with the
+conversation. It uses the saved text at every later resume, inside Farhelm or not, and ignores a different one. It never
+removes it. Pass the value on resume too, because a conversation the user starts there with `/new` takes it from the
+running process. Grok keeps only the last `--rules` it is given, so leave Farhelm's out when the launch's own words
+already carry one. Farhelm finds it as it finds a backend option (R-SJG9F), and also in a launch saved with Custom flags
+from before R-QTED7 reserved it. One that a script or a variable adds stays unseen, and there the last of the two wins.
+The user's rules files still apply beside it.
+
+A hook report holds the command lines of the processes above the hook, and so any instructions passed as an argument. It
+lies in Farhelm's private state directory (R-FEZ5T) until Farhelm has handled it, which can take more than one try.
+
+After a bare `--` Grok reads words as its prompt. A Custom launch saved before R-DHX8N put `{farhelm_args}` ahead of
+that delimiter, a copy of its stored command, or a user's own command can have the placeholder there. Leave Farhelm's
+text out of such a launch on start and resume, and run its command as it was saved.
+
 Exceptions: `FARHELM_AGENT_INSTRUCTIONS=off` removes the line (R-035YF), and Farhelm's Grok and Antigravity (TUI) hooks
 carry no pointer (R-B7TTN). Terminal Codex's start hook, with the blocked-agent instruction, sits in its per-session
 profile file (R-T7RS3) until the profile is unlinked.
@@ -566,7 +590,11 @@ test:crates/farhelm/src/hook.rs::an_announcing_hook_prints_extra_instructions_af
 test:crates/farhelm-supervisor/src/direct_agent/claude-v1.test.mjs::fresh Claude Code preset on ${start},
 test:crates/farhelm-supervisor/src/direct_agent/codex/policy.rs::append_only_to_an_established_effective_value,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests/codex.rs::format_eleven_codex_adopts_an_unfinished_opening,
-review
+test:crates/farhelm/tests/e2e/hook_identity.rs::grok_build_gets_one_rules_value_on_start_and_restart_unless_instructions_are_off,
+test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting,
+test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::a_declared_grok_command_gets_a_private_backend_unless_it_picks_one,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::instructions_stay_out_of_a_declared_grok_commands_prompt,
+test:crates/farhelm/tests/e2e/real_agent_capture/drift/instructions_delivery.rs::drift_grok, review
 
 ### R-035YF: The pointer is on by default
 
@@ -584,9 +612,12 @@ test:crates/farhelm-supervisor/src/direct_agent/claude/setup.rs::resume_uses_onl
 
 ### R-V10HW: No hook, no pointer
 
-Direct delivery includes both the system prompt and Codex (Farhelm)'s developer instructions (R-ANJE2).
+Direct delivery includes both the system prompt and Codex (Farhelm)'s developer instructions (R-ANJE2). Grok Build 2.x's
+instructions argument doesn't depend on its hooks. Turning those off, or never setting them up, keeps the pointer.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting,
+review
 
 ### R-ZJ8DX: Full instructions only on request
 
@@ -594,7 +625,8 @@ enforced_by: test:crates/farhelm/tests/agent_cli.rs::instructions_print_every_ve
 
 ### R-B7TTN: Persistent hooks carry no pointer
 
-Grok and Antigravity (TUI) hooks omit `--announce`; Antigravity always writes `{}`.
+Grok and Antigravity (TUI) hooks omit `--announce`; Antigravity always writes `{}`. Grok Build 2.x gets the pointer in
+its arguments instead (R-ANJE2).
 
 enforced_by: test:crates/farhelm/src/hook.rs::antigravity_hook_response_ignores_announce, review
 
@@ -655,7 +687,12 @@ Turning the setting on does not affect existing sessions, whether they are waiti
 they started with until their next Restart, including across `/clear`. For Codex (Farhelm), changing the setting at
 Restart changes what future compactions include, without replacing an earlier instruction in the resumed history.
 
-enforced_by: review
+For Grok Build 2.x a Restart resumes the conversation with the text Grok saved when it began (R-ANJE2). Turning the
+setting on or off, or rewording it, does not reach that conversation, and one that began without the instruction never
+gets it. A `/new` after the Restart follows the current setting. Settings says so beside the switch.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/ntfy.rs::the_blocked_switch_names_the_agents_that_get_the_instruction, review
 
 ### R-3Y98W: A finished interrupted checkout create goes without it
 

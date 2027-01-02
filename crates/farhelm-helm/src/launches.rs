@@ -842,6 +842,18 @@ fn validate_custom_options(harness: LaunchHarness, words: &[String]) -> Result<(
                         .into(),
                 );
             }
+            // Two names for one option, of which Grok keeps the last. The
+            // supervisor would leave its own out for the user's, and the
+            // session would never hear of Farhelm. Grok saves the text with
+            // the conversation, so taking the flag out later wouldn't help.
+            if has_option(words, &["--rules", "--append-system-prompt"]) {
+                return Err(
+                    "Remove any --rules or --append-system-prompt option from Custom permission \
+                     flags. Farhelm uses --rules for its own instructions, and Grok keeps only \
+                     the last one. Put your instructions in one of Grok's rules files instead."
+                        .into(),
+                );
+            }
         }
         LaunchHarness::Codex => {
             // Farhelm names its own per-session profile with `--profile`
@@ -5254,7 +5266,8 @@ mod tests {
         };
         const CODEX: LaunchHarness = LaunchHarness::Codex;
         const OMP: LaunchHarness = LaunchHarness::Omp;
-        let refused: [(LaunchHarness, LaunchHarness, &[&str], &str); 7] = [
+        const GROK: LaunchHarness = LaunchHarness::GrokBuild;
+        let refused: [(LaunchHarness, LaunchHarness, &[&str], &str); 10] = [
             (
                 CODEX,
                 OMP,
@@ -5294,6 +5307,20 @@ mod tests {
                 &["--mode", "ask", "--append-system-prompt", "x"],
                 "--append-system-prompt option",
             ),
+            (
+                GROK,
+                CODEX,
+                &["--always-approve", "--rules", "Be brief."],
+                "Farhelm uses --rules for its own instructions, and Grok keeps only the last one. \
+                 Put your instructions in one of Grok's rules files instead.",
+            ),
+            (GROK, CODEX, &["--rules=Be brief."], "Remove any --rules"),
+            (
+                GROK,
+                CODEX,
+                &["--append-system-prompt", "Be brief."],
+                "--append-system-prompt option",
+            ),
         ];
         for (harness, other, words, message) in refused {
             let error = super::compile(custom(harness, words)).unwrap_err();
@@ -5307,11 +5334,12 @@ mod tests {
             choice.wrapper_prefix = Some(words.iter().map(|word| (*word).into()).collect());
             super::compile(choice).expect("operands and wrapper words are not scanned");
         }
-        let accepted: [(LaunchHarness, &[&str]); 4] = [
+        let accepted: [(LaunchHarness, &[&str]); 5] = [
             (CODEX, &["--enable", "hooks"]),
             (CODEX, &["--no-daemonize"]),
             (OMP, &["-e", "mine.ts"]),
             (OMP, &["--append-system-prompt-file", "mine.md"]),
+            (GROK, &["--always-approve", "--rules-like", "x"]),
         ];
         for (harness, words) in accepted {
             super::compile(custom(harness, words)).expect("other options are the user's");

@@ -57,8 +57,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 - R-QTED7: Custom (for Claude, Antigravity (TUI), Codex, Grok, Muse and OMP) takes user permission flags, split into
   literal previewed words with no expansion. Empty lists and incomplete quotes are refused, and so are harness-reserved
   option words before a bare `--` (`--leader`/`--no-leader` on Grok, `-p`/`--profile` in any spelling, `--no-daemon` and
-  `--dangerously-bypass-hook-trust` on Codex, `--settings` on Claude, `--append-system-prompt` on OMP), with a clear
-  message.
+  `--dangerously-bypass-hook-trust` on Codex, `--settings` on Claude, `--append-system-prompt` on OMP and Grok,
+  `--rules` on Grok), with a clear message.
 - R-RRFDG: Farhelm neither checks Custom flags' effect nor infers a safety mode; every Custom session counts as YOLO,
   and the user keeps the flags limited to permissions.
 - R-P2C21: Custom words persist in templates and recent setups, are editable in Clone/Replace with/Restart with (except
@@ -377,17 +377,19 @@ Custom is offered for Claude, Antigravity (TUI), Codex, Grok, Muse and OMP. The 
 of Farhelm's own. The launcher splits quotes and escapes into literal words and previews those words. It evaluates no
 expansions.
 
-The harness-reserved flags are the following, and no others: Grok's `--leader` and `--no-leader` in any spelling,
-Codex's `-p` and `--profile` with the value separate or joined (`-pVALUE`, `--profile=VALUE`), its `--no-daemon` and
+The harness-reserved flags are the following, and no others: Grok's `--leader`, `--no-leader`, `--rules` and
+`--append-system-prompt` (the same option as `--rules`), with a value separate or joined, Codex's `-p` and `--profile`
+with the value separate or joined (`-pVALUE`, `--profile=VALUE`), its `--no-daemon` and
 `--dangerously-bypass-hook-trust`, Claude's `--settings` with the value separate or joined (`--settings=VALUE`), and
 OMP's `--append-system-prompt`, likewise. Farhelm supplies them itself, and a user's own could conflict with Farhelm's.
-They are refused also when the current settings would leave Farhelm's own out, since that is decided again at every
-start. Other flags Farhelm passes stay allowed, such as Codex's `--enable`, OMP's `-e`, and Antigravity (TUI)'s
-`--settings`, which counts as the user's trust override (R-QSBGB). Only option words before a bare `--` count; the
-message says Farhelm supplies the flag. A session stored with such a flag before it was reserved keeps it on plain
-Restart, plain Replace, `farhelm agent replace` without launch flags or a template, `farhelm agent clone` and
-`farhelm spawn --inherit-agent`, which reuse the stored command (R-JW1F1, R-89YGK). Clone, Replace with, Restart with,
-templates and recent setups compose a new launch and are refused until the flag is removed.
+The refusal of Grok's rules points to its rules files, which still apply (R-ANJE2). They are refused also when the
+current settings would leave Farhelm's own out, since that is decided again at every start. Other flags Farhelm passes
+stay allowed, such as Codex's `--enable`, OMP's `-e`, and Antigravity (TUI)'s `--settings`, which counts as the user's
+trust override (R-QSBGB). Only option words before a bare `--` count; the message says Farhelm supplies the flag. A
+session stored with such a flag before it was reserved keeps it on plain Restart, plain Replace, `farhelm agent replace`
+without launch flags or a template, `farhelm agent clone` and `farhelm spawn --inherit-agent`, which reuse the stored
+command (R-JW1F1, R-89YGK). Clone, Replace with, Restart with, templates and recent setups compose a new launch and are
+refused until the flag is removed.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::custom_flags_refuse_the_other_options_farhelm_passes,
 test:crates/farhelm-proto/src/launch.rs::custom_flags_preserve_literal_words_and_require_a_complete_choice,

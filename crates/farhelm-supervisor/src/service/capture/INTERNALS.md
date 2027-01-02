@@ -138,14 +138,14 @@ are how this module implements them. See `CONTRACT.md` for the five admission st
   command omits `--announce`.
 - R-X04V0: The pointer is one short ASCII line and must not start with `{` and end with `}`.
 - R-E8CAF: Deliver extra instructions only beside the pointer at start or resume. On `/clear`, Claude (Farhelm) keeps
-  the same append and other direct agents get the block again. Terminal Codex's profile and Codex (Farhelm)'s thread can
-  hold it on disk (R-6K6BY).
+  the same append and other direct agents get the block again. Terminal Codex's profile, Codex (Farhelm)'s thread and
+  Grok's saved conversation can hold it on disk (R-6K6BY).
 - R-0HP9G: The full instructions print only on demand through `farhelm agent instructions`, whose verb list is generated
   from the binary's clap definition.
 - R-4YEEQ: Beyond R-035YF, `FARHELM_AGENT_INSTRUCTIONS` (`on` by default, also when unset or empty; `off`) is read once
   at supervisor start and carried as a seam value.
 - R-T4TAR: The hooks switch and the instructions switch stay separate. Skipping hook injection suppresses a pointer
-  delivered by that hook. Direct agents need no hook (R-V10HW).
+  delivered by that hook. Direct agents and Grok Build 2.x need no hook (R-V10HW).
 
 ## Rules
 
@@ -607,8 +607,8 @@ enforced_by: test:crates/farhelm-supervisor/src/service/report_watch.rs::creatio
 
 ### R-8WV94: The pointer line
 
-Beyond R-ANJE2 (one line for the agent, nothing on the terminal or on disk): the line is printed on stdout when the
-injected command line carries `--announce`, after the report is written, and says that `$farhelm <request>` means the
+Beyond R-ANJE2 (one line for the agent, nothing on the terminal): the line is printed on stdout when the injected
+command line carries `--announce`, after the report is written, and says that `$farhelm <request>` means the
 `farhelm agent` CLI and that `farhelm agent instructions` explains it.
 
 Why: the hook already runs, so the pointer costs nothing extra.
@@ -647,6 +647,7 @@ enforced_by: test:crates/farhelm/src/hook.rs::the_pointer_line_is_plain_single_l
   profile file in `$CODEX_HOME` until a Restart or Delete unlinks it (R-T7RS3).
 - Goose: in `FARHELM_GOOSE_EXTRA_INSTRUCTIONS` for its reporter.
 - Pi and OMP: in the one `--append-system-prompt` value they already get (OMP keeps only the last such flag).
+- Grok Build 2.x: in the one `--rules` value, after the pointer (Grok keeps only the last such flag, R-ANJE2).
 - Claude (Farhelm) gets one append to the Claude Code system preset at start or resume (R-ANJE2). It keeps that append
   on `/clear`. There is no injected start hook.
 - Other direct agents receive the launch's instructions over their protocol (R-ANJE2), including on `/clear`. For Codex
@@ -671,7 +672,7 @@ enforced_by: test:crates/farhelm/tests/agent_cli.rs::instructions_print_every_ve
 ### R-4YEEQ: The instructions switch
 
 Beyond R-035YF (on by default; `FARHELM_AGENT_INSTRUCTIONS=off` removes the pointer): the variable controls `--announce`
-and is not re-read from the live environment.
+and the instruction arguments (R-E8CAF), and is not re-read from the live environment.
 
 Why: Codex fires `SessionStart` at the user's first prompt, arbitrarily long after launch, so a live read would let a
 session launched under one setting announce under another.
@@ -682,7 +683,8 @@ test:crates/farhelm-supervisor/src/service/core.rs::a_startup_instructions_switc
 
 ### R-T4TAR: Two separate switches
 
-Direct agents get the pointer over their protocol even when hooks are off, subject to R-ANJE2.
+Direct agents get the pointer over their protocol even when hooks are off, subject to R-ANJE2. So does Grok Build 2.x
+through its `--rules` argument, which never counts as a hook.
 
 For an agent that reports through a hook, skipping the hook costs identity capture. Skipping just the pointer can leave
 the agent unaware of the CLI.

@@ -3876,18 +3876,27 @@ mod grok_build {
     const SECOND: &str = "019a0000-0000-7000-8000-00000000c222";
 
     /// Bash's exec -a gives the launcher and backend the argv seen by
-    /// the real ancestry reader. Keep the intervening sh alive by checking
-    /// its child's exit. Each "next" retires a backend under the same
+    /// the real ancestry reader. The launcher leaves the `--rules` text it
+    /// was given, if any, in `rules-<phase>`. Keep the intervening sh alive
+    /// by checking its child's exit. Each "next" retires a backend under the same
     /// launcher. The middle one names the wrong PID in its socket.
     fn install_fixture(cwd: &Path) -> farhelm_proto::SessionLaunch {
         std::fs::write(
             cwd.join("launcher"),
             r#"
-if [[ $* == '--permission-mode auto --no-leader' ]]; then
+if [[ "$1 $2 $3" == '--permission-mode auto --no-leader' ]]; then
     initial=fresh
-elif [[ $# == 5 && "$1 $2 $3 $4" == '--no-leader --permission-mode auto --resume' ]]; then
+    shift 3
+elif [[ "$1 $2 $3 $4" == '--no-leader --permission-mode auto --resume' ]]; then
     initial=resume-$5
+    shift 5
 else
+    exit 1
+fi
+# Farhelm's own text is the only other thing Grok may get, and only once.
+if [[ $# == 2 && $1 == --rules ]]; then
+    printf '%s' "$2" >"rules-$initial"
+elif [[ $# != 0 ]]; then
     exit 1
 fi
 export phase
@@ -3940,6 +3949,16 @@ exit 1
     /// No opt-in, so the only way to get a capture here is a manual hook
     /// using the credentials of the session the host actually started.
     async fn launch(h: &Harness, cwd: &Path, command: &farhelm_proto::SessionLaunch) -> String {
+        launch_with(h, cwd, command, farhelm_helm::CreateExtras::default()).await
+    }
+
+    /// [`launch`] with what the helm sends beside the command.
+    async fn launch_with(
+        h: &Harness,
+        cwd: &Path,
+        command: &farhelm_proto::SessionLaunch,
+        extras: farhelm_helm::CreateExtras,
+    ) -> String {
         let session = h
             .client
             .create_session_with_extras(
@@ -3948,7 +3967,7 @@ exit 1
                 None,
                 WIDE_COLS,
                 ROWS,
-                farhelm_helm::CreateExtras::default(),
+                extras,
             )
             .await
             .unwrap();
@@ -4146,6 +4165,51 @@ exit 1
         assert_eq!(again.restart_offer, Resume);
         assert_eq!(pinned_pid(&h, &b), resumed.pid);
         assert_eq!(resumed_conversation(&again.resume_argv), SECOND);
+    }
+
+    /// Grok's hooks can't tell it about `farhelm agent`, so its command line has to (R-ANJE2). Grok keeps only the
+    /// last `--rules`, so a second one would silently drop the first. Specified: a start passes one `--rules` value
+    /// with the pointer and then the blocked-agent instruction. A Restart passes one too, with what that Restart was
+    /// sent (here nothing beyond the pointer), because a `/new` in it reads the running process's value. With
+    /// instructions off Grok gets no `--rules` at all, even when the helm sent a blocked-agent instruction.
+    #[farhelm_testtrace::test]
+    async fn grok_build_gets_one_rules_value_on_start_and_restart_unless_instructions_are_off() {
+        use farhelm_supervisor::agent_kind::{AgentInstructions, INSTRUCTIONS_POINTER};
+        let extra = "When you're \"blocked\", run `farhelm agent notify`; then $stop.\nThat's all.";
+        let extras = || farhelm_helm::CreateExtras {
+            extra_instructions: Some(extra.to_string()),
+            ..farhelm_helm::CreateExtras::default()
+        };
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let (h, _fixtures) = fixture_harness_with_seams(|_| {}).await;
+        let id = launch_with(&h, cwd, &install_fixture(cwd), extras()).await;
+        let mut backend = Backend::attach(&h, &id, "fresh").await;
+        assert_eq!(
+            std::fs::read_to_string(cwd.join("rules-fresh")).unwrap(),
+            format!("{INSTRUCTIONS_POINTER}\n\n{extra}")
+        );
+        let path = write_grok_build_evidence(cwd, FIRST);
+        backend
+            .report(&h, &id, selection(FIRST, 1, Some(&path)), "acked")
+            .await;
+        drop(backend);
+        h.client.restart_session(&id, true).await.unwrap();
+        let phase = format!("resume-{FIRST}");
+        Backend::attach(&h, &id, &phase).await;
+        assert_eq!(
+            std::fs::read_to_string(cwd.join(format!("rules-{phase}"))).unwrap(),
+            INSTRUCTIONS_POINTER
+        );
+
+        let work = farhelm_teststate::tempdir().unwrap();
+        let cwd = work.path();
+        let (h, _fixtures) =
+            fixture_harness_with_seams(|seams| seams.agent_instructions = AgentInstructions::Off)
+                .await;
+        let id = launch_with(&h, cwd, &install_fixture(cwd), extras()).await;
+        Backend::attach(&h, &id, "fresh").await;
+        assert!(!cwd.join("rules-fresh").exists());
     }
 
     /// Grok can open a new conversation itself on a failed lookup.

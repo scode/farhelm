@@ -1267,6 +1267,8 @@ async fn grok_generations_survive_adoption_without_permitting_old_launches() {
             "auto",
             "--resume",
             target,
+            "--rules",
+            farhelm_supervisor::agent_kind::INSTRUCTIONS_POINTER,
             "--",
             "--literal prompt"
         ]

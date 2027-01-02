@@ -3658,7 +3658,9 @@ type FarhelmArgsExpansion = (
 /// For a terminal launch the integration supplies `{farhelm_args}`, or
 /// the declared harness does when there is no integration. The command is
 /// checked only for a user's own option that decides one of those arguments
-/// (Claude's `--settings`, R-ESR6G; Grok's backend options, R-SJG9F).
+/// (Claude's `--settings`, R-ESR6G; Grok's backend options, R-SJG9F, and
+/// its rules, R-ANJE2), and for a `--` that would turn Farhelm's instructions
+/// into part of Grok's prompt.
 /// `declared_command` is the source text of a command the user wrote, for
 /// the integrations that treat it differently from one the helm composed.
 /// Validation requires one slot on an agent launch or a
@@ -3684,6 +3686,15 @@ fn with_farhelm_args_using(
     overrides: &crate::agent_kind::ConfigOverrides,
     declared_command: Option<&str>,
 ) -> FarhelmArgsExpansion {
+    // Skip a structured wrapper's own flags and `--` (R-85Y2P).
+    let agent_words = argv.get(snapshot.wrapper_prefix_words..).unwrap_or(&[]);
+    let instructions =
+        if crate::agent_kind::leaves_out_instructions(snapshot.kind, agent_words, declared_command)
+        {
+            crate::agent_kind::AgentInstructions::Off
+        } else {
+            instructions
+        };
     let policy = crate::agent_kind::HookPolicy {
         hooks,
         instructions,
@@ -3702,14 +3713,11 @@ fn with_farhelm_args_using(
         let skip = HookSkips::for_launch(hooks, snapshot.kind, mode, skipped);
         return (argv, Vec::new(), hooked, skip, Vec::new(), None);
     };
-    // Skip a structured wrapper's own flags and `--` (R-85Y2P).
     // A command has no declared wrapper boundary. Its first bare `--`
     // ends the scan even in `env -- claude ...` (R-ESR6G).
     let expansion = if hooks.allows(snapshot.kind)
-        && let Some(reason) = crate::agent_kind::settings_flag_conflict(
-            snapshot.kind,
-            argv.get(snapshot.wrapper_prefix_words..).unwrap_or(&[]),
-        ) {
+        && let Some(reason) = crate::agent_kind::settings_flag_conflict(snapshot.kind, agent_words)
+    {
         crate::agent_kind::FarhelmArgs::skipped(reason)
     } else {
         match snapshot.integration() {
@@ -36484,10 +36492,14 @@ exit 1
     ///   which is what switches off the reporter the conversation stored;
     /// - Pi gets its extension plus the instructions pointer, and drops the
     ///   pointer under `FARHELM_AGENT_INSTRUCTIONS=off`;
-    /// - Grok gets nothing for a launch the helm composed or a slot after
-    ///   Grok's bare `--`, and `--no-leader`
+    /// - Grok gets no `--no-leader` for a launch the helm composed or a slot
+    ///   after Grok's bare `--`, and one
     ///   for a declared command, whatever the hook and instruction settings,
     ///   unless that command picks a backend itself. It is never hooked by it;
+    /// - Grok gets the instructions pointer in `--rules` for both, with hooks
+    ///   on or off, when instructions are on and the launch has no rules of
+    ///   its own, which Farhelm's would silently replace, and doesn't have
+    ///   the slot after a bare `--`, where they would be prompt text;
     /// - OpenCode always gets `--standalone` without a reporter, while
     ///   other generic launches and registered custom agents get nothing.
     ///
@@ -36659,11 +36671,17 @@ exit 1
 
         // A composed launch has Grok's private backend option in its stored
         // command. A declared one gets it here. No setting may withhold it,
-        // because without it the session can never restart.
+        // because without it the session can never restart. Both get the
+        // pointer, which follows the instructions setting alone, since Grok's
+        // hooks can't deliver it.
+        let grok_rules = ["--rules", crate::agent_kind::INSTRUCTIONS_POINTER].map(String::from);
         for phase in [LaunchPhase::Start, LaunchPhase::Resume] {
             for hooks in [AgentHooks::All, AgentHooks::None] {
-                for instructions in [AgentInstructions::On, AgentInstructions::Off] {
-                    for (source, added) in [
+                for (instructions, rules) in [
+                    (AgentInstructions::On, &grok_rules[..]),
+                    (AgentInstructions::Off, &[]),
+                ] {
+                    for (source, mut added) in [
                         (None, vec![]),
                         (
                             Some("grok --before {farhelm_args} --after"),
@@ -36686,6 +36704,7 @@ exit 1
                             &crate::agent_kind::ConfigOverrides::NONE,
                             source,
                         );
+                        added.extend_from_slice(rules);
                         assert_eq!(
                             (expanded, env, hooked),
                             (around("grok", added), Vec::new(), false),
@@ -36729,6 +36748,108 @@ exit 1
                 );
                 assert!(env.is_empty() && !hooked);
             }
+        }
+
+        // A launch saved with Custom flags from before `--rules` was reserved
+        // keeps the user's rules: Grok would honor only Farhelm's. A wrapper's
+        // own option and the prompt after `--` are not Grok's.
+        for (words, own) in [
+            (
+                &["grok", "--rules", "Be brief.", "{farhelm_args}"][..],
+                true,
+            ),
+            (
+                &["wrap", "grok", "--append-system-prompt=x", "{farhelm_args}"],
+                true,
+            ),
+            (&["wrap", "--rules", "x", "grok", "{farhelm_args}"], false),
+            // The wrapper's `--` doesn't put the slot in Grok's prompt.
+            (
+                &["wrap", "--", "grok", "--no-leader", "{farhelm_args}"],
+                false,
+            ),
+            (&["grok", "--rulesets", "x", "{farhelm_args}"], false),
+            (&["grok", "{farhelm_args}", "--", "--rules"], false),
+        ] {
+            let mut snapshot = hook_snapshot(AgentKind::Grok);
+            snapshot.wrapper_prefix_words = words.iter().position(|word| *word == "grok").unwrap();
+            let (expanded, ..) = with_farhelm_args_using(
+                words.iter().map(|word| word.to_string()).collect(),
+                FarhelmArgsMode::Expand(LaunchPhase::Start, Some(LaunchHarness::GrokBuild)),
+                &snapshot,
+                &AgentHooks::All,
+                AgentInstructions::On,
+                Some("/opt/farhelm"),
+                None,
+                None,
+                Some("/state/supervisor.sock"),
+                "session-1",
+                Some("extra"),
+                1,
+                &crate::agent_kind::ConfigOverrides::NONE,
+                None,
+            );
+            let farhelms = expanded
+                .iter()
+                .filter(|word| word.starts_with(crate::agent_kind::INSTRUCTIONS_POINTER))
+                .count();
+            assert_eq!(farhelms, usize::from(!own), "{words:?}: {expanded:?}");
+        }
+
+        // Before #6005 the helm saved Custom flags holding a bare `--` with the
+        // slot after the user's own words. Grok reads everything there as its
+        // prompt, so such a launch must run exactly as it was saved.
+        for (phase, wrapper, saved) in [
+            (
+                LaunchPhase::Start,
+                0,
+                &[
+                    "grok",
+                    "--no-leader",
+                    "--",
+                    "Review this.",
+                    "{farhelm_args}",
+                ][..],
+            ),
+            (
+                LaunchPhase::Resume,
+                0,
+                &[
+                    "grok",
+                    "--no-leader",
+                    "--resume",
+                    "id",
+                    "--",
+                    "Review this.",
+                    "{farhelm_args}",
+                ],
+            ),
+            (
+                LaunchPhase::Resume,
+                2,
+                &["wrap", "--", "grok", "--", "Review this.", "{farhelm_args}"],
+            ),
+        ] {
+            let mut snapshot = hook_snapshot(AgentKind::Grok);
+            snapshot.wrapper_prefix_words = wrapper;
+            let (expanded, env, hooked, _, shell_arguments, _) = with_farhelm_args_using(
+                saved.iter().map(|word| word.to_string()).collect(),
+                FarhelmArgsMode::Expand(phase, Some(LaunchHarness::GrokBuild)),
+                &snapshot,
+                &AgentHooks::All,
+                AgentInstructions::On,
+                Some("/opt/farhelm"),
+                None,
+                None,
+                Some("/state/supervisor.sock"),
+                "session-1",
+                Some("extra"),
+                1,
+                &crate::agent_kind::ConfigOverrides::NONE,
+                None,
+            );
+            assert_eq!(expanded, saved[..saved.len() - 1], "{phase:?}");
+            assert!(env.is_empty() && !hooked && shell_arguments.is_empty());
         }
 
         let extension = [

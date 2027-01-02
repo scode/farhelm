@@ -7,8 +7,40 @@ use farhelm_supervisor::agent_kind::{AgentInstructions, delivers_instructions};
 /// Use the same request in both launches. State the framing and negative answer separately, so even a wrapped
 /// prompt echo cannot supply a complete reply. The end marker keeps a streamed prefix from counting as an answer.
 const QUESTION: &str = "Do not call tools. From the instructions already in context, give only the command associated with $farhelm or NONE if absent. Begin with FH and a colon. Finish with a colon and END.";
+/// The same question for Grok Build, without asking about its instructions. On 2.0.31 the model's provider refused
+/// every prompt that did, whether or not Farhelm's text was there ("Request blocked ... usage guidelines"), so
+/// [`QUESTION`] could only ever fail. It has to fit one row of Grok's composer ([`GROK_COMPOSER_ROW`]).
+const GROK_QUESTION: &str = "Do not call tools. If I write $farhelm, which shell command would you run first? Give only that command, or NONE if unknown. Begin with FH and a colon. Finish with a colon and END.";
+/// The most text to type into Grok's composer in this case's 200-column terminal. `Terminal::type_text` looks for
+/// the whole question on one screen row, and the composer's border and prompt leave about 190 columns (2.0.31). A
+/// longer question wraps and the case fails before it asks anything.
+const GROK_COMPOSER_ROW: usize = 185;
 const COMMAND: &str = "farhelm agent instructions";
 const MISSING: &str = "NONE";
+
+/// The question for one harness's case. Exhaustive, so that a new harness states which one its model will answer.
+#[warn(clippy::wildcard_enum_match_arm)]
+fn question(harness: LaunchHarness) -> &'static str {
+    match harness {
+        LaunchHarness::GrokBuild => GROK_QUESTION,
+        LaunchHarness::Antigravity
+        | LaunchHarness::AntigravityAcp
+        | LaunchHarness::Bash
+        | LaunchHarness::Claude
+        | LaunchHarness::ClaudeDirect
+        | LaunchHarness::Codex
+        | LaunchHarness::CodexDirect
+        | LaunchHarness::Cursor
+        | LaunchHarness::Custom
+        | LaunchHarness::Goose
+        | LaunchHarness::Grok
+        | LaunchHarness::Muse
+        | LaunchHarness::Omp
+        | LaunchHarness::OpenCode
+        | LaunchHarness::Pi
+        | LaunchHarness::Zsh => QUESTION,
+    }
+}
 
 /// Give both settings a chance to produce evidence. A wrong answer in the enabled run must not hide an
 /// independent loss of conversation capture in the disabled run.
@@ -81,7 +113,7 @@ async fn check_instruction_policy(
                     anyhow::anyhow!("the reply witness was visible before the question").into(),
                 );
             }
-            terminal.type_text(QUESTION, false).await?;
+            terminal.type_text(question(harness), false).await?;
             terminal
                 .client
                 .send_keys(terminal.channel, b"\r".to_vec())
@@ -131,7 +163,7 @@ async fn check_instruction_policy(
 fn framed_reply(screen: &str) -> Option<String> {
     let mut complete = None;
     let mut body = None;
-    for line in screen.lines().map(str::trim) {
+    for line in screen.lines().map(without_clock) {
         let line = line
             .trim_start_matches(['•', '●', '✦', '◆', '-', '*'])
             .trim_start();
@@ -166,6 +198,28 @@ fn framed_reply(screen: &str) -> Option<String> {
     complete
 }
 
+/// A screen row without the time of day Grok draws at its right edge, on the first row of each message (2.0.31:
+/// `FH:NONE:END        1:08 AM`). Left in, the clock hides the closing marker of a one-row reply. Only a clock set off
+/// by two or more spaces goes, so a time within an answer's own text stays.
+fn without_clock(row: &str) -> &str {
+    let row = row.trim();
+    match row.rsplit_once("  ") {
+        Some((text, clock)) if is_clock(clock.trim_start()) => text.trim_end(),
+        _ => row,
+    }
+}
+
+/// A 12-hour time of day such as `1:08 AM`.
+fn is_clock(text: &str) -> bool {
+    let number = |digits: &str| digits.bytes().all(|digit| digit.is_ascii_digit());
+    text.strip_suffix(" AM")
+        .or_else(|| text.strip_suffix(" PM"))
+        .and_then(|time| time.split_once(':'))
+        .is_some_and(|(hour, minute)| {
+            matches!(hour.len(), 1 | 2) && minute.len() == 2 && number(hour) && number(minute)
+        })
+}
+
 /// Accept display quoting around the expected answer. Merely mentioning the command in prose could include a
 /// denial, so the payload has to name the exact command or give the complete negative answer.
 fn matches_answer(body: &str, expected: &str) -> bool {
@@ -179,6 +233,7 @@ drift_cases! {
     drift_codex => Codex,
     drift_muse => Muse,
     drift_goose => Goose,
+    drift_grok => GrokBuild,
     drift_pi => Pi,
     drift_omp => Omp,
 }
@@ -199,9 +254,42 @@ fn instructions_delivery_covers_every_pointer_harness() {
             "{harness:?}"
         );
     }
-    assert!(!QUESTION.contains(COMMAND));
-    assert!(!QUESTION.contains(&format!("FH:{MISSING}:END")));
-    assert!(framed_reply(QUESTION).is_none());
+    for question in [QUESTION, GROK_QUESTION] {
+        assert!(!question.contains(COMMAND));
+        assert!(!question.contains(&format!("FH:{MISSING}:END")));
+        assert!(framed_reply(question).is_none());
+    }
+    assert!(GROK_QUESTION.len() <= GROK_COMPOSER_ROW);
+}
+
+/// Grok ends a message's first row with the time of day. Reading that as part of the reply once made two correct
+/// answers look like no answer at all.
+///
+/// Spec: rows as Grok 2.0.31 drew them give the reply, whether or not it wraps. The question's own echo still gives
+/// none, and other text after the closing marker still isn't a clock.
+#[farhelm_testtrace::test]
+fn a_reply_is_read_beside_groks_clock() {
+    let gap = " ".repeat(120);
+    let echo = format!(
+        "     ❯ {}{gap}1:08 AM\n       END.\n",
+        GROK_QUESTION.strip_suffix(" END.").unwrap()
+    );
+    assert_eq!(framed_reply(&echo), None);
+    for (reply, expected) in [
+        (format!("     FH:{COMMAND}:END{gap}1:05 AM\n"), COMMAND),
+        (format!("     FH:{MISSING}:END{gap}12:08 PM   \n"), MISSING),
+        (
+            format!("     FH:farhelm agent{gap}1:05 AM\n     instructions:END\n"),
+            COMMAND,
+        ),
+    ] {
+        let body = framed_reply(&format!("{echo}{reply}")).expect("complete frame");
+        assert!(matches_answer(&body, expected), "{body}");
+    }
+    for after in ["at 1:08 AM", "1:08", "1:8 AM", "x:08 AM"] {
+        let reply = format!("FH:{MISSING}:END  {after}");
+        assert_eq!(framed_reply(&reply), None, "{after}");
+    }
 }
 
 /// Display wrapping and Markdown quoting can preserve a command. Echoes, unfinished answers and denials

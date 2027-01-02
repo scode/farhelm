@@ -133,7 +133,15 @@ async fn persistent_hook_install_arms_the_launch_before_spawn() {
         panic!("expected a shell command, got {:?}", spec.argv);
     };
     assert_eq!([shell, flag], ["bash", "-c"]);
-    assert_eq!(shell_words::split(source).unwrap(), ["grok", "--no-leader"]);
+    assert_eq!(
+        shell_words::split(source).unwrap(),
+        [
+            "grok",
+            "--no-leader",
+            "--rules",
+            crate::agent_kind::INSTRUCTIONS_POINTER
+        ]
+    );
     let config: serde_json::Value =
         serde_json::from_slice(&std::fs::read(hook_file).unwrap()).unwrap();
     let command = config["hooks"]["SessionStart"][0]["hooks"][0]["command"]
@@ -167,33 +175,85 @@ async fn persistent_hook_install_arms_the_launch_before_spawn() {
 /// which would keep a working command from starting. Reading the wrapper's own `--leader` as Grok's only leaves the
 /// session without Restart, and is accepted.
 ///
-/// Spec: the published Bash source is the user's own, with `--no-leader` or nothing in the slot.
+/// Grok also keeps only the last `--rules`, so Farhelm's instructions stay out of a command whose Grok has rules.
+///
+/// Spec: the published Bash source is the user's own, with `--no-leader` or nothing in the slot, and then Farhelm's
+/// `--rules` unless that Grok is given `--rules` or `--append-system-prompt` already.
 #[farhelm_testtrace::test]
 async fn a_declared_grok_command_gets_a_private_backend_unless_it_picks_one() {
-    for (command, added) in [
-        ("grok {farhelm_args} --resume id", true),
-        ("grok {farhelm_args}\necho --leader", true),
-        ("echo --leader; grok {farhelm_args}", true),
-        ("wrap --leader grok {farhelm_args}", true),
-        ("grok {farhelm_args} -- --leader", true),
-        ("my-agent --leader {farhelm_args}", true),
-        ("grok {farhelm_args} --leader; :", false),
-        ("grok --leader {farhelm_args}", false),
-        ("env -- /opt/bin/grok {farhelm_args} --leader=socket", false),
-        ("grok --no-leader {farhelm_args}", false),
-        ("grok $'--leader' {farhelm_args}", false),
-        ("grok --leader --rules grok {farhelm_args}", false),
-        ("env -- grok --leader --rules grok {farhelm_args}", false),
+    for (command, added, told) in [
+        ("grok {farhelm_args} --resume id", true, true),
+        ("grok {farhelm_args}\necho --leader --rules", true, true),
+        ("echo --leader --rules x; grok {farhelm_args}", true, true),
+        ("wrap --leader --rules x grok {farhelm_args}", true, true),
+        ("grok {farhelm_args} -- --leader --rules", true, true),
+        ("my-agent --leader {farhelm_args}", true, true),
+        ("grok {farhelm_args} --leader; :", false, true),
+        ("grok --leader {farhelm_args}", false, true),
+        (
+            "env -- /opt/bin/grok {farhelm_args} --leader=socket",
+            false,
+            true,
+        ),
+        ("grok --no-leader {farhelm_args}", false, true),
+        (
+            "grok --rules 'Be brief; really.' {farhelm_args}",
+            true,
+            false,
+        ),
+        // A rules value can itself end in a path named grok. It isn't the program.
+        (
+            "grok --rules 'Follow the policy in /docs/grok' {farhelm_args}",
+            true,
+            false,
+        ),
+        ("grok {farhelm_args} --rules=\"$RULES\"", true, false),
+        (
+            "grok --leader --append-system-prompt x {farhelm_args}",
+            false,
+            false,
+        ),
+        ("grok $'--leader' {farhelm_args}", false, true),
+        ("grok --leader --rules grok {farhelm_args}", false, false),
+        (
+            "env -- grok --leader --rules grok {farhelm_args}",
+            false,
+            false,
+        ),
+        // The second `grok` is a word of the prompt, where neither option may go.
+        ("env -- grok -- grok {farhelm_args}", false, false),
+        ("env grok -- grok {farhelm_args}", false, false),
+        ("env A=1 grok {farhelm_args}", true, true),
+        ("nice -n 5 grok {farhelm_args}", true, true),
+        ("wrap -C /work/grok -- grok {farhelm_args}", true, true),
         // The folder is env's or the wrapper's own, and the real Grok comes after the `--`.
-        ("env -C /work/grok -- grok {farhelm_args}", true),
-        ("env -C /work/grok -- grok --leader {farhelm_args}", false),
-        ("env -C /work/grok grok --leader {farhelm_args}", false),
+        ("env -C /work/grok -- grok {farhelm_args}", true, true),
+        (
+            "env -C /work/grok -- grok --leader {farhelm_args}",
+            false,
+            true,
+        ),
+        (
+            "env -C /work/grok -- grok --rules x {farhelm_args}",
+            true,
+            false,
+        ),
+        (
+            "env -C /work/grok grok --leader {farhelm_args}",
+            false,
+            true,
+        ),
         (
             "wrap --cd /work/grok -- grok --leader {farhelm_args}",
             false,
+            true,
         ),
         // Here `--leader` is the wrapper's. Farhelm can't know that and leaves the command alone.
-        ("wrap --label grok --leader grok {farhelm_args}", false),
+        (
+            "wrap --label grok --leader grok {farhelm_args}",
+            false,
+            true,
+        ),
     ] {
         let state = StateDir::new();
         let (_sup, launch) = prepare_grok_command(
@@ -207,10 +267,15 @@ async fn a_declared_grok_command_gets_a_private_backend_unless_it_picks_one() {
         .await;
         let spec: crate::launch::LaunchSpec =
             serde_json::from_slice(&std::fs::read(launch.artifacts.spec()).unwrap()).unwrap();
-        let option = if added { "'--no-leader'" } else { "" };
+        let rules = format!("'--rules' '{}'", crate::agent_kind::INSTRUCTIONS_POINTER);
+        let option = [(added, "'--no-leader'"), (told, rules.as_str())]
+            .into_iter()
+            .filter_map(|(given, words)| given.then_some(words))
+            .collect::<Vec<_>>()
+            .join(" ");
         assert_eq!(
             spec.argv,
-            ["bash", "-c", &command.replace("{farhelm_args}", option)],
+            ["bash", "-c", &command.replace("{farhelm_args}", &option)],
             "{command:?}"
         );
     }
